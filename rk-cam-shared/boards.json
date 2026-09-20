@@ -1,0 +1,47 @@
+{
+  "_comment": "RK camera skills 板卡档案。新增板卡照抄结构。connect 字段是本工作站可直接执行的完整 ssh 命令（含跳板）。",
+  "boards": [
+    {
+      "name": "industrial",
+      "desc": "Seeed reComputer Industrial RK3576（ssh 别名 industrial）。2026-09-20 时为 Seeed 原厂镜像（6.1.115-vendor-seeed），无 camera 栈——做 sensor 工作前需刷 SDK 镜像或只换 kernel/rootfs 摄像头部分",
+      "chip": "rk3576",
+      "isp_gen": "ISP39",
+      "iq_dir": "isp39",
+      "sdk": "/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK",
+      "kernel": "/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK/kernel",
+      "rkaiq": "/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK/external/camera_engine_rkaiq",
+      "rkaiq_standalone": "/home/mingzq/mnt/srv78/rk/rk3576/camera_engine_rkaiq",
+      "toolchain": "/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK/prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-rockchip1031-linux-gnu-",
+      "dtb": "rk3576-industrial.dtb",
+      "defconfig": "rockchip_rk3576_defconfig",
+      "connect": "ssh -o BatchMode=yes -o ConnectTimeout=6 industrial"
+    },
+    {
+      "name": "devkit3588",
+      "desc": "RK3588 devkit 参考板（office LAN 192.168.111.160，经 pve 跳板；板子常关机，连不上先确认上电）",
+      "chip": "rk3588",
+      "isp_gen": "ISP30",
+      "iq_dir": "isp3x",
+      "sdk": "/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk",
+      "kernel": "/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk/kernel",
+      "rkaiq": "/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk/external/camera_engine_rkaiq",
+      "rkaiq_standalone": null,
+      "toolchain": "/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk/prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-rockchip1031-linux-gnu-",
+      "dtb": "rk3588-evb1-lp4x-v10.dtb",
+      "defconfig": "rockchip_rk3588_defconfig",
+      "connect": "ssh -o BatchMode=yes -o ConnectTimeout=6 -J pve root@192.168.111.160"
+    }
+  ],
+  "sdk_map": {
+    "rk3588": "/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk",
+    "rk3576": "/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK",
+    "rk1126b_ipc": "/home/mingzq/mnt/srv78/rk/rk1126b/ipc",
+    "rk1126b_platform": "/home/mingzq/mnt/srv78/rk/rk1126b/platform"
+  },
+  "chip_isp_map": {
+    "rk3588": { "isp": "ISP30", "iq_dir": "isp3x", "sensor_drv": "kernel/drivers/media/i2c", "docs": "docs/cn/Linux/Camera" },
+    "rk3576": { "isp": "ISP39", "iq_dir": "isp39", "sensor_drv": "kernel/drivers/media/i2c", "docs": "docs/cn/Linux/Camera" },
+    "rv1126b": { "isp": "ISP35", "iq_dir": "isp35", "sensor_drv": "sysdrv/source/kernel/drivers/media/i2c", "docs": "docs/zh/isp" },
+    "rk356x": { "isp": "ISP21", "iq_dir": "isp21", "sensor_drv": "kernel/drivers/media/i2c", "docs": "docs/cn/Linux/Camera" }
+  }
+}
