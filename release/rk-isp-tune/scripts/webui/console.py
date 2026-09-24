@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+# console.py — RK ISP web 调参控制台（host 侧）
+# 启动: ./console.py --board devkit3588 [--dev /dev/video8] [--size 640x480] [--fmt NV12]
+#       [--port 8090] [--quality 70]
+# 浏览器: http://localhost:8090
+#
+# 预览通路（默认 mode A，无需板上任何额外组件）:
+#   host ←ssh← 板 v4l2-ctl --stream-to=- (RAW NV12/YUYV) → numpy 转 RGB → JPEG → multipart MJPEG
+# 备选 mode B（板上 gst，低 host CPU）:
+#   板: gst-launch-1.0 v4l2src device=DEV ! video/x-raw,format=NV12 ! videoconvert ! \
+#       jpegenc ! multipartmux ! tcpserversink port=5544
+#   host: ./console.py --board devkit3588 --src tcp://板IP:5544
+# 调参通路（需板上 rkaiq_tool_server，见 rk-aiq-runtime）:
+#   页面滑块 → /api/set → aiq_client.py → ssh 隧道 → 板 TCP 5543
+
+import argparse, io, json, os, subprocess, sys, threading, time
+
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError:
+    venv = os.path.expanduser("~/.venvs/rk-cam/bin/python")
+    if os.path.exists(venv):
+        os.execv(venv, [venv] + sys.argv)
+    raise
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import urllib.parse
+
+BOARDS_JSON = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                           "..", "..", "..", "rk-cam-shared", "boards.json")
+
+# ---------------------------------------------------------------------------
+# 帧源抽象
+# ---------------------------------------------------------------------------
+
+class SshRawSource:
+    """mode A: ssh 拉板上 v4l2 原始流（NV12/YUYV）"""
+    def __init__(self, board, dev, w, h, fmt, connect):
+        self.board, self.dev, self.w, self.h, self.fmt = board, dev, w, h, fmt
+        self.connect = connect
+        self.frame_bytes = w * h * 3 // 2 if fmt == "NV12" else w * h * 2
+        self.proc = None
+
+    def _start(self):
+        cmd = (f"v4l2-ctl -d {self.dev} --set-fmt-video=width={self.w},height={self.h},"
+               f"pixelformat={self.fmt} --stream-mmap=4 --stream-count=100000 "
+               f"--stream-poll --stream-to=-")
+        args = self.connect.split()
+        # stderr 落临时文件: 断流重启时打印板端报错尾巴，避免黑盒
+        self._errpath = os.environ.get("RKCAM_ERRLOG", "/tmp/rkcam_src.err")
+        self._errf = open(self._errpath, "wb")
+        self.proc = subprocess.Popen(args + [cmd], stdout=subprocess.PIPE,
+                                     stderr=self._errf, bufsize=0)
+        return self.proc
+
+    def frames(self):
+        """生成器: yield 已解码 RGB ndarray；断流自动重启"""
+        while True:
+            self._start()
+            raw = b""
+            try:
+                while True:
+                    need = self.frame_bytes - len(raw)
+                    chunk = self.proc.stdout.read(need)
+                    if not chunk:
+                        break
+                    raw += chunk
+                    if len(raw) == self.frame_bytes:
+                        yield self._decode(raw)
+                        raw = b""
+            finally:
+                try: self.proc.kill()
+                except Exception: pass
+                try:
+                    self._errf.flush(); self._errf.close()
+                    with open(self._errpath, "rb") as ef:
+                        err = ef.read()[-400:].decode(errors="replace").strip()
+                    if err:
+                        print(f"[拉流断开重启] 板端 stderr 尾巴:\n{err}", file=sys.stderr)
+                except Exception:
+                    pass
+            time.sleep(0.5)  # 断流后重启源
+
+    def _decode(self, raw):
+        a = np.frombuffer(raw, np.uint8)
+        if self.fmt == "NV12":
+            y = a[:self.w * self.h].reshape(self.h, self.w).astype(np.float32)
+            uv = a[self.w * self.h:].reshape(self.h // 2, self.w // 2, 2)
+            u = uv[:, :, 0].repeat(2, 0).repeat(2, 1).astype(np.float32)
+            v = uv[:, :, 1].repeat(2, 0).repeat(2, 1).astype(np.float32)
+            r = y + 1.403 * (v - 128)
+            g = y - 0.344 * (u - 128) - 0.714 * (v - 128)
+            b = y + 1.773 * (u - 128)
+        elif self.fmt == "YUYV":
+            a = a.reshape(self.h, self.w // 2 * 4)
+            y0 = a[:, 0::4]; y1 = a[:, 2::4]; u = a[:, 1::4]; v = a[:, 3::4]
+            y = np.empty((self.h, self.w), np.float32)
+            y[:, 0::2] = y0; y[:, 1::2] = y1
+            u = u.repeat(2, 1).astype(np.float32); v = v.repeat(2, 1).astype(np.float32)
+            r = y + 1.403 * (v - 128)
+            g = y - 0.344 * (u - 128) - 0.714 * (v - 128)
+            b = y + 1.773 * (u - 128)
+        else:
+            raise ValueError(f"不支持的格式 {self.fmt}（用 NV12 或 YUYV）")
+        rgb = np.clip(np.dstack([r, g, b]), 0, 255).astype(np.uint8)
+        return rgb
+
+
+class TcpMjpegSource:
+    """mode B: 直连板上 gst tcpserversink 的 multipart mjpeg 流"""
+    def __init__(self, url):
+        host, port = url[len("tcp://"):].split(":")
+        self.addr = (host, int(port))
+
+    def frames(self):
+        import socket
+        while True:
+            try:
+                s = socket.create_connection(self.addr, timeout=5)
+                f = s.makefile("rb")
+                buf = b""
+                while True:
+                    line = f.readline()
+                    if not line:
+                        break
+                    line = line.strip()
+                    if line.startswith(b"Content-Type:") or line == b"":
+                        continue
+                    if line.startswith(b"--"):
+                        # 边界 → 读本 part 的头和体
+                        hdrs = {}
+                        while True:
+                            hl = f.readline()
+                            if not hl or hl.strip() == b"":
+                                break
+                            k, _, v = hl.partition(b":")
+                            hdrs[k.strip().lower()] = v.strip()
+                        ln = hdrs.get(b"content-length")
+                        body = f.read(int(ln)) if ln else b""
+                        if body[:2] == b"\xff\xd8":  # SOI = jpeg
+                            yield body
+            except OSError:
+                pass
+            time.sleep(1)
+
+
+class StreamHub:
+    """帧枢纽: 单路拉流 → N 个订阅者（各自 latest 帧副本）"""
+    def __init__(self, source, quality):
+        self.source, self.quality = source, quality
+        self.lock = threading.Lock()
+        self.jpeg = None            # 最新已编码帧
+        self.rgb = None             # 最新 RGB（调参/快照用）
+        self.subs = 0
+        self.started = False
+        self.stats = {"frames": 0, "fps": 0.0, "t0": time.time()}
+
+    def start(self):
+        with self.lock:
+            if self.started:
+                return
+            self.started = True
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        for frame in self.source.frames():
+            with self.lock:
+                if isinstance(frame, bytes):          # mode B 已是 jpeg
+                    self.jpeg = frame
+                else:
+                    img = Image.fromarray(frame)
+                    buf = io.BytesIO()
+                    img.save(buf, "JPEG", quality=self.quality)
+                    self.jpeg = buf.getvalue()
+                    self.rgb = frame
+                self.stats["frames"] += 1
+                dt = time.time() - self.stats["t0"]
+                if dt > 2:
+                    self.stats["fps"] = self.stats["frames"] / dt
+                    self.stats["frames"] = 0
+                    self.stats["t0"] = time.time()
+
+    def get_jpeg(self):
+        with self.lock:
+            return self.jpeg
+
+    def get_rgb(self):
+        with self.lock:
+            return self.rgb
+
+
+# ---------------------------------------------------------------------------
+# 调参客户端（Phase 4 接入；无 tool server 时优雅降级）
+# ---------------------------------------------------------------------------
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+try:
+    from aiq_client import AiqClient
+    _HAS_AIQ = True
+except Exception:
+    _HAS_AIQ = False
+AIQ = None  # 运行时实例（_HAS_AIQ 且连接成功才非 None）
+
+# ---------------------------------------------------------------------------
+# HTTP 服务
+# ---------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    hub = None          # type: StreamHub
+    board = None
+    opts = None
+
+    def log_message(self, fmt, *args):
+        pass  # 静默访问日志
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/" or u.path == "/index.html":
+            fp = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                              "static", "index.html")
+            body = open(fp, "rb").read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif u.path == "/stream":
+            self._mjpeg()
+        elif u.path == "/snapshot":
+            jpg = self.hub.get_jpeg()
+            if not jpg:
+                self._json({"error": "no frame yet"}, 503); return
+            rgb = self.hub.get_rgb()
+            name = f"/tmp/rkcam_{time.strftime('%H%M%S')}.jpg"
+            open(name, "wb").write(jpg)
+            self._json({"saved": name, "w": rgb.shape[1] if rgb is not None else 0,
+                        "h": rgb.shape[0] if rgb is not None else 0})
+        elif u.path == "/api/status":
+            st = dict(self.hub.stats)
+            st["aiq"] = (AIQ.connected() if AIQ else
+                         ("aiq_client 未安装" if not _HAS_AIQ else "未连接 tool server"))
+            st["board"] = self.board
+            self._json(st)
+        elif u.path == "/api/params":
+            if not AIQ:
+                self._json({"error": "aiq_client 不可用"}, 503)
+            else:
+                self._json(AIQ.get_all())
+        else:
+            self._json({"error": "not found", "path": u.path}, 404)
+
+    def do_POST(self):
+        if not AIQ:
+            self._json({"error": "aiq_client 不可用"}, 503); return
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/set":
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                req = json.loads(self.rfile.read(n) or b"{}")
+                ok = AIQ.set(req.get("key"), req.get("value"))
+                self._json({"ok": ok})
+            except Exception as e:
+                self._json({"error": str(e)}, 400)
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def _mjpeg(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.end_headers()
+        last = None
+        try:
+            while True:
+                jpg = self.hub.get_jpeg()
+                if jpg and jpg is not last:
+                    last = jpg
+                    hdr = (f"--frame\r\nContent-Type: image/jpeg\r\n"
+                           f"Content-Length: {len(jpg)}\r\n\r\n").encode()
+                    self.wfile.write(hdr + jpg + b"\r\n")
+                    self.wfile.flush()
+                time.sleep(0.03)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+def main():
+    ap = argparse.ArgumentParser(description="RK camera web 控制台")
+    ap.add_argument("--board", required=True, help="boards.json 里的板名")
+    ap.add_argument("--dev", default=None, help="video 节点（默认从 --auto 扫 mainpath）")
+    ap.add_argument("--size", default="640x480")
+    ap.add_argument("--fmt", default="NV12", choices=["NV12", "YUYV"])
+    ap.add_argument("--src", default=None, help="tcp://IP:PORT（mode B，直连板上 gst mjpeg）")
+    ap.add_argument("--port", type=int, default=8090)
+    ap.add_argument("--quality", type=int, default=70)
+    args = ap.parse_args()
+
+    boards = json.load(open(BOARDS_JSON))
+    b = next((x for x in boards["boards"] if x["name"] == args.board), None)
+    if not b:
+        sys.exit(f"板 '{args.board}' 不在 boards.json: {[x['name'] for x in boards['boards']]}")
+
+    if args.src:
+        src = TcpMjpegSource(args.src)
+    else:
+        dev = args.dev
+        if not dev:
+            # 自动探测: 板上 media-ctl 找 mainpath 对应 video 节点（找不到让用户 --dev 指定）
+            probe = subprocess.run(
+                b["connect"].split() +
+                ["for m in /dev/media*; do media-ctl -d $m -p 2>/dev/null | "
+                 "grep -B2 mainpath | grep -oE 'video[0-9]+'; done | head -1"],
+                capture_output=True, text=True, timeout=30)
+            dev = f"/dev/{probe.stdout.strip()}" if probe.stdout.strip() else None
+            if not dev:
+                sys.exit("自动探测 mainpath 失败——用 --dev /dev/videoN 显式指定")
+        w, h = (int(x) for x in args.size.lower().split("x"))
+        print(f"预览源: ssh → {dev} {w}x{h} {args.fmt}")
+        src = SshRawSource(args.board, dev, w, h, args.fmt, b["connect"])
+
+    hub = StreamHub(src, args.quality)
+    hub.start()
+
+    global AIQ
+    if _HAS_AIQ:
+        try:
+            AIQ = AiqClient(board_connect=b["connect"])
+            print(f"调参通道: {AIQ.connected()}")
+        except Exception as e:
+            print(f"调参通道初始化失败（预览不受影响）: {e}")
+            AIQ = None
+
+    Handler.hub, Handler.board, Handler.opts = hub, args.board, args
+    print(f"\n  ==> 浏览器打开 http://localhost:{args.port}  (板: {args.board})\n")
+    ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

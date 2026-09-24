@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>RK ISP 控制台</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 "Segoe UI", "Noto Sans CJK SC", sans-serif;
+         background: #14161a; color: #d7dce3; display: flex; min-height: 100vh; }
+  #preview { flex: 1; padding: 16px; display: flex; flex-direction: column; align-items: center; }
+  #preview img { max-width: 100%; max-height: calc(100vh - 120px); border: 1px solid #2e333d;
+                 border-radius: 6px; background: #000; }
+  #status { padding: 6px 10px; margin-top: 8px; color: #8b93a0; font-size: 12px; }
+  #panel { width: 330px; background: #1b1e24; border-left: 1px solid #2e333d; padding: 14px;
+           overflow-y: auto; }
+  h2 { font-size: 15px; margin: 4px 0 10px; color: #e6e9ee; }
+  h3 { font-size: 13px; margin: 14px 0 6px; color: #9fb0c8; text-transform: uppercase;
+       letter-spacing: .5px; }
+  .ctl { margin: 8px 0; }
+  .ctl label { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 2px; }
+  .ctl label .v { color: #6fb3ff; font-family: monospace; }
+  .ctl input[type=range] { width: 100%; }
+  button { background: #2a4a75; color: #fff; border: 0; border-radius: 4px; padding: 6px 12px;
+           cursor: pointer; margin: 4px 4px 0 0; font-size: 13px; }
+  button:hover { background: #35609b; }
+  button.warn { background: #75402a; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  #aiqstate { font-size: 12px; color: #8b93a0; margin-bottom: 8px; }
+  .ok { color: #6ecf7e; } .bad { color: #e07070; }
+  #snapbar { margin-top: 10px; font-size: 12px; color: #8b93a0; min-height: 18px; }
+</style>
+</head>
+<body>
+<div id="preview">
+  <img id="img" src="/stream" alt="camera preview">
+  <div id="status">connecting…</div>
+</div>
+<div id="panel">
+  <h2>RK ISP 控制台</h2>
+  <div id="aiqstate">调参通道: 检测中…</div>
+  <h3>操作</h3>
+  <div class="row">
+    <button onclick="snapshot()">📷 快照</button>
+    <button onclick="loadParams()" id="btnParams">读取当前参数</button>
+  </div>
+  <div id="snapbar"></div>
+
+  <h3>AE 曝光</h3>
+  <div class="ctl"><label>曝光模式 <span class="v" id="v-ae-mode">auto</span></label>
+    <div class="row"><button onclick="setP('ae.mode','auto')">Auto</button>
+    <button onclick="setP('ae.mode','manual')">Manual</button></div></div>
+  <div class="ctl"><label>曝光时间 <span class="v" id="v-ae-exp">—</span></label>
+    <input type="range" id="r-ae-exp" min="1" max="100000" value="1000" oninput="thset('ae.expTimeUs', this.value, 'v-ae-exp', v=>v+'us')"></div>
+  <div class="ctl"><label>模拟增益 <span class="v" id="v-ae-again">—</span></label>
+    <input type="range" id="r-ae-again" min="1024" max="65536" step="1024" value="1024" oninput="thset('ae.analogGain', this.value, 'v-ae-again', v=>(v/1024).toFixed(1)+'x')"></div>
+
+  <h3>AWB 白平衡</h3>
+  <div class="ctl"><label>白平衡模式 <span class="v" id="v-awb-mode">auto</span></label>
+    <div class="row"><button onclick="setP('awb.mode','auto')">Auto</button>
+    <button onclick="setP('awb.mode','manual')">Manual</button></div></div>
+  <div class="ctl"><label>R 增益 <span class="v" id="v-awb-r">—</span></label>
+    <input type="range" id="r-awb-r" min="100" max="800" step="1" value="256" oninput="thset('awb.gainR', this.value, 'v-awb-r', v=>(v/256).toFixed(2))"></div>
+  <div class="ctl"><label>B 增益 <span class="v" id="v-awb-b">—</span></label>
+    <input type="range" id="r-awb-b" min="100" max="800" step="1" value="256" oninput="thset('awb.gainB', this.value, 'v-awb-b', v=>(v/256).toFixed(2))"></div>
+
+  <h3>NR / 锐化 / 饱和度</h3>
+  <div class="ctl"><label>2D 降噪强度 <span class="v" id="v-nr2d">—</span></label>
+    <input type="range" id="r-nr2d" min="0" max="100" value="50" oninput="thset('nr.strength2d', this.value, 'v-nr2d')"></div>
+  <div class="ctl"><label>3D 降噪强度 <span class="v" id="v-nr3d">—</span></label>
+    <input type="range" id="r-nr3d" min="0" max="100" value="50" oninput="thset('nr.strength3d', this.value, 'v-nr3d')"></div>
+  <div class="ctl"><label>锐化强度 <span class="v" id="v-sharp">—</span></label>
+    <input type="range" id="r-sharp" min="0" max="100" value="50" oninput="thset('sharp.strength', this.value, 'v-sharp')"></div>
+  <div class="ctl"><label>饱和度 <span class="v" id="v-sat">—</span></label>
+    <input type="range" id="r-sat" min="0" max="200" value="100" oninput="thset('ccm.saturation', this.value, 'v-sat')"></div>
+
+  <h3>IQ 文件</h3>
+  <div class="row">
+    <button class="warn" onclick="setP('sysctl.saveIqFile','')">💾 快照当前参数回 IQ 文件</button>
+  </div>
+  <div id="snapbar2" class="ctl"></div>
+  <p style="color:#8b93a0;font-size:11.5px;margin-top:16px">
+    参数键与 5543 协议命令的映射见 skill 的 references/tool-server-protocol.md。
+    无 tool server 时滑块不生效（纯预览模式）。
+  </p>
+</div>
+
+<script>
+let stTimer = setInterval(refreshStatus, 2000);
+const thTimers = {};
+function refreshStatus() {
+  fetch('/api/status').then(r => r.json()).then(s => {
+    document.getElementById('status').textContent =
+      `fps: ${s.fps ? s.fps.toFixed(1) : 0}   frames: ${s.frames}   board: ${s.board}`;
+    const a = document.getElementById('aiqstate');
+    if (s.aiq === true) { a.innerHTML = '调参通道: <span class="ok">已连接 tool server</span>'; }
+    else { a.innerHTML = `调参通道: <span class="bad">${s.aiq}</span>`; }
+  }).catch(() => {});
+}
+function snapshot() {
+  fetch('/snapshot').then(r => r.json()).then(s => {
+    document.getElementById('snapbar').textContent = s.saved ? `已保存 ${s.saved} (${s.w}x${s.h})` : (s.error || '失败');
+  });
+}
+function setP(key, value) {
+  fetch('/api/set', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                     body: JSON.stringify({key, value})})
+    .then(r => r.json())
+    .then(s => {
+      const el = document.getElementById('v-' + key.replace('.', '-'));
+      if (el) el.textContent = String(value);
+      document.getElementById('snapbar').textContent = s.ok ? `已设置 ${key} = ${value}` : (s.error || '设置失败');
+    });
+}
+function thset(key, value, vid, fmt) {
+  document.getElementById(vid).textContent = fmt ? fmt(value) : value;
+  clearTimeout(thTimers[key]);
+  thTimers[key] = setTimeout(() => setP(key, parseInt(value)), 250);
+}
+function loadParams() {
+  fetch('/api/params').then(r => r.json()).then(p => {
+    if (p.error) { document.getElementById('snapbar').textContent = p.error; return; }
+    for (const [k, v] of Object.entries(p)) {
+      const el = document.getElementById('v-' + k.replace('.', '-'));
+      const r = document.getElementById('r-' + k.replace('.', '-'));
+      if (el) el.textContent = v;
+      if (r) r.value = v;
+    }
+    document.getElementById('snapbar').textContent = '已读取当前参数';
+  });
+}
+</script>
+</body>
+</html>

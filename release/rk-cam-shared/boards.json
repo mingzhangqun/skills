@@ -1,0 +1,53 @@
+{
+  "_comment": "RK camera skills 板卡档案。把 example 改成你的板子（字段说明见同目录 README.md）；可加多块板。",
+  "boards": [
+    {
+      "name": "example-rk3588",
+      "desc": "示例条目——改成你的板子: 名字/芯片/ISP代/SDK绝对路径/连接命令",
+      "chip": "rk3588",
+      "isp_gen": "ISP30",
+      "iq_dir": "isp3x",
+      "sdk": "/path/to/rk3588-linux6.1-sdk",
+      "kernel": "/path/to/rk3588-linux6.1-sdk/kernel",
+      "rkaiq": "/path/to/rk3588-linux6.1-sdk/external/camera_engine_rkaiq",
+      "rkaiq_standalone": null,
+      "toolchain": "/path/to/rk3588-linux6.1-sdk/prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-rockchip1031-linux-gnu-",
+      "dtb": "your-board.dtb",
+      "defconfig": "rockchip_rk3588_defconfig",
+      "sensor": null,
+      "connect": "ssh -o BatchMode=yes -o ConnectTimeout=6 root@192.168.1.100"
+    }
+  ],
+  "sdk_map": {
+    "rk3588": "/path/to/rk3588-sdk",
+    "rk3576": "/path/to/rk3576-sdk",
+    "rk1126b_ipc": "/path/to/rk1126b_ipc-sdk",
+    "rk1126b_platform": "/path/to/rk1126b_platform-sdk"
+  },
+  "chip_isp_map": {
+    "rk3588": {
+      "isp": "ISP30",
+      "iq_dir": "isp3x",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
+    },
+    "rk3576": {
+      "isp": "ISP39",
+      "iq_dir": "isp39",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
+    },
+    "rv1126b": {
+      "isp": "ISP35",
+      "iq_dir": "isp35",
+      "sensor_drv": "sysdrv/source/kernel/drivers/media/i2c",
+      "docs": "docs/zh/isp"
+    },
+    "rk356x": {
+      "isp": "ISP21",
+      "iq_dir": "isp21",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
+    }
+  }
+}
