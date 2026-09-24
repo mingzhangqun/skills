@@ -107,9 +107,22 @@ class SshRawSource:
             ch = {c: np.stack([q[:, dy, :, dx] for dy in (0, 1) for dx in (0, 1)
                                if order[dy * 2 + dx] == c]).mean(axis=0) for c in "rgb"}
             img = np.dstack([ch["r"], ch["g"], ch["b"]])
-            lo_, hi_ = np.percentile(img, [1, 99])       # 拉伸对比度（无 3A 裸图偏暗）
+            # --- 预览画质补偿（板上无 3A 时; 有 rkaiq 走 NV12 不进这里）---
+            # ① 对比度拉伸（亮度分位）——先增益
+            lum = img.mean(axis=2)
+            lo_, hi_ = np.percentile(lum, [1, 99])
             img = np.clip((img - lo_) / max(hi_ - lo_, 1e-6), 0, 1)
-            return (img * 255).astype(np.uint8)
+            # ② 灰世界 AWB: R/B 增益对齐 G 均值（限 0.5~2 防过矫）
+            mr, mg, mb = (float(img[:, :, i].mean()) for i in range(3))
+            img[:, :, 0] *= np.clip(mg / max(mr, 1e-6), 0.5, 2.0)
+            img[:, :, 2] *= np.clip(mg / max(mb, 1e-6), 0.5, 2.0)
+            # ③ 降噪放最后（增益之后）: 横 5 抽头压列 FPN 竖纹 + 竖 3 抽头，可分离卷积
+            H, W = img.shape[:2]
+            ph = np.pad(img, ((0, 0), (2, 2), (0, 0)), mode="edge")
+            img = (ph[:, 0:W] + ph[:, 1:W+1] + ph[:, 2:W+2] + ph[:, 3:W+3] + ph[:, 4:W+4]) / 5.0
+            pv = np.pad(img, ((1, 1), (0, 0), (0, 0)), mode="edge")
+            img = (pv[0:H] + pv[1:H+1] + pv[2:H+2]) / 3.0
+            return (np.clip(img, 0, 1) * 255).astype(np.uint8)
         if self.fmt == "NV12":
             y = a[:self.w * self.h].reshape(self.h, self.w).astype(np.float32)
             uv = a[self.w * self.h:].reshape(self.h // 2, self.w // 2, 2)
@@ -173,14 +186,16 @@ class TcpMjpegSource:
 
 class StreamHub:
     """帧枢纽: 单路拉流 → N 个订阅者（各自 latest 帧副本）"""
-    def __init__(self, source, quality):
+    def __init__(self, source, quality, recycle=300):
         self.source, self.quality = source, quality
+        self.recycle = recycle      # 周期性源回收秒数（漂移漏检兜底; 0=关）
         self.lock = threading.Lock()
         self.jpeg = None            # 最新已编码帧
         self.rgb = None             # 最新 RGB（调参/快照用）
         self.subs = 0
         self.started = False
-        self.stats = {"frames": 0, "fps": 0.0, "t0": time.time()}
+        self.stats = {"frames": 0, "fps": 0.0, "t0": time.time(), "resyncs": 0}
+        self._recent = []           # 最近帧灰度均值（漂移检测基线）
 
     def start(self):
         with self.lock:
@@ -191,13 +206,49 @@ class StreamHub:
 
     def _loop(self):
         errs = 0
-        for frame in self.source.frames():
+        while True:
+            t0 = time.time()
             try:
-                self._ingest(frame)
+                for frame in self._healthy_frames():
+                    self._ingest(frame)
+                    if self.recycle and time.time() - t0 > self.recycle:
+                        raise RuntimeError(f"周期性源回收（>{self.recycle}s 兜底防未检测漂移）")
             except Exception as e:
                 errs += 1
-                if errs <= 3 or errs % 50 == 0:
-                    print(f"[帧处理异常 x{errs}] {e}", file=sys.stderr)
+                print(f"[流异常 x{errs}] {type(e).__name__}: {e} → 重建拉流源", file=sys.stderr)
+                with self.lock:
+                    self.stats["resyncs"] += 1
+            time.sleep(0.5)
+
+    def _healthy_frames(self):
+        """包装源帧，检测字节流漂移特征:
+        ① 连续平帧（行内近常数 = 填充字节/坏帧连续出现，漂移的典型表现）
+        ② 均值跳变（帧边界错开时统计量突变）
+        命中即抛异常 → 外层重建源（字节流重同步）。漏检由周期回收兜底。"""
+        flat_streak = 0
+        prev_col = None
+        for frame in self.source.frames():
+            g = frame.mean(axis=2) if frame.ndim == 3 else frame
+            col = g.mean(axis=0)                  # 列剖面（w 向量）
+            m = float(g.mean())
+            if col.std() < 1:                     # 行内近常数
+                flat_streak += 1
+                if flat_streak > 5:
+                    raise RuntimeError(f"连续 {flat_streak} 平帧（字节流漂移特征）")
+                continue                          # 个别平帧（源启动/坏帧）跳过不展示
+            flat_streak = 0
+            if prev_col is not None and col.std() > 2:
+                # 帧间列剖面相关: 场景静止时 ≈1; 字节流水平错位后塌掉
+                c = np.corrcoef(col[::4], prev_col[::4])[0, 1]
+                if c < 0.3:
+                    raise RuntimeError(f"列剖面相关 {c:.2f}（帧边界漂移）")
+            prev_col = col
+            self._recent.append(m)
+            del self._recent[:-20]
+            base = float(np.mean(self._recent[:-1])) if len(self._recent) > 3 else None
+            if base and abs(m - base) > base * 1.5:
+                raise RuntimeError(f"帧均值跳变 mean={m:.0f} base={base:.0f}（疑似漂移）")
+            yield frame
 
     def _ingest(self, frame):
             with self.lock:
@@ -343,6 +394,8 @@ def main():
     ap.add_argument("--src", default=None, help="tcp://IP:PORT（mode B，直连板上 gst mjpeg）")
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--quality", type=int, default=70)
+    ap.add_argument("--recycle", type=int, default=300,
+                    help="拉流源周期回收秒数（漂移兜底; 0=关闭）")
     args = ap.parse_args()
 
     boards = json.load(open(BOARDS_JSON))
@@ -370,7 +423,7 @@ def main():
         print(f"预览源: ssh → {dev} {w}x{h} {args.fmt}{extra}"
               + ("（RAW 直解, 无 3A 颜色偏正常; 调参面板需板上 rkaiq）" if args.fmt in src.BAYER else ""))
 
-    hub = StreamHub(src, args.quality)
+    hub = StreamHub(src, args.quality, args.recycle)
     hub.start()
 
     global AIQ
