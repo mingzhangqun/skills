@@ -1,55 +1,64 @@
 #!/usr/bin/env bash
-# raw2png.sh — host 侧把 sensor RAW dump 转成可看的 png（无 ffmpeg 依赖，纯 python3+numpy+PIL）
-# 用法: ./raw2png.sh <raw文件> <width> <height> <bayer序列:rggb|grbg|gbrg|bggr> <位宽:8|10|12|16> [packed]
+# raw2png.sh — host 侧把 sensor RAW dump 转成可看的 png（纯 python3+numpy+PIL，无 ffmpeg 依赖）
+# 用法: ./raw2png.sh <raw文件> <width> <height> <bayer序列:rggb|grbg|gbrg|bggr> <位宽:8|10|12|16> [packed] [stride]
 #   packed  = MIPI packed RAW（RAW10: 4像素5字节; RAW12: 2像素3字节）——rk3588 v4l2 直抓默认是 packed
 #   不带 packed = 已解包的 16bit 端对齐 raw（每像素 2 字节）
-# 示例: ./raw2png.sh /tmp/cap.raw 3840 2160 rggb 10 packed
+#   stride  = 每行字节数（可选，0=紧密排列）。坑：RK rkcif 直抓的 compact RAW10 是 256 字节对齐
+#             stride——2304 宽 packed 本应 2880 B/行，实际是 3072！抓帧后 bytesused/height 一除便知。
+#             多帧文件默认取第一帧。
+# 示例: ./raw2png.sh /tmp/cap.raw 2304 1296 rggb 10 packed 3072
 set -euo pipefail
-[ $# -ge 5 ] || { sed -n '2,7p' "$0"; exit 2; }
-F="$1" W="$2" H="$3" BAYER="$4" BW="$5" PACKED="${6:-}"
+[ $# -ge 5 ] || { sed -n '2,8p' "$0"; exit 2; }
+F="$1" W="$2" H="$3" BAYER="$4" BW="$5" PACKED="${6:-}" STRIDE="${7:-0}"
 [ -f "$F" ] || { echo "!! 文件不存在: $F"; exit 1; }
 
 # 解析器: 系统 python3 有 numpy 用之，否则用 skills 专用 venv（~/.venvs/rk-cam）
 PY=python3; python3 -c "import numpy" 2>/dev/null || PY=$HOME/.venvs/rk-cam/bin/python
 
-"$PY" - "$F" "$W" "$H" "$BAYER" "$BW" "$PACKED" <<'EOF'
+"$PY" - "$F" "$W" "$H" "$BAYER" "$BW" "$PACKED" "$STRIDE" <<'EOF'
 import sys, warnings, numpy as np
 from PIL import Image
 
-f, w, h, bayer, bw, packed = sys.argv[1:7]
-w, h, bw = int(w), int(h), int(bw)
+f, w, h, bayer, bw, packed, stride = sys.argv[1:8]
+w, h, bw, stride = int(w), int(h), int(bw), int(stride)
 data = np.fromfile(f, dtype=np.uint8)
 max_val = (1 << bw) - 1
 
+# ---- 每行像素字节数（stride=0 时紧密排列）----
 if packed:
-    if bw == 10:
-        # MIPI RAW10: 4 像素 5 字节（4 高字节 + 1 字节拼 4×2bit 低位）
-        n = (w * h + 3) // 4 * 5
-        data = data[:n].reshape(-1, 5)
-        hi = data[:, :4].astype(np.uint16)
-        lo = data[:, 4]
-        raw = np.empty((data.shape[0], 4), np.uint16)
-        raw[:, 0] = (hi[:, 0] << 2) | ((lo >> 0) & 3)
-        raw[:, 1] = (hi[:, 1] << 2) | ((lo >> 2) & 3)
-        raw[:, 2] = (hi[:, 2] << 2) | ((lo >> 4) & 3)
-        raw[:, 3] = (hi[:, 3] << 2) | ((lo >> 6) & 3)
-        raw = raw.reshape(-1)[:w * h]
-    elif bw == 12:
-        # MIPI RAW12: 2 像素 3 字节
-        n = (w * h + 1) // 2 * 3
-        data = data[:n].reshape(-1, 3)
-        p0 = (data[:, 0].astype(np.uint16) << 4) | (data[:, 1] >> 4)
-        p1 = (data[:, 2].astype(np.uint16) << 4) | (data[:, 1] & 0xF)
-        raw = np.column_stack([p0, p1]).reshape(-1)[:w * h]
-    else:
+    row_bytes = w * 10 // 8 if bw == 10 else w * 12 // 8 if bw == 12 else None
+    if row_bytes is None:
         print(f"!! packed 只支持 10/12 位，当前 {bw}", file=sys.stderr); sys.exit(2)
 else:
-    if bw == 8:
-        raw = data[:w * h].astype(np.uint16)
-    else:
-        raw = data[:w * h * 2].view(np.uint16)  # 小端 16bit/像素
+    row_bytes = w if bw == 8 else w * 2
+stride = stride if stride > 0 else row_bytes
 
-raw = raw.reshape(h, w).astype(np.float64)
+nframes = data.size // (stride * h)
+if nframes == 0:
+    print(f"!! 文件太小: {data.size} B < 1 帧 ({stride*h} B)", file=sys.stderr); sys.exit(1)
+data = data[:stride * h].reshape(h, stride)   # 取第一帧
+if stride != row_bytes:
+    print(f"stride={stride} B/行 (像素数据 {row_bytes} B/行, 对齐余量 {stride-row_bytes} B)")
+pix = data[:, :row_bytes]
+
+if packed and bw == 10:
+    # MIPI RAW10: 4 像素 5 字节（4 高字节 + 1 字节拼 4×2bit 低位）
+    g = pix.reshape(h, -1, 5)
+    lo = g[:, :, 4]
+    raw = np.empty((h, w), np.uint16)
+    for i in range(4):
+        raw[:, i::4] = (g[:, :, i].astype(np.uint16) << 2) | ((lo >> (2 * i)) & 3)
+elif packed and bw == 12:
+    # MIPI RAW12: 2 像素 3 字节
+    g = pix.reshape(h, -1, 3)
+    p0 = (g[:, :, 0].astype(np.uint16) << 4) | (g[:, :, 1] >> 4)
+    p1 = (g[:, :, 2].astype(np.uint16) << 4) | (g[:, :, 1] & 0xF)
+    raw = np.column_stack([p0, p1])[:, :w]
+elif not packed and bw == 8:
+    raw = pix.astype(np.uint16)
+else:  # 16bit 端对齐
+    raw = pix.view(np.uint16)
+raw = raw[:, :w].astype(np.float64)
 
 # ---- 统计（先看数字再看图）----
 print(f"统计: min={raw.min():.0f} max={raw.max():.0f} mean={raw.mean():.1f} ({100*raw.mean()/max_val:.1f}% of full scale)")
@@ -82,11 +91,10 @@ def fill_nn(A, dy, dx):
     sub = A[dy::2, dx::2]
     return np.repeat(np.repeat(sub, 2, axis=0), 2, axis=1)
 
-# 找 R 与 B 的子格位置
 pos = {}
 for dy in (0, 1):
     for dx in (0, 1):
-        pos[C[dy * 2 + dx]] = (dy, dx)
+        pos.setdefault(C[dy * 2 + dx], (dy, dx))
 rdy, rdx = pos["r"]; bdy, bdx = pos["b"]
 Rf = fill_nn(R, rdy, rdx)
 Bf = fill_nn(B, bdy, bdx)
@@ -102,5 +110,5 @@ Gf = np.where(gmask, G, np.nan_to_num(fill))
 rgb = np.dstack([Rf, Gf, Bf])
 out = f.rsplit(".", 1)[0] + ".png"
 Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).save(out)
-print(f"已输出: {out}  (bayer={bayer}；无 3A 裸解码颜色必然偏，正常)")
+print(f"已输出: {out}  (文件含 {nframes} 帧，取第 1 帧; bayer={bayer}；无 3A 裸解码颜色必然偏，正常)")
 EOF

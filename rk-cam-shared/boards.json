@@ -18,7 +18,7 @@
     },
     {
       "name": "devkit3588",
-      "desc": "RK3588 devkit 参考板（office LAN 192.168.111.160，经 pve 跳板；板子常关机，连不上先确认上电）",
+      "desc": "Seeed reComputer rk3588 Devkit（ssh 别名 rk3588 = recomputer-rk3588-devkit.lan, 用户 seeed）。Armbian 风格 /boot + dtbo overlay。已验证（2026-09-24）: CAM0 接 rpi camera v3 (imx708@i2c3:0x1a + dw9817@0x0c)，overlay=recomputer-rk3588-devkit-cam0-rpi-v3，raw 出图 OK。注意: seeed 用户 sudo 需密码（i2cdetect/改 /boot 要交互），dmesg/media-ctl/v4l2 免 sudo",
       "chip": "rk3588",
       "isp_gen": "ISP30",
       "iq_dir": "isp3x",
@@ -27,9 +27,10 @@
       "rkaiq": "/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk/external/camera_engine_rkaiq",
       "rkaiq_standalone": null,
       "toolchain": "/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk/prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-rockchip1031-linux-gnu-",
-      "dtb": "rk3588-evb1-lp4x-v10.dtb",
+      "dtb": "rk3588-recomputer-rk3588-devkit.dtb",
       "defconfig": "rockchip_rk3588_defconfig",
-      "connect": "ssh -o BatchMode=yes -o ConnectTimeout=6 -J pve root@192.168.111.160"
+      "sensor": "imx708 (rpi camera v3, CAM0, m00_f_imx708 3-001a)",
+      "connect": "ssh -o BatchMode=yes -o ConnectTimeout=6 rk3588"
     }
   ],
   "sdk_map": {
