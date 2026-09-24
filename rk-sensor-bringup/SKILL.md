@@ -16,7 +16,7 @@ description: >-
 
 ```bash
 source /home/mingzq/w/skills/rk-cam-shared/lib.sh
-rk_boards                     # 列板卡（industrial=rk3576, devkit3588=rk3588）
+rk_boards                     # 列板卡（devkit3588=rk3588；新板照 boards.json 加条目）
 rk_check_board <板名>          # 连通 + camera 栈在位检查（media 设备/iqfiles/3A server）
 ```
 
@@ -56,7 +56,6 @@ make ARCH=arm64 CROSS_COMPILE=$(rk_board_field <板> toolchain) <dtb>.dtb -j$(np
 rscp_to <板> arch/arm64/boot/dts/rockchip/<dtb>.dtb /boot/   # 或按板启动方式放对位置
 rsh <板> 'reboot'
 ```
-（rk3576 industrial 板注意：当前是 Seeed 原厂镜像，内核版本与 SDK 不一致时需整刷或换 kernel——见 boards.json 描述）
 
 ### 阶段 6 — pipeline 验证
 ```bash

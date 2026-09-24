@@ -14,14 +14,13 @@
 ```bash
 source rk-cam-shared/lib.sh
 rk_boards                    # 列板卡
-rk_check_board industrial    # 连通 + camera 栈在位检查
-rsh industrial 'v4l2-ctl --list-devices'
+rk_check_board devkit3588    # 连通 + camera 栈在位检查
+rsh devkit3588 'v4l2-ctl --list-devices'
 ```
 
 ## 连接拓扑（本工作站）
 
-- `industrial`（RK3576）: `ssh industrial` 直连（recomputer-rk3576-industrial.lan）
-- `devkit3588`（RK3588）: `ssh -J pve root@192.168.111.160`（office LAN，板子常关机）
+- `devkit3588`（RK3588）: `ssh rk3588`（recomputer-rk3588-devkit.lan，用户 seeed，sudo 需密码）
 - `rk1126b` 等其他板：往 boards.json 加条目
 
 ## 位置约定

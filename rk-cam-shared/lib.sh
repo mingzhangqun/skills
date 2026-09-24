@@ -29,7 +29,7 @@ rk_board_assert() {
 # ---- 板上执行 / 传文件 --------------------------------------------------
 
 # rsh <board> <command...>  — 在板上执行命令（经 boards.json 的 connect 通道）
-#   例: rsh industrial 'ls /dev/media*'
+#   例: rsh devkit3588 'ls /dev/media*'
 #       rsh devkit3588 'v4l2-ctl --list-devices'
 rsh() {
     local board="$1"; shift
