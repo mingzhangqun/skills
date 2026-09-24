@@ -235,6 +235,7 @@ try:
 except Exception:
     _HAS_AIQ = False
 AIQ = None  # 运行时实例（_HAS_AIQ 且连接成功才非 None）
+AIQ_ERR = None  # 降级原因（面板/状态栏如实展示）
 
 # ---------------------------------------------------------------------------
 # HTTP 服务
@@ -281,12 +282,13 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/status":
             st = dict(self.hub.stats)
             st["aiq"] = (AIQ.connected() if AIQ else
-                         ("aiq_client 未安装" if not _HAS_AIQ else "未连接 tool server"))
+                         ("aiq_client 模块未安装" if not _HAS_AIQ else
+                          (AIQ_ERR or "未连接 tool server")))
             st["board"] = self.board
             self._json(st)
         elif u.path == "/api/params":
             if not AIQ:
-                self._json({"error": "aiq_client 不可用"}, 503)
+                self._json({"error": AIQ_ERR or "aiq_client 模块未安装（检查 webui/aiq_client.py）"}, 503)
             else:
                 self._json(AIQ.get_all())
         else:
@@ -294,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not AIQ:
-            self._json({"error": "aiq_client 不可用"}, 503); return
+            self._json({"error": AIQ_ERR or "aiq_client 模块未安装（检查 webui/aiq_client.py）"}, 503); return
         u = urllib.parse.urlparse(self.path)
         if u.path == "/api/set":
             n = int(self.headers.get("Content-Length", 0))
@@ -379,6 +381,9 @@ def main():
             AIQ = c
             print("调参通道: 已连接 tool server")
         except Exception as e:
+            global AIQ_ERR
+            AIQ_ERR = ("板上 rkaiq_tool_server 未运行（TCP 5543 不通）——调参不可用，预览不受影响。"
+                       "部署方法见 rk-aiq-runtime skill（需 rkaiq_3A_server + rkaiq_tool_server）")
             print(f"调参通道不可用（预览不受影响）: {type(e).__name__}")
             AIQ = None
 
