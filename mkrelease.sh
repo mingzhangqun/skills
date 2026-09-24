@@ -78,6 +78,10 @@ cp tools/release/README.md release/README.md
 cp tools/release/rk-cam-shared-README.md release/rk-cam-shared/README.md
 cp tools/release/boards.json release/rk-cam-shared/boards.json
 cp tools/release/gitignore release/.gitignore
+# 架构图（源在 diagram/，随文档一起发布）
+mkdir -p release/diagram
+cp diagram/rk-camera-skills-architecture/architecture.svg release/diagram/
+cp diagram/rk-camera-skills-architecture/architecture@2x.png release/diagram/
 
 # 5) 审计（任何命中即失败，不污染 release 仓库）
 if grep -rnE --exclude-dir=.git "mingzq|srv78|devkit3588|industrial|192\.168\.1\.77|w/notes|recomputer|-J pve" release/ \

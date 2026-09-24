@@ -1,0 +1,239 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1460 910">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap');
+    text { font-family: 'JetBrains Mono', 'Noto Sans SC', 'PingFang SC', sans-serif; }
+  </style>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+    </pattern>
+    <marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/>
+    </marker>
+    <marker id="arrow-cyan" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#22d3ee"/>
+    </marker>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#60a5fa"/>
+    </marker>
+    <marker id="arrow-violet" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#a78bfa"/>
+    </marker>
+    <marker id="arrow-orange" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#fb923c"/>
+    </marker>
+    <marker id="arrow-amber-open" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polyline points="0 0, 10 3.5, 0 7" fill="none" stroke="#fbbf24" stroke-width="1.5"/>
+    </marker>
+  </defs>
+
+  <!-- ===== 背景 ===== -->
+  <rect width="100%" height="100%" fill="#0f172a"/>
+  <rect width="100%" height="100%" fill="url(#grid)"/>
+
+  <!-- ===== 区块边界 ===== -->
+  <rect x="250" y="95" width="430" height="610" rx="12" fill="none" stroke="#34d399" stroke-width="1" stroke-dasharray="8,4"/>
+  <text x="262" y="111" fill="#34d399" font-size="9" font-weight="600">Claude skills — 本仓库三个技能目录 + 共享层</text>
+
+  <rect x="730" y="95" width="300" height="383" rx="12" fill="none" stroke="#60a5fa" stroke-width="1" stroke-dasharray="8,4"/>
+  <text x="742" y="111" fill="#60a5fa" font-size="9" font-weight="600">工作站 host</text>
+
+  <rect x="1090" y="95" width="330" height="565" rx="12" fill="none" stroke="#a78bfa" stroke-width="1" stroke-dasharray="8,4"/>
+  <text x="1102" y="111" fill="#a78bfa" font-size="9" font-weight="600">目标板 RK3588 / RK3576（Linux）</text>
+
+  <rect x="250" y="735" width="1170" height="110" rx="12" fill="none" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4"/>
+  <text x="262" y="751" fill="#fbbf24" font-size="9" font-weight="600">Rockchip Linux SDK 源码树（$SDK）— 编译 / 刷写 → 板</text>
+
+  <!-- ===== 连接箭头（先画，位于框之下） ===== -->
+  <!-- A1 用户 → skills 区 -->
+  <line x1="200" y1="160" x2="245" y2="160" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+  <text x="222" y="150" fill="#22d3ee" font-size="8" text-anchor="middle">自然语言触发</text>
+
+  <!-- A2 rk-isp-tune → host 区 -->
+  <path d="M 660,515 L 700,515 L 700,400 L 725,400" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="694" y="466" fill="#94a3b8" font-size="7" text-anchor="middle" transform="rotate(-90 694 466)">scripts/webui</text>
+
+  <!-- A4 console → 浏览器 MJPEG -->
+  <line x1="880" y1="240" x2="880" y2="198" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+  <text x="888" y="222" fill="#60a5fa" font-size="7">MJPEG :8090</text>
+
+  <!-- A3 板 v4l2 → console（ssh 拉流） -->
+  <path d="M 1110,380 L 1070,380 L 1070,300 L 1015,300" fill="none" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrow-violet)"/>
+  <text x="1042" y="292" fill="#a78bfa" font-size="7" text-anchor="middle">NV12/RAW 流</text>
+  <text x="1056" y="352" fill="#94a3b8" font-size="7">ssh 管道</text>
+
+  <!-- A5 aiq_client → tool server（ssh -L 隧道 5543） -->
+  <path d="M 1010,410 L 1040,410 L 1040,162 L 1105,162" fill="none" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+  <text x="1048" y="212" fill="#60a5fa" font-size="7">ssh -L → 5543</text>
+  <text x="1048" y="222" fill="#94a3b8" font-size="7">分帧 JSON</text>
+
+  <!-- A6 tool server → 3A server（UNIX domain） -->
+  <line x1="1245" y1="194" x2="1245" y2="230" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrow-violet)"/>
+  <text x="1253" y="216" fill="#a78bfa" font-size="7">UNIX /tmp/domain0</text>
+
+  <!-- A7 3A server → v4l2（params/stats） -->
+  <line x1="1245" y1="310" x2="1245" y2="346" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrow-violet)"/>
+  <text x="1253" y="332" fill="#a78bfa" font-size="7">ISP params / stats</text>
+
+  <!-- A8 v4l2 → MIPI pipeline -->
+  <line x1="1245" y1="410" x2="1245" y2="446" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrow-violet)"/>
+
+  <!-- A9 iqfiles → 3A server（加载 IQ） -->
+  <path d="M 1380,604 L 1402,604 L 1402,272 L 1385,272" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow-violet)"/>
+  <text x="1396" y="440" fill="#a78bfa" font-size="7" text-anchor="end" transform="rotate(-90 1396 440)">加载 IQ</text>
+
+  <!-- A10 shared → host（rsh/rscp 基建） -->
+  <path d="M 660,645 L 705,645 L 705,470 L 725,470" fill="none" stroke="#fb923c" stroke-width="1.5" marker-end="url(#arrow-orange)"/>
+  <text x="712" y="560" fill="#fb923c" font-size="7" text-anchor="middle" transform="rotate(-90 712 560)">rsh / rscp (ssh)</text>
+
+  <!-- A11 skills 区 → SDK 条（读取依赖） -->
+  <line x1="465" y1="705" x2="465" y2="732" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow-amber-open)"/>
+  <text x="475" y="723" fill="#fbbf24" font-size="8">读：驱动 / DTS · rkaiq 源 · IQ · docs</text>
+
+  <!-- ===== 用户框 ===== -->
+  <rect x="40" y="120" width="160" height="80" rx="6" fill="#0f172a"/>
+  <rect x="40" y="120" width="160" height="80" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+  <text x="120" y="152" fill="white" font-size="11" font-weight="600" text-anchor="middle">用户 / Claude 会话</text>
+  <text x="120" y="170" fill="#94a3b8" font-size="8" text-anchor="middle">『sensor 不出图』</text>
+  <text x="120" y="182" fill="#94a3b8" font-size="8" text-anchor="middle">『调下偏色』…</text>
+
+  <!-- ===== 三个 skill ===== -->
+  <!-- rk-sensor-bringup -->
+  <rect x="270" y="130" width="390" height="130" rx="6" fill="#0f172a"/>
+  <rect x="270" y="130" width="390" height="130" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+  <text x="285" y="152" fill="#34d399" font-size="12" font-weight="700">rk-sensor-bringup</text>
+  <text x="645" y="152" fill="#94a3b8" font-size="9" text-anchor="end">① 点亮 → 出图</text>
+  <text x="285" y="172" fill="#e2e8f0" font-size="9">8 阶段分层验证：硬件 → I2C → 驱动 → DTS → 拓扑 → RAW</text>
+  <text x="285" y="190" fill="#94a3b8" font-size="9">references: 检查表 · DTS 模板 · 移植指南 · 排障树</text>
+  <text x="285" y="206" fill="#94a3b8" font-size="9">scripts: bringup-check.sh（分层体检）· raw2png.sh（RAW 解码）</text>
+  <text x="285" y="226" fill="#64748b" font-size="8">排障树 + 噪声日志清单 —— 每层拿铁证再进下一层</text>
+
+  <!-- rk-aiq-runtime -->
+  <rect x="270" y="290" width="390" height="130" rx="6" fill="#0f172a"/>
+  <rect x="270" y="290" width="390" height="130" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+  <text x="285" y="312" fill="#34d399" font-size="12" font-weight="700">rk-aiq-runtime</text>
+  <text x="645" y="312" fill="#94a3b8" font-size="9" text-anchor="end">② rkaiq / 3A 运行</text>
+  <text x="285" y="332" fill="#e2e8f0" font-size="9">启停 · 日志(hex 级别码) · IQ 文件链路(三段式匹配) · 重编部署</text>
+  <text x="285" y="350" fill="#94a3b8" font-size="9">references: 架构源码级 · iqfile 指南 · rebuild · troubleshooting</text>
+  <text x="285" y="366" fill="#94a3b8" font-size="9">scripts: rkaiq-ctl.sh（status/start/stop）· iq-push.sh（推 IQ+重启）</text>
+  <text x="285" y="386" fill="#64748b" font-size="8">代际错配 = SIGSEGV · 写无回包验证靠读</text>
+
+  <!-- rk-isp-tune -->
+  <rect x="270" y="450" width="390" height="130" rx="6" fill="#0f172a"/>
+  <rect x="270" y="450" width="390" height="130" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+  <text x="285" y="472" fill="#34d399" font-size="12" font-weight="700">rk-isp-tune</text>
+  <text x="645" y="472" fill="#94a3b8" font-size="9" text-anchor="end">③ 调参 + web 预览</text>
+  <text x="285" y="492" fill="#e2e8f0" font-size="9">实时(uapi/5543) + 静态(IQ 文件) 双通道 · 单位三口径换算</text>
+  <text x="285" y="510" fill="#94a3b8" font-size="9">references: 5543 协议逆向 · iq-params-map · tuning-cookbook</text>
+  <text x="285" y="526" fill="#94a3b8" font-size="9">scripts: console.py（web 控制台）· aiq_client.py（协议客户端）</text>
+  <text x="285" y="546" fill="#64748b" font-size="8">快照量化：拉普拉斯=清晰度 · 均值=曝光 —— 先量化再调参</text>
+
+  <!-- rk-cam-shared -->
+  <rect x="270" y="610" width="390" height="70" rx="6" fill="#0f172a"/>
+  <rect x="270" y="610" width="390" height="70" rx="6" fill="rgba(251,146,60,0.3)" stroke="#fb923c" stroke-width="1.5"/>
+  <text x="285" y="632" fill="#fb923c" font-size="11" font-weight="600">rk-cam-shared（共享层 · 无 SKILL.md）</text>
+  <text x="285" y="650" fill="#e2e8f0" font-size="9">boards.json 板卡档案（connect/芯片/ISP 代/SDK 路径）</text>
+  <text x="285" y="666" fill="#94a3b8" font-size="9">lib.sh：rsh / rscp_to / rk_check_board / rk_media_dump</text>
+
+  <!-- ===== host 工具 ===== -->
+  <!-- 浏览器 -->
+  <rect x="750" y="130" width="260" height="64" rx="6" fill="#0f172a"/>
+  <rect x="750" y="130" width="260" height="64" rx="6" fill="rgba(59,130,246,0.3)" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="880" y="156" fill="white" font-size="11" font-weight="600" text-anchor="middle">浏览器 localhost:8090</text>
+  <text x="880" y="176" fill="#94a3b8" font-size="9" text-anchor="middle">MJPEG 预览 + 调参滑块 + 快照</text>
+
+  <!-- console.py -->
+  <rect x="750" y="240" width="260" height="88" rx="6" fill="#0f172a"/>
+  <rect x="750" y="240" width="260" height="88" rx="6" fill="rgba(59,130,246,0.3)" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="880" y="264" fill="white" font-size="11" font-weight="600" text-anchor="middle">console.py — web 控制台</text>
+  <text x="880" y="282" fill="#94a3b8" font-size="9" text-anchor="middle">ssh 拉 NV12/RAW → RGB → MJPEG</text>
+  <text x="880" y="298" fill="#94a3b8" font-size="9" text-anchor="middle">REST /api/set → aiq_client</text>
+  <text x="880" y="316" fill="#64748b" font-size="8" text-anchor="middle">板上零依赖 · 断流自动重启</text>
+
+  <!-- aiq_client.py -->
+  <rect x="750" y="372" width="260" height="76" rx="6" fill="#0f172a"/>
+  <rect x="750" y="372" width="260" height="76" rx="6" fill="rgba(59,130,246,0.3)" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="880" y="396" fill="white" font-size="11" font-weight="600" text-anchor="middle">aiq_client.py — 5543 客户端</text>
+  <text x="880" y="414" fill="#94a3b8" font-size="9" text-anchor="middle">24B 头分帧 + JSON uapi（94 条路径）</text>
+  <text x="880" y="430" fill="#94a3b8" font-size="9" text-anchor="middle">面板语义键 / get / set</text>
+
+  <!-- ===== 板上运行时 ===== -->
+  <!-- tool server -->
+  <rect x="1110" y="130" width="270" height="64" rx="6" fill="#0f172a"/>
+  <rect x="1110" y="130" width="270" height="64" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="1245" y="156" fill="white" font-size="11" font-weight="600" text-anchor="middle">rkaiq_tool_server</text>
+  <text x="1245" y="176" fill="#94a3b8" font-size="9" text-anchor="middle">TCP 5543 调参桥 · 纯透传</text>
+
+  <!-- 3A server -->
+  <rect x="1110" y="234" width="270" height="76" rx="6" fill="#0f172a"/>
+  <rect x="1110" y="234" width="270" height="76" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="1245" y="260" fill="white" font-size="11" font-weight="600" text-anchor="middle">rkaiq_3A_server</text>
+  <text x="1245" y="278" fill="#94a3b8" font-size="9" text-anchor="middle">rkaiq 引擎（S40 自启）</text>
+  <text x="1245" y="294" fill="#94a3b8" font-size="9" text-anchor="middle">ipc_server ← UNIX domain0</text>
+
+  <!-- v4l2 -->
+  <rect x="1110" y="350" width="270" height="60" rx="6" fill="#0f172a"/>
+  <rect x="1110" y="350" width="270" height="60" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="1245" y="374" fill="white" font-size="11" font-weight="600" text-anchor="middle">v4l2-ctl / media-ctl</text>
+  <text x="1245" y="392" fill="#94a3b8" font-size="9" text-anchor="middle">video 节点 · 拓扑/格式控制</text>
+
+  <!-- MIPI pipeline -->
+  <rect x="1110" y="450" width="270" height="86" rx="6" fill="#0f172a"/>
+  <rect x="1110" y="450" width="270" height="86" rx="6" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="1245" y="474" fill="white" font-size="11" font-weight="600" text-anchor="middle">MIPI pipeline</text>
+  <text x="1245" y="492" fill="#94a3b8" font-size="9" text-anchor="middle">sensor → dphy → csi2 → rkcif → rkisp</text>
+  <text x="1245" y="508" fill="#94a3b8" font-size="9" text-anchor="middle">mainpath=NV12 · CIF 节点=RAW</text>
+  <text x="1245" y="524" fill="#64748b" font-size="8" text-anchor="middle">RAW10 stride 256 对齐（坑）</text>
+
+  <!-- iqfiles -->
+  <rect x="1110" y="576" width="270" height="56" rx="6" fill="#0f172a"/>
+  <rect x="1110" y="576" width="270" height="56" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="1245" y="600" fill="white" font-size="11" font-weight="600" text-anchor="middle">/etc/iqfiles/</text>
+  <text x="1245" y="618" fill="#94a3b8" font-size="9" text-anchor="middle">&lt;sensor&gt;_&lt;module&gt;_&lt;lens&gt; 三段式匹配</text>
+
+  <!-- ===== SDK 源码树 ===== -->
+  <g>
+    <rect x="270" y="772" width="255" height="52" rx="6" fill="#0f172a"/>
+    <rect x="270" y="772" width="255" height="52" rx="6" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="397" y="794" fill="white" font-size="11" font-weight="600" text-anchor="middle">kernel</text>
+    <text x="397" y="812" fill="#94a3b8" font-size="9" text-anchor="middle">sensor 驱动(200+) · camera DTS</text>
+  </g>
+  <g>
+    <rect x="561" y="772" width="255" height="52" rx="6" fill="#0f172a"/>
+    <rect x="561" y="772" width="255" height="52" rx="6" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="688" y="794" fill="white" font-size="11" font-weight="600" text-anchor="middle">external/camera_engine_rkaiq</text>
+    <text x="688" y="812" fill="#94a3b8" font-size="9" text-anchor="middle">rkaiq 源码 · 重编</text>
+  </g>
+  <g>
+    <rect x="852" y="772" width="255" height="52" rx="6" fill="#0f172a"/>
+    <rect x="852" y="772" width="255" height="52" rx="6" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="979" y="794" fill="white" font-size="11" font-weight="600" text-anchor="middle">rkaiq/iqfiles</text>
+    <text x="979" y="812" fill="#94a3b8" font-size="9" text-anchor="middle">IQ 源（isp3x / isp39 / …）</text>
+  </g>
+  <g>
+    <rect x="1143" y="772" width="255" height="52" rx="6" fill="#0f172a"/>
+    <rect x="1143" y="772" width="255" height="52" rx="6" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="1270" y="794" fill="white" font-size="11" font-weight="600" text-anchor="middle">docs</text>
+    <text x="1270" y="812" fill="#94a3b8" font-size="9" text-anchor="middle">移植 · 调参 · 排障指南</text>
+  </g>
+
+  <!-- ===== 图例 ===== -->
+  <g font-size="8">
+    <rect x="250" y="868" width="12" height="12" rx="2" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1"/>
+    <text x="268" y="878" fill="#94a3b8">Skill（知识 + 脚本）</text>
+    <rect x="400" y="868" width="12" height="12" rx="2" fill="rgba(251,146,60,0.3)" stroke="#fb923c" stroke-width="1"/>
+    <text x="418" y="878" fill="#94a3b8">共享层</text>
+    <rect x="480" y="868" width="12" height="12" rx="2" fill="rgba(59,130,246,0.3)" stroke="#60a5fa" stroke-width="1"/>
+    <text x="498" y="878" fill="#94a3b8">host 工具</text>
+    <rect x="570" y="868" width="12" height="12" rx="2" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1"/>
+    <text x="588" y="878" fill="#94a3b8">板上运行时</text>
+    <rect x="678" y="868" width="12" height="12" rx="2" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1"/>
+    <text x="696" y="878" fill="#94a3b8">硬件 / SDK 资源</text>
+    <line x1="810" y1="874" x2="840" y2="874" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <text x="848" y="878" fill="#94a3b8">虚线 = 读取依赖</text>
+  </g>
+
+  <!-- ===== 标题 ===== -->
+  <text x="30" y="36" fill="white" font-size="16" font-weight="700">RK Camera Skills — 整体架构</text>
+  <text x="30" y="54" fill="#94a3b8" font-size="9">三个 skill + 共享层 · host 工具链 · 板上运行时 · SDK 源码树 —— 覆盖 sensor 点亮 → 3A 运行 → ISP 调参全流程</text>
+</svg>
