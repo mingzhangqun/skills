@@ -16,7 +16,7 @@ description: >-
 
 ```bash
 source ~/.claude/skills/rk-cam-shared/lib.sh   # 按实际安装位置调整；本 skill 目录的 ../rk-cam-shared/lib.sh
-rk_boards                     # 列板卡（devkit3588=rk3588；新板照 boards.json 加条目）
+rk_boards                     # 列板卡（myboard=rk3588；新板照 boards.json 加条目）
 rk_check_board <板名>          # 连通 + camera 栈在位检查（media 设备/iqfiles/3A server）
 ```
 

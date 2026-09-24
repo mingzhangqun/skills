@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # console.py — RK ISP web 调参控制台（host 侧）
-# 启动: ./console.py --board devkit3588 [--dev /dev/video8] [--size 640x480] [--fmt NV12]
+# 启动: ./console.py --board myboard [--dev /dev/video8] [--size 640x480] [--fmt NV12]
 #       [--port 8090] [--quality 70]
 # 浏览器: http://localhost:8090
 #
@@ -9,7 +9,7 @@
 # 备选 mode B（板上 gst，低 host CPU）:
 #   板: gst-launch-1.0 v4l2src device=DEV ! video/x-raw,format=NV12 ! videoconvert ! \
 #       jpegenc ! multipartmux ! tcpserversink port=5544
-#   host: ./console.py --board devkit3588 --src tcp://板IP:5544
+#   host: ./console.py --board myboard --src tcp://板IP:5544
 # 调参通路（需板上 rkaiq_tool_server，见 rk-aiq-runtime）:
 #   页面滑块 → /api/set → aiq_client.py → ssh 隧道 → 板 TCP 5543
 

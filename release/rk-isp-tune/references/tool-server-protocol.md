@@ -75,7 +75,7 @@ PC/aiq_client.py ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.do
 
 ## 6. 客户端实现注意
 
-- 板在 office LAN 后 → 用 ssh 隧道（`ssh -N -L 45543:127.0.0.1:5543 <板连接>`）后连本地口；`aiq_client.py` 已内置。
+- 板不在直连网络（跳板/NAT 后）→ 用 ssh 隧道（`ssh -N -L 45543:127.0.0.1:5543 <板连接>`）后连本地口；`aiq_client.py` 已内置。
 - 写后验证靠 get（写无回包）。读超时 3s 合理（3A server 没跑时 tool server 转发失败直接关连接 → 连接错误）。
 - 抓 raw / 传文件等命令走 `TAG_*` RKID 分支（`ISP_ON` 在线抓图、`SendFile`、`I2CFUNC` i2c 读写等）——协议在 `rkaiq_online_protocol.cpp`（4.8k 行），v1 客户端未实现，需要时按同一方法逆向。
 - Android 上 domain socket 路径是 `/dev/socket/camera_tool%d`，且实测常年 Permission denied（噪声）。

@@ -22,7 +22,7 @@ description: >-
 
 ```bash
 cd scripts/webui
-./console.py --board devkit3588                    # dev: --dev /dev/videoN --size 1280x720
+./console.py --board myboard                    # dev: --dev /dev/videoN --size 1280x720
 # 浏览器: http://localhost:8090
 ```
 
@@ -38,14 +38,14 @@ cd scripts/webui
 
 ```bash
 cd scripts/webui
-./aiq_client.py --board devkit3588 panel ae.mode manual
-./aiq_client.py --board devkit3588 panel ae.expTimeUs 20000        # 20ms
-./aiq_client.py --board devkit3588 panel ae.analogGain 4096        # 4x（v4l2 口径 ×1024）
-./aiq_client.py --board devkit3588 panel awb.mode manual
-./aiq_client.py --board devkit3588 panel awb.gainB 300             # ×256 口径
-./aiq_client.py --board devkit3588 get /uapi/0/ae_uapi/queryExpInfo   # 读当前曝光实况
-./aiq_client.py --board devkit3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2,"bgain":1.8}'
-./aiq_client.py --board devkit3588 paths                          # 常用路径速查
+./aiq_client.py --board myboard panel ae.mode manual
+./aiq_client.py --board myboard panel ae.expTimeUs 20000        # 20ms
+./aiq_client.py --board myboard panel ae.analogGain 4096        # 4x（v4l2 口径 ×1024）
+./aiq_client.py --board myboard panel awb.mode manual
+./aiq_client.py --board myboard panel awb.gainB 300             # ×256 口径
+./aiq_client.py --board myboard get /uapi/0/ae_uapi/queryExpInfo   # 读当前曝光实况
+./aiq_client.py --board myboard set /uapi/0/awb_uapi/wbgain '{"rgain":1.2,"bgain":1.8}'
+./aiq_client.py --board myboard paths                          # 常用路径速查
 ```
 
 协议细节（封包/命令表/单位换算三口径）→ `references/tool-server-protocol.md`。**写无回包**，验证用 get。

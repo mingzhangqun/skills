@@ -9,10 +9,10 @@
 # 连接: 经 ssh 隧道（-L 本地口→板 5543），任何 boards.json 连接方式都能用。
 #
 # CLI:
-#   ./aiq_client.py --board devkit3588 get  /uapi/0/awb_uapi/mode
-#   ./aiq_client.py --board devkit3588 set  /uapi/0/awb_uapi/mode '{"mode":"OP_MANUAL"}'
-#   ./aiq_client.py --board devkit3588 panel awb.gainB 300      # 面板语义键
-#   ./aiq_client.py --board devkit3588 paths                     # 列出常用路径
+#   ./aiq_client.py --board myboard get  /uapi/0/awb_uapi/mode
+#   ./aiq_client.py --board myboard set  /uapi/0/awb_uapi/mode '{"mode":"OP_MANUAL"}'
+#   ./aiq_client.py --board myboard panel awb.gainB 300      # 面板语义键
+#   ./aiq_client.py --board myboard paths                     # 列出常用路径
 # 前置: 板上 rkaiq_3A_server 与 rkaiq_tool_server 都在跑（rk-aiq-runtime skill）。
 
 import json, os, socket, struct, subprocess, sys, time
