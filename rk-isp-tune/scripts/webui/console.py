@@ -36,10 +36,17 @@ BOARDS_JSON = os.path.join(os.path.dirname(os.path.realpath(__file__)),
 
 class SshRawSource:
     """mode A: ssh 拉板上 v4l2 原始流（NV12/YUYV）"""
-    def __init__(self, board, dev, w, h, fmt, connect):
+    BAYER = {"RG10": "rggb", "BA10": "grbg", "GB10": "gbrg", "BG10": "bggr"}  # fourcc → bayer 序列
+
+    def __init__(self, board, dev, w, h, fmt, connect, stride=0):
         self.board, self.dev, self.w, self.h, self.fmt = board, dev, w, h, fmt
         self.connect = connect
-        self.frame_bytes = w * h * 3 // 2 if fmt == "NV12" else w * h * 2
+        if fmt in self.BAYER:                       # packed RAW10, 256 对齐 stride
+            self.stride = stride or ((w * 10 // 8 + 255) // 256) * 256
+            self.frame_bytes = self.stride * h
+        else:
+            self.stride = 0
+            self.frame_bytes = w * h * 3 // 2 if fmt == "NV12" else w * h * 2
         self.proc = None
 
     def _start(self):
@@ -84,6 +91,25 @@ class SshRawSource:
 
     def _decode(self, raw):
         a = np.frombuffer(raw, np.uint8)
+        if self.fmt in self.BAYER:
+            g = a.reshape(self.h, self.stride)[:, :self.w * 10 // 8]
+            g = g.reshape(self.h, -1, 5)[:, : self.w // 4]
+            lo = g[:, :, 4]
+            px = np.empty((self.h, g.shape[1] * 4), np.uint16)
+            for i in range(4):
+                px[:, i::4] = (g[:, :, i].astype(np.uint16) << 2) | ((lo >> (2 * i)) & 3)
+            px = px.astype(np.float64) / 1023
+            # 半分辨率 demosaic: 2x2 四元组 → 1 像素（rggb: [R G; G B]，其余按 BAYER 表换位）
+            H2, W2 = self.h // 2, px.shape[1] // 2
+            q = px[: H2 * 2, : W2 * 2].reshape(H2, 2, W2, 2)
+            order = {"rggb": ("r", "g", "g", "b"), "grbg": ("g", "r", "b", "g"),
+                     "gbrg": ("g", "b", "r", "g"), "bggr": ("b", "g", "g", "r")}[self.BAYER[self.fmt]]
+            ch = {c: np.stack([q[:, dy, :, dx] for dy in (0, 1) for dx in (0, 1)
+                               if order[dy * 2 + dx] == c]).mean(axis=0) for c in "rgb"}
+            img = np.dstack([ch["r"], ch["g"], ch["b"]])
+            lo_, hi_ = np.percentile(img, [1, 99])       # 拉伸对比度（无 3A 裸图偏暗）
+            img = np.clip((img - lo_) / max(hi_ - lo_, 1e-6), 0, 1)
+            return (img * 255).astype(np.uint8)
         if self.fmt == "NV12":
             y = a[:self.w * self.h].reshape(self.h, self.w).astype(np.float32)
             uv = a[self.w * self.h:].reshape(self.h // 2, self.w // 2, 2)
@@ -164,7 +190,16 @@ class StreamHub:
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _loop(self):
+        errs = 0
         for frame in self.source.frames():
+            try:
+                self._ingest(frame)
+            except Exception as e:
+                errs += 1
+                if errs <= 3 or errs % 50 == 0:
+                    print(f"[帧处理异常 x{errs}] {e}", file=sys.stderr)
+
+    def _ingest(self, frame):
             with self.lock:
                 if isinstance(frame, bytes):          # mode B 已是 jpeg
                     self.jpeg = frame
@@ -300,7 +335,9 @@ def main():
     ap.add_argument("--board", required=True, help="boards.json 里的板名")
     ap.add_argument("--dev", default=None, help="video 节点（默认从 --auto 扫 mainpath）")
     ap.add_argument("--size", default="640x480")
-    ap.add_argument("--fmt", default="NV12", choices=["NV12", "YUYV"])
+    ap.add_argument("--fmt", default="NV12", choices=["NV12", "YUYV", "RG10", "BA10", "GB10", "BG10"])
+    ap.add_argument("--stride", type=int, default=0,
+                    help="每行字节数(0=自动; RAW10 按 256 对齐推算, rkcif 的坑)")
     ap.add_argument("--src", default=None, help="tcp://IP:PORT（mode B，直连板上 gst mjpeg）")
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--quality", type=int, default=70)
@@ -326,8 +363,10 @@ def main():
             if not dev:
                 sys.exit("自动探测 mainpath 失败——用 --dev /dev/videoN 显式指定")
         w, h = (int(x) for x in args.size.lower().split("x"))
-        print(f"预览源: ssh → {dev} {w}x{h} {args.fmt}")
-        src = SshRawSource(args.board, dev, w, h, args.fmt, b["connect"])
+        src = SshRawSource(args.board, dev, w, h, args.fmt, b["connect"], args.stride)
+        extra = f" stride={src.stride}" if src.stride else ""
+        print(f"预览源: ssh → {dev} {w}x{h} {args.fmt}{extra}"
+              + ("（RAW 直解, 无 3A 颜色偏正常; 调参面板需板上 rkaiq）" if args.fmt in src.BAYER else ""))
 
     hub = StreamHub(src, args.quality)
     hub.start()
@@ -335,10 +374,12 @@ def main():
     global AIQ
     if _HAS_AIQ:
         try:
-            AIQ = AiqClient(board_connect=b["connect"])
-            print(f"调参通道: {AIQ.connected()}")
+            c = AiqClient(board_connect=b["connect"])
+            c.get("/uapi/0/awb_uapi/mode", timeout=3)   # 真探测: 隧道本地口通≠远端 5543 通
+            AIQ = c
+            print("调参通道: 已连接 tool server")
         except Exception as e:
-            print(f"调参通道初始化失败（预览不受影响）: {e}")
+            print(f"调参通道不可用（预览不受影响）: {type(e).__name__}")
             AIQ = None
 
     Handler.hub, Handler.board, Handler.opts = hub, args.board, args
