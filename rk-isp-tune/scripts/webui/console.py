@@ -6,6 +6,8 @@
 #
 # 预览通路（默认 mode A，无需板上任何额外组件）:
 #   host ←ssh← 板 v4l2-ctl --stream-to=- (RAW NV12/YUYV) → numpy 转 RGB → JPEG → multipart MJPEG
+#   ⚠ 重要(实测): rkcif 缩放(如 4608→2304)会破坏 bayer 结构(行混合), 颜色全错——
+#     必须用 sensor 原生尺寸流, host 端再做降采样; stride 是 256 字节对齐(自动推算)
 # 备选 mode B（板上 gst，低 host CPU）:
 #   板: gst-launch-1.0 v4l2src device=DEV ! video/x-raw,format=NV12 ! videoconvert ! \
 #       jpegenc ! multipartmux ! tcpserversink port=5544
@@ -107,22 +109,15 @@ class SshRawSource:
             ch = {c: np.stack([q[:, dy, :, dx] for dy in (0, 1) for dx in (0, 1)
                                if order[dy * 2 + dx] == c]).mean(axis=0) for c in "rgb"}
             img = np.dstack([ch["r"], ch["g"], ch["b"]])
-            # --- 预览画质补偿（板上无 3A 时; 有 rkaiq 走 NV12 不进这里）---
-            # ① 对比度拉伸（亮度分位）——先增益
-            lum = img.mean(axis=2)
-            lo_, hi_ = np.percentile(lum, [1, 99])
-            img = np.clip((img - lo_) / max(hi_ - lo_, 1e-6), 0, 1)
-            # ② 灰世界 AWB: R/B 增益对齐 G 均值（限 0.5~2 防过矫）
+            # --- 预览 tone 链（板上无 3A 时; 有 rkaiq 走 NV12 不进这里）---
+            # ① 灰世界 AWB: R/B 增益对齐 G 均值（限 0.5~2 防过矫）
             mr, mg, mb = (float(img[:, :, i].mean()) for i in range(3))
-            img[:, :, 0] *= np.clip(mg / max(mr, 1e-6), 0.5, 2.0)
-            img[:, :, 2] *= np.clip(mg / max(mb, 1e-6), 0.5, 2.0)
-            # ③ 降噪放最后（增益之后）: 横 5 抽头压列 FPN 竖纹 + 竖 3 抽头，可分离卷积
-            H, W = img.shape[:2]
-            ph = np.pad(img, ((0, 0), (2, 2), (0, 0)), mode="edge")
-            img = (ph[:, 0:W] + ph[:, 1:W+1] + ph[:, 2:W+2] + ph[:, 3:W+3] + ph[:, 4:W+4]) / 5.0
-            pv = np.pad(img, ((1, 1), (0, 0), (0, 0)), mode="edge")
-            img = (pv[0:H] + pv[1:H+1] + pv[2:H+2]) / 3.0
-            return (np.clip(img, 0, 1) * 255).astype(np.uint8)
+            img = img * np.array([np.clip(mg / max(mr, 1e-6), 0.5, 2.0), 1.0,
+                                  np.clip(mg / max(mb, 1e-6), 0.5, 2.0)])
+            # ② 温和限幅（去两端极值，不做整幅拉伸）+ gamma 2.2（线性 raw 必需）
+            lo_, hi_ = np.percentile(img, [0.5, 99.5])
+            img = np.clip((img - lo_) / max(hi_ - lo_, 1e-6), 0, 1)
+            return (img ** (1 / 2.2) * 255).astype(np.uint8)
         if self.fmt == "NV12":
             y = a[:self.w * self.h].reshape(self.h, self.w).astype(np.float32)
             uv = a[self.w * self.h:].reshape(self.h // 2, self.w // 2, 2)

@@ -44,6 +44,20 @@ RAW 图 OK（阶段 7 过），ISP 不出图
     TX 节点 open 失败（见 §4 报错表）
 ```
 
+## 2.5 RAW 直读三坑（2026-09 实战沉淀，devkit3588/imx708）
+
+1. **rkcif 缩放流不能用于看颜色**：set-fmt 到小于 sensor 原生的尺寸时 rkcif 做行混合缩放，
+   bayer 结构被破坏——四种子像素排列怎么 demosaic 都是伪彩（且四排列的色度统计完全相同，
+   这正是判别特征）。**要颜色必须用 sensor 原生尺寸流**，降采样在 host 端做。
+   （原生 4608x2592@10bit ≈ 15.3MB/帧；ssh 拉流 ~32MB/s → 约 2fps 预览）
+2. **compact stride 是 256 字节对齐**：2304 宽 packed 本应 2880 B/行实际 3072；4608 宽 5760→5888。
+   `v4l2-ctl --get-fmt-video` 的 Bytes per Line 是权威，别算错。
+3. **CFA 排列以 sensor pad 的 mbus code 为准**（media-ctl -p 里 sensor 实体的 fmt，驱动默认值），
+   video 节点的 fourcc 是我们 set-fmt 给的只能参考；crop Left/Top 若为奇数会平移 bayer 相位。
+   验证方法：四排列纯 demosaic 对比（灰度版干净=解包对；某排列颜色像实景=CFA 对）。
+4. **线性 raw 直出必暗**：无 gamma 的 10bit 线性映射中位亮度只有 ~25%。判颜色用纯 demosaic，
+   看效果挂 tone 链（灰世界 AWB → 0.5/99.5 限幅 → γ2.2），rk-isp-tune 的 console.py 已内置。
+
 ## 3. 判定性实验：驱动层直抓（绕过所有用户态）
 
 media-ctl 手动使能全链 + v4l2-ctl 直抓。**成功 = 内核/DTS/供电/sensor 全部无辜，问题在用户态（rkaiq/HAL/应用）**；失败 = 问题在下面的层。
