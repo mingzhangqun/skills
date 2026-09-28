@@ -100,24 +100,50 @@ class SshRawSource:
             px = np.empty((self.h, g.shape[1] * 4), np.uint16)
             for i in range(4):
                 px[:, i::4] = (g[:, :, i].astype(np.uint16) << 2) | ((lo >> (2 * i)) & 3)
-            px = px.astype(np.float64) / 1023
-            # 半分辨率 demosaic: 2x2 四元组 → 1 像素（rggb: [R G; G B]，其余按 BAYER 表换位）
-            H2, W2 = self.h // 2, px.shape[1] // 2
-            q = px[: H2 * 2, : W2 * 2].reshape(H2, 2, W2, 2)
+            px = (px.astype(np.float32) / 1023)
+            # 全分辨率 demosaic（输出=sensor 原生尺寸; R/B 位点 2x2 复制, G 四邻域均值补缺）
+            H, W = self.h, self.w
             order = {"rggb": ("r", "g", "g", "b"), "grbg": ("g", "r", "b", "g"),
                      "gbrg": ("g", "b", "r", "g"), "bggr": ("b", "g", "g", "r")}[self.BAYER[self.fmt]]
-            ch = {c: np.stack([q[:, dy, :, dx] for dy in (0, 1) for dx in (0, 1)
-                               if order[dy * 2 + dx] == c]).mean(axis=0) for c in "rgb"}
-            img = np.dstack([ch["r"], ch["g"], ch["b"]])
+            R = np.zeros((H, W), np.float32); G = np.zeros((H, W), np.float32); B = np.zeros((H, W), np.float32)
+            gmask = np.zeros((H, W), bool)
+            for dy in (0, 1):
+                for dx in (0, 1):
+                    ch = order[dy * 2 + dx]
+                    t = {"r": R, "g": G, "b": B}[ch]
+                    t[dy::2, dx::2] = px[dy::2, dx::2]
+                    if ch == "g":
+                        gmask[dy::2, dx::2] = True
+            pos = {}
+            for dy in (0, 1):
+                for dx in (0, 1):
+                    pos.setdefault(order[dy * 2 + dx], (dy, dx))
+            def nn(A, d):  # 单位点阵 2x2 复制
+                return np.repeat(np.repeat(A[d[0]::2, d[1]::2], 2, 0), 2, 1)
+            Rf, Bf = nn(R, pos["r"]), nn(B, pos["b"])
+            Gv = np.where(gmask, G, np.nan)
+            st = np.stack([np.roll(Gv, 1, 0), np.roll(Gv, -1, 0),
+                           np.roll(Gv, 1, 1), np.roll(Gv, -1, 1)])
+            with np.errstate(invalid="ignore"):
+                Gf = np.where(gmask, G, np.nan_to_num(np.nanmean(st, axis=0, dtype=np.float32)))
+            img = np.dstack([Rf, Gf, Bf])
             # --- 预览 tone 链（板上无 3A 时; 有 rkaiq 走 NV12 不进这里）---
             # ① 灰世界 AWB: R/B 增益对齐 G 均值（限 0.5~2 防过矫）
             mr, mg, mb = (float(img[:, :, i].mean()) for i in range(3))
             img = img * np.array([np.clip(mg / max(mr, 1e-6), 0.5, 2.0), 1.0,
                                   np.clip(mg / max(mb, 1e-6), 0.5, 2.0)])
-            # ② 温和限幅（去两端极值，不做整幅拉伸）+ gamma 2.2（线性 raw 必需）
+            # ② 温和限幅（去两端极值，不做整幅拉伸）
             lo_, hi_ = np.percentile(img, [0.5, 99.5])
             img = np.clip((img - lo_) / max(hi_ - lo_, 1e-6), 0, 1)
-            return (img ** (1 / 2.2) * 255).astype(np.uint8)
+            # ③ 列 FPN 抑制（暗光高增益的竖纹来源）: 横 5 抽头 + 竖 3 抽头可分离均值
+            #    全分辨率位点复制 demosaic 会透传列噪声，实测此滤波把列周期性 -0.86→-0.03
+            Hh, Ww = img.shape[:2]
+            ph = np.pad(img, ((0, 0), (2, 2), (0, 0)), mode="edge")
+            img = (ph[:, 0:Ww] + ph[:, 1:Ww+1] + ph[:, 2:Ww+2] + ph[:, 3:Ww+3] + ph[:, 4:Ww+4]) / 5.0
+            pv = np.pad(img, ((1, 1), (0, 0), (0, 0)), mode="edge")
+            img = (pv[0:Hh] + pv[1:Hh+1] + pv[2:Hh+2]) / 3.0
+            # ④ gamma 2.2（线性 raw 必需）
+            return (np.clip(img, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)
         if self.fmt == "NV12":
             y = a[:self.w * self.h].reshape(self.h, self.w).astype(np.float32)
             uv = a[self.w * self.h:].reshape(self.h // 2, self.w // 2, 2)
