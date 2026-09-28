@@ -40,9 +40,10 @@ class SshRawSource:
     """mode A: ssh 拉板上 v4l2 原始流（NV12/YUYV）"""
     BAYER = {"RG10": "rggb", "BA10": "grbg", "GB10": "gbrg", "BG10": "bggr"}  # fourcc → bayer 序列
 
-    def __init__(self, board, dev, w, h, fmt, connect, stride=0):
+    def __init__(self, board, dev, w, h, fmt, connect, stride=0, tone=False):
         self.board, self.dev, self.w, self.h, self.fmt = board, dev, w, h, fmt
         self.connect = connect
+        self.tone = tone
         if fmt in self.BAYER:                       # packed RAW10, 256 对齐 stride
             self.stride = stride or ((w * 10 // 8 + 255) // 256) * 256
             self.frame_bytes = self.stride * h
@@ -127,22 +128,20 @@ class SshRawSource:
             with np.errstate(invalid="ignore"):
                 Gf = np.where(gmask, G, np.nan_to_num(np.nanmean(st, axis=0, dtype=np.float32)))
             img = np.dstack([Rf, Gf, Bf])
-            # --- 预览 tone 链（板上无 3A 时; 有 rkaiq 走 NV12 不进这里）---
-            # ① 灰世界 AWB: R/B 增益对齐 G 均值（限 0.5~2 防过矫）
+            if not self.tone:
+                # 纯 demosaic: 唯一处理 = 10bit 线性 → 8bit（暗是正常的，无 gamma）
+                return (np.clip(img, 0, 1) * 255).astype(np.uint8)
+            # --- 以下 tone 链默认关闭（--tone 开启）: AWB → 限幅 → 列FPN抑制 → γ2.2 ---
             mr, mg, mb = (float(img[:, :, i].mean()) for i in range(3))
             img = img * np.array([np.clip(mg / max(mr, 1e-6), 0.5, 2.0), 1.0,
                                   np.clip(mg / max(mb, 1e-6), 0.5, 2.0)])
-            # ② 温和限幅（去两端极值，不做整幅拉伸）
             lo_, hi_ = np.percentile(img, [0.5, 99.5])
             img = np.clip((img - lo_) / max(hi_ - lo_, 1e-6), 0, 1)
-            # ③ 列 FPN 抑制（暗光高增益的竖纹来源）: 横 5 抽头 + 竖 3 抽头可分离均值
-            #    全分辨率位点复制 demosaic 会透传列噪声，实测此滤波把列周期性 -0.86→-0.03
             Hh, Ww = img.shape[:2]
             ph = np.pad(img, ((0, 0), (2, 2), (0, 0)), mode="edge")
             img = (ph[:, 0:Ww] + ph[:, 1:Ww+1] + ph[:, 2:Ww+2] + ph[:, 3:Ww+3] + ph[:, 4:Ww+4]) / 5.0
             pv = np.pad(img, ((1, 1), (0, 0), (0, 0)), mode="edge")
             img = (pv[0:Hh] + pv[1:Hh+1] + pv[2:Hh+2]) / 3.0
-            # ④ gamma 2.2（线性 raw 必需）
             return (np.clip(img, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)
         if self.fmt == "NV12":
             y = a[:self.w * self.h].reshape(self.h, self.w).astype(np.float32)
@@ -415,6 +414,7 @@ def main():
     ap.add_argument("--src", default=None, help="tcp://IP:PORT（mode B，直连板上 gst mjpeg）")
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--quality", type=int, default=70)
+    ap.add_argument("--tone", action="store_true", help="RAW 预览 tone 链(灰世界AWB+限幅+列FPN抑制+γ2.2); 默认纯 demosaic 线性输出")
     ap.add_argument("--recycle", type=int, default=300,
                     help="拉流源周期回收秒数（漂移兜底; 0=关闭）")
     args = ap.parse_args()
@@ -439,7 +439,7 @@ def main():
             if not dev:
                 sys.exit("自动探测 mainpath 失败——用 --dev /dev/videoN 显式指定")
         w, h = (int(x) for x in args.size.lower().split("x"))
-        src = SshRawSource(args.board, dev, w, h, args.fmt, b["connect"], args.stride)
+        src = SshRawSource(args.board, dev, w, h, args.fmt, b["connect"], args.stride, args.tone)
         extra = f" stride={src.stride}" if src.stride else ""
         print(f"预览源: ssh → {dev} {w}x{h} {args.fmt}{extra}"
               + ("（RAW 直解, 无 3A 颜色偏正常; 调参面板需板上 rkaiq）" if args.fmt in src.BAYER else ""))
