@@ -4,7 +4,7 @@ Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包�
 下载清单与脚本在 `dl/download_list.txt` + `dl/download.sh`（redmine.rock-chips.com，可增量补拉）。
 
 - **只引用不拷贝**：skill/reference 引用本目录路径，PDF 属资料库层。
-- 解压约定：解压到 `unpack/`（已在 .gitignore 类似排除惯例中），目前已解 **ISP30、ISP39**，其余按需。
+- 解压约定：解压到 `unpack/`，目前已解 **ISP30、ISP39**，其余按需。
 - 分卷解压：`cat zip/<包名>.zip.* > /tmp/p.zip && unzip /tmp/p.zip -d unpack/ && rm /tmp/p.zip`
 
 ## 1. 代际包索引（按芯片选包）

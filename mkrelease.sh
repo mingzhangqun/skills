@@ -68,8 +68,10 @@ edit("rk-isp-tune/references/tool-server-protocol.md", [
 for p in REL.rglob("*"):
     if p.suffix in {".md", ".sh", ".py", ".json", ".html"} and p.is_file():
         s = p.read_text()
-        if "devkit3588" in s or "industrial" in s:
-            p.write_text(s.replace("devkit3588", "myboard").replace("industrial", "myboard"))
+        t = (s.replace("devkit3588", "myboard").replace("industrial", "myboard")
+               .replace("~/mnt/srv78/rk/sdk/isp", "<你的 RK 官方 ISP 文档库>"))
+        if t != s:
+            p.write_text(t)
 print("脱敏替换完成")
 EOF
 
