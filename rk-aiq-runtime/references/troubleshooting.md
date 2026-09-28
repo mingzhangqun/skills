@@ -29,6 +29,12 @@
 3. **3A 服务重启会甩掉 tool server**：tool server 的 domain 连接绑老进程。3A 意外重启后需
    `systemctl restart rkaiq-tool` 重连。
 
+4. **kernel panic（两次实锤，2026-09-28）**: 调参/预览高负载期，`ondemand` 调频高频切换 → rk860 CPU 供电芯片
+   (i2c fd880000, 0x42/0x43) I2C 写密集 → rk3x-i2c 竞态失联风暴 → DVFS 调压 -110 → printk 路径 Oops → panic。
+   特征: panic 前 dmesg 刷 `rk3x-i2c fd880000.i2c: timeout ... dev addr: 0x42/0x43`。
+   **缓解（已验证）**: 大核 governor 钉 performance（中断 262/s→0），板上已装 dvfs-pin.service 持久化。
+   注意与 VCM 异常区分: VCM 在 i2c-3 (0x0c)，不同总线，其 error -9 只影响 AF 不致命。
+
 ## 2. 标准诊断序列
 
 ```bash
