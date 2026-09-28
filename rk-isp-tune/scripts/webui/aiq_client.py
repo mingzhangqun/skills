@@ -65,7 +65,8 @@ COMMON_PATHS = [
 
 
 class AiqClient:
-    def __init__(self, board_connect=None, local_port=45543, board=None, timeout=5.0):
+    def __init__(self, board_connect=None, local_port=45543, board=None, timeout=5.0,
+                 probe_only=False):
         self.timeout = timeout
         self._seq = 0
         self._ssh = None
@@ -156,8 +157,13 @@ class AiqClient:
         self._send(CMD_WRITE, json.dumps(msg).encode())
         return True
 
-    def get(self, path, timeout=3.0):
-        """读，返回解析后的 JSON（value 字段的 dict）。"""
+    def get(self, path, timeout=3.0, force=False):
+        """读，返回解析后的 JSON。
+        ⚠ 实测(2026-09-28, seeed rkaiq): uapi READ 包会让 rkaiq_3A_server SEGV 崩溃
+          （journalctl -u rkaiq_3A 的 core-dump 时间点与读命令对齐）。默认拒绝。"""
+        if not force:
+            raise RuntimeError("uapi READ 已禁用: 实测会把 rkaiq_3A_server 打成 SEGV; "
+                               "确要读用 force=True（会崩 3A server）")
         if not path.startswith("/uapi/0/"):
             path = f"/uapi/0/{path.lstrip('/')}"
         # 读的 payload 也要 op/path；value 可空
@@ -178,7 +184,9 @@ class AiqClient:
         return self.set(path, fn(value))
 
     def get_all(self):
-        """面板初值: 能读的读，读不了的给 None。"""
+        """面板初值。⚠ READ 会 SEGV 3A server(实测)——不读板, 回静态提示。"""
+        return {"awb.mode": "auto(未读)",
+                "note": "读已禁用(READ 会崩 3A server)；滑块为纯写模式"}
         out = {}
         for probe in (("/uapi/0/awb_uapi/wbgain", ("awb.gainR", "awb.gainB")),
                       ("/uapi/0/awb_uapi/mode", ("awb.mode",)),
@@ -208,6 +216,7 @@ def main():
     ap.add_argument("--port", type=int, default=45543)
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("get"); g.add_argument("path")
+    g.add_argument("--force", action="store_true", help="强制读(实测会崩 3A server, 慎用)")
     s = sub.add_parser("set"); s.add_argument("path"); s.add_argument("value")
     p = sub.add_parser("panel"); p.add_argument("key"); p.add_argument("value")
     sub.add_parser("paths")
@@ -216,7 +225,7 @@ def main():
     c = AiqClient(board=a.board, local_port=a.port)
     try:
         if a.cmd == "get":
-            r = c.get(a.path)
+            r = c.get(a.path, force=a.force)
             print(json.dumps(r, indent=2, ensure_ascii=False))
         elif a.cmd == "set":
             val = json.loads(a.value) if a.value.strip().startswith(("{", "[", '"')) else a.value

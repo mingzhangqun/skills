@@ -15,6 +15,20 @@
 | 抓图命令无响应 | tool server 的 camera 模块没找到流节点 | 带 stream 设备参数重启 tool server（见其 `-h`）|
 | `IPCSERVER ... Permission denied` | Android 调试通道常年打不开 | **无害噪声**，忽略 |
 
+## 1.5 seeed rkaiq + imx708 三大实战坑（2026-09-28, devkit3588 实测）
+
+1. **AEC 冷启动死锁 → 出图全黑**：每次流启动 rkaiq 引擎把 sensor 曝光清近 0 → AE stats 全黑 →
+   `AEC:E:InputExp == 0` 死循环（journalctl -u rkaiq_3A 可见），sensor 永远不出亮图。
+   **解锁：直写 sensor 一次曝光即可** `v4l2-ctl -d /dev/v4l-subdev2 -c exposure=1000,analogue_gain=4096`
+   （给 AEC 一点亮它立刻自愈接管，之后 exposure/gain 会被自动调到合理值）。
+   console.py 已内置自动看门狗（近黑帧检测 → 自动直写）。
+2. **uapi READ 包会把 rkaiq_3A_server 打成 SEGV**：tool server(5543) 转发读命令 → 3A 段错误
+   core-dump → systemd 反复重启（NRestarts 涨）→ 每次重启换 /tmp/UNIX.domain0 → tool server 连接悬空。
+   **写命令实测安全**。aiq_client 的 get() 已默认禁读（force=True 才发）。
+   修复方向：换 value:"{}" 试读/给 Seeed 提 issue（redmine）。
+3. **3A 服务重启会甩掉 tool server**：tool server 的 domain 连接绑老进程。3A 意外重启后需
+   `systemctl restart rkaiq-tool` 重连。
+
 ## 2. 标准诊断序列
 
 ```bash

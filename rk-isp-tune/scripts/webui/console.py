@@ -65,20 +65,37 @@ class SshRawSource:
         return self.proc
 
     def frames(self):
-        """生成器: yield 已解码 RGB ndarray；断流自动重启"""
+        """生成器: yield 已解码 RGB ndarray；断流自动重启。
+        读侧追新: 凑满一帧后非阻塞清空管道积压，丢弃旧帧只保留最新——
+        避免处理耗时导致消费到几秒前的陈旧帧（ssh 字节流不丢旧字节，必须主动丢）。"""
+        import select
         while True:
             self._start()
+            fd = self.proc.stdout.fileno()
+            os.set_blocking(fd, False)
             raw = b""
             try:
                 while True:
                     need = self.frame_bytes - len(raw)
-                    chunk = self.proc.stdout.read(need)
-                    if not chunk:
-                        break
+                    chunk = self._read_exact(fd, need)      # select+read 等价阻塞读
+                    if chunk is None:
+                        break                                # EOF
                     raw += chunk
-                    if len(raw) == self.frame_bytes:
-                        yield self._decode(raw)
-                        raw = b""
+                    if len(raw) < self.frame_bytes:
+                        continue
+                    # 已有完整帧 → drain 管道现积压, 整帧丢弃, 只留最新
+                    while True:
+                        r, _, _ = select.select([fd], [], [], 0)
+                        if not r:
+                            break
+                        more = os.read(fd, 1 << 20)
+                        if not more:
+                            break
+                        raw += more
+                    drop = (len(raw) // self.frame_bytes - 1) * self.frame_bytes
+                    raw = raw[drop:] if drop > 0 else raw
+                    yield self._decode(raw[:self.frame_bytes])
+                    raw = raw[self.frame_bytes:]
             finally:
                 try: self.proc.kill()
                 except Exception: pass
@@ -91,6 +108,23 @@ class SshRawSource:
                 except Exception:
                     pass
             time.sleep(0.5)  # 断流后重启源
+
+    def _read_exact(self, fd, need):
+        """select 等待可读后读 need 字节（fd 已设非阻塞）；EOF 返回 None"""
+        import select as _sel
+        buf = b""
+        while len(buf) < need:
+            r, _, _ = _sel.select([fd], [], [])
+            if not r:
+                continue
+            try:
+                chunk = os.read(fd, need - len(buf))
+            except BlockingIOError:
+                continue
+            if not chunk:
+                return None if not buf else buf
+            buf += chunk
+        return buf
 
     def _decode(self, raw):
         a = np.frombuffer(raw, np.uint8)
@@ -246,11 +280,11 @@ class StreamHub:
         ② 均值跳变（帧边界错开时统计量突变）
         命中即抛异常 → 外层重建源（字节流重同步）。漏检由周期回收兜底。"""
         flat_streak = 0
+        bad_corr = 0
         prev_col = None
         for frame in self.source.frames():
             g = frame.mean(axis=2) if frame.ndim == 3 else frame
             col = g.mean(axis=0)                  # 列剖面（w 向量）
-            m = float(g.mean())
             if col.std() < 1:                     # 行内近常数
                 flat_streak += 1
                 if flat_streak > 5:
@@ -259,15 +293,15 @@ class StreamHub:
             flat_streak = 0
             if prev_col is not None and col.std() > 2:
                 # 帧间列剖面相关: 场景静止时 ≈1; 字节流水平错位后塌掉
+                # ⚠ 连续 2 帧异常才判漂移——AEC 收敛/场景切换的单帧突变是合法的
                 c = np.corrcoef(col[::4], prev_col[::4])[0, 1]
                 if c < 0.3:
-                    raise RuntimeError(f"列剖面相关 {c:.2f}（帧边界漂移）")
+                    bad_corr += 1
+                    if bad_corr >= 2:
+                        raise RuntimeError(f"列剖面相关连续低 ({c:.2f})（帧边界漂移）")
+                else:
+                    bad_corr = 0
             prev_col = col
-            self._recent.append(m)
-            del self._recent[:-20]
-            base = float(np.mean(self._recent[:-1])) if len(self._recent) > 3 else None
-            if base and abs(m - base) > base * 1.5:
-                raise RuntimeError(f"帧均值跳变 mean={m:.0f} base={base:.0f}（疑似漂移）")
             yield frame
 
     def _ingest(self, frame):
@@ -403,6 +437,28 @@ class Handler(BaseHTTPRequestHandler):
 # main
 # ---------------------------------------------------------------------------
 
+def aec_unlock_watchdog(hub, connect, sensor_subdev="/dev/v4l-subdev2", interval=5, cooldown=30):
+    """AEC 冷死锁自愈(实测 2026-09-28, seeed rkaiq + imx708):
+    每次流启动 rkaiq 引擎把 sensor 曝光清到近 0 → stats 全黑 → AEC 'InputExp==0' 报错死循环。
+    破解: 检测到近黑帧时直接 v4l2 写 sensor 曝光/增益, 给 AEC 一点亮 → 它随即自愈接管。"""
+    import subprocess as sp
+    args = connect.split()
+    cmd = f"v4l2-ctl -d {sensor_subdev} -c exposure=1000,analogue_gain=4096 2>/dev/null"
+    last_write = 0.0
+    while True:
+        time.sleep(interval)
+        rgb = hub.get_rgb()
+        if rgb is None:
+            continue
+        if float(rgb.mean()) < 15 and time.time() - last_write > cooldown:
+            try:
+                sp.run(args + [cmd], capture_output=True, timeout=10)
+                last_write = time.time()
+                print("[AEC解锁] 近黑帧 → 直写 sensor 曝光 1000行/4x")
+            except Exception as e:
+                print(f"[AEC解锁] 失败: {e}", file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description="RK camera web 控制台")
     ap.add_argument("--board", required=True, help="boards.json 里的板名")
@@ -415,6 +471,8 @@ def main():
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--quality", type=int, default=70)
     ap.add_argument("--tone", action="store_true", help="RAW 预览 tone 链(灰世界AWB+限幅+列FPN抑制+γ2.2); 默认纯 demosaic 线性输出")
+    ap.add_argument("--no-aec-unlock", action="store_true",
+                    help="关闭 AEC 冷死锁自动解锁(近黑帧→直写 sensor 曝光)")
     ap.add_argument("--recycle", type=int, default=300,
                     help="拉流源周期回收秒数（漂移兜底; 0=关闭）")
     args = ap.parse_args()
@@ -446,14 +504,17 @@ def main():
 
     hub = StreamHub(src, args.quality, args.recycle)
     hub.start()
+    if not args.no_aec_unlock:
+        threading.Thread(target=aec_unlock_watchdog, args=(hub, b["connect"]), daemon=True).start()
 
     global AIQ
     if _HAS_AIQ:
         try:
-            c = AiqClient(board_connect=b["connect"])
-            c.get("/uapi/0/awb_uapi/mode", timeout=3)   # 真探测: 隧道本地口通≠远端 5543 通
+            # ⚠ 实测(2026-09-28): uapi READ 包会把 rkaiq_3A_server 打成 SEGV——
+            #   探测只建 TCP 连接(不发包), 读一律禁用(aiq_client.py 有护栏)
+            c = AiqClient(board_connect=b["connect"], probe_only=True)
             AIQ = c
-            print("调参通道: 已连接 tool server")
+            print("调参通道: TCP 已连 tool server（读已禁用——READ 会 SEGV 3A server）")
         except Exception as e:
             global AIQ_ERR
             AIQ_ERR = ("板上 rkaiq_tool_server 未运行（TCP 5543 不通）——调参不可用，预览不受影响。"
