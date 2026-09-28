@@ -79,3 +79,43 @@ PC/aiq_client.py ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.do
 - 写后验证靠 get（写无回包）。读超时 3s 合理（3A server 没跑时 tool server 转发失败直接关连接 → 连接错误）。
 - 抓 raw / 传文件等命令走 `TAG_*` RKID 分支（`ISP_ON` 在线抓图、`SendFile`、`I2CFUNC` i2c 读写等）——协议在 `rkaiq_online_protocol.cpp`（4.8k 行），v1 客户端未实现，需要时按同一方法逆向。
 - Android 上 domain socket 路径是 `/dev/socket/camera_tool%d`，且实测常年 Permission denied（噪声）。
+
+## 7. 官方文档对照（Rockchip IQ Tools Guide v3.0.2，ISP33/39）
+
+官方对 ToolServer 的正式说明在 `Rockchip_IQ_Tools_Guide_ISP33_ISP39_CN_v3.0.2.pdf`（~/mnt/srv78/rk/sdk/isp/unpack/ISP39_Doc_250324/，索引见 rk-cam-shared/isp-docs-map.md）。与我们逆向结论互证的要点：
+
+### 7.1 官方启动方式与参数
+
+```
+rkaiq_tool_server [-d 0] [-w 1920] [-h 1080] [-c /dev/video0] [-s /dev/video11]
+  -d  sensor 选择（media-ctl -p 拓扑里 m00_b_xxx 的 NN，双摄 -d 1）
+  -c  capture 节点（默认 stream_cif_mipi_id0 = /dev/video0）
+  -s  stream/YUV 采集节点（默认 rkisp_mainpath = /dev/video11）
+  -i  IQ 文件读取路径（-r=0 时可忽略）
+  -w/-h  RTSP 预览输出分辨率（默认 1920x1080）
+  -n  在线连续 Raw 采集缓存数（默认 4，大批量采集加大）
+  -f  离线帧发送帧率（默认 10）
+```
+
+官方流程：**先起相机应用（rkipc/rkisp_demo），再起 tool_server**；启动脚本里建议相机应用后 `sleep 1` 再起。连接成功标志：`rkaiq_tool_server connect AIQ success`。
+
+### 7.2 connect AIQ failed 官方排查（与我们实战互补）
+
+1. `ps` 确认相机应用在跑（AIQ 由相机应用拉起——rkaiq-runtime 的 3A service 也一样）
+2. **`cat /proc/rkisp*`**：官方钦定的 ISP 模块状态口——只打印头部几行（clk/Interrupt/Input）= AIQ 没运行；打印模块列表但大部分 OFF = **缺 IQ 文件或命名错**（这条比翻 journalctl 快）
+3. tool_server 起得比 AIQ 初始化早 → 打 failed 无害，初始化完自动连上
+4. 双摄时会提示 `Please select AIQ node to connect:` 输入 index
+
+### 7.3 官方 FAQ：连接正常、写不报错、参数不生效
+
+- **双摄调错对象**：调的不是预览的那颗（调 Gamma/手动 AE 这类明显参数验证通路）
+- **内存耗尽**：ReadAll/WriteAll 大 JSON 时进程被杀（官方要求 ≥5MB 可用内存）——对应我们"CMA 太满导致 3A 重启"的同类经验
+- **AIQ 状态异常**：预览偏绿=没加载 IQ；画面正常但遮镜头亮度不响应=AE 停摆（采完整 AIQ log 提 redmine）
+- **应用 API 覆盖**：相机应用代码在调 AIQ API，把工具的写覆盖掉
+- **ISO 档位不一致**（高频坑）：NR/Sharp 等参数按 ISO 分档，改的档位 ≠ 当前工作档位；先用 TunerAssistant 读当前 ISO 定档位再改
+
+### 7.4 与逆向结论的差异/印证
+
+- 官方确认 tool_server "仅传递数据，不含拉流推流预览"——与我们"纯透传"结论一致；官方预览走 rtsp_server demo 或用户自己的应用
+- 官方 Tuner 的 AIQ 版本匹配机制（Get AIQ Version → 版本列表）解释了**协议/字段随 AIQ 版本变**的原因（asharp manual_v4/manual_v34 之类代际差异）——字段不生效先核 AIQ 版本
+- `strings /oem/usr/lib/librkaiq.so | grep "AIQ v"` 可直接读板上 AIQ 版本号

@@ -95,7 +95,58 @@ RAW10 是 MIPI packed（4 像素 5 字节），脚本会先解包再转 png。**
 | dmesg sensor probe 无任何输出 | 驱动没编/节点没开 | defconfig + DTS status |
 | i2cdetect 显示普通数字而非 UU | 驱动没绑定 | `ls /sys/bus/i2c/devices/<bus>-<addr>/driver` 判定 |
 
-## 5. 噪声日志清单（出现≠故障，别被带偏）
+## 5. 官方 MIPI 错误分类与处理顺序（Camera External FAQ v2.1 提炼）
+
+提炼自 RK 官方 `Camera_Exteranl_FAQ_v2.1.pdf`（§2，全文见 `~/mnt/srv78/rk/sdk/isp/`，索引见 rk-cam-shared/isp-docs-map.md）。
+MIPI 通路 = **DPHY → CSI-2 Controller → VICAP/ISP**，错误也按这三段分层。**处理顺序固定：从物理层往上修——底层错误会派生上层症状，跳层修必翻车**：
+
+```
+① D-PHY Level（ErrSotHS/ErrSotSyncHS/False Control）
+② CSI-2 Controller（ErrCsiFifoOverflow）
+③ CSI-2 Packet（ErrEccDouble/ErrEccCorrected/ErrorCrc）
+④ CSI-2 Protocol（ErrFrameSync/ErrFrameData）
+⑤ VICAP/ISP 接收级（ErrPicSize/ErrDataLoss/ErrViFifoOverflow）
+```
+
+### 5.1 dmesg 关键字 → 错误层映射（RV1126/RK356x/RK3588 一代驱动）
+
+| dmesg 打印 | 层 |
+|---|---|
+| `ERR1: start of transmission error(no synchronization...)` / `ERR2: ...synchronization can still be achieved` / `MIPI error: phy: 0x...` | ① D-PHY |
+| `ERR1: at least one crc error` / `ERR2: header error detected and corrected` / `MIPI error: packet: 0x...` | ③ Packet |
+| `ERR1: error matching frame start with frame end` / `incorrect frame sequence` / `ERR2: unrecognized data type` | ④ Protocol |
+| `MIPI error: size: 0x...`（ErrPicSize） | ⑤ VICAP |
+| `MIPI error: overflow: 0x...` | ⑤ VICAP |
+
+（寄存器值→bit 释义对照表在 FAQ 附录 C/G，RK3588 直接看 `mipi error` 前缀即可分层。）
+
+### 5.2 各层错误：含义 → 动作
+
+| 错误 | 含义 | 动作 |
+|---|---|---|
+| **ErrSotHS/ErrSotSyncHS** | SOT 时序不满足（settle 窗口错） | 核对三式：`Ths-settle > Ths-prepare`、`Ths-settle < Ths-prepare+Ths-zero`、`Tclk-settle > Tclk-prepare`；再查 HS sync 序列 `00011101`。settle 由 **link_freq 决定**（驱动 `link_freq_menu_items` 声明 bitrate，DPHY 按 FAQ §2.4 表配 Ths-settle）——配错 link_freq 是第一嫌疑 |
+| **False Control Error** | LP 状态序列非法 | 首查 **Dn/Dp 差分线接反**（接反后 LP-01 被认成 LP-10，HS 请求整个被误判）；上电瞬间 AVDD 时序引发的 LP11→LP00→LP11 也会触发（示波器抓上电波形） |
+| **ErrCsiFifoOverflow** | ISP 吞吐 < MIPI 速率 | 按保守式验算：`isp_clk(Hz) × 80% > (mipi_bitrate × lanes) / 12`；满足则查多 lane 间走线等长（不同步会同时报 ECC/CRC）。注意此检测仅 RK3288/3368/3399 支持 |
+| **ErrEccCorrected/EccDouble/CRC** | 包头/载荷校验错 | 先核对 lane 映射（DTS `data-lanes` 与硬件 lane0→lane0 一一对应）。**仅 ECC1/CRC**：PH 仍可靠 → 信号质量问题（幅度/阻抗/走线）；**ECC2**：PH 不可靠 → 会连锁触发 PicSize/DataLoss |
+| **ErrFrameSync** | FE 没配到同 VC 的 FS | 多为 ① 层错误的下游症状，先修 SOT |
+| **ErrPicSize/ErrDataLoss** | 采集数据量与设定分辨率不符 | 排查顺序放最后；上游 ①~④ 修干净再回来查 sensor 输出宽高/模式表 |
+
+### 5.3 无报错但采不到数据（FAQ §2.2 官方流程）
+
+I2C 正常、无任何 MIPI 报错、VICAP 说没数据 → 查 **MIPI DPHY Status 寄存器**（debugfs/`io -4`，地址表在 FAQ 附录 F/G）。状态位解读（高速传输正常时）：
+
+- `RxClkActiveHS=1`：Clk lane 收到高速时钟。**=0 → 示波器量 Clk lane**：无信号查 stream-on/连接/DPHY 电源；有信号再分 continue 模式（`StopstateClk` 应恒 0）与非 continue 模式（应 0/1 交替）
+- `StopstateData`：每条用到的 data lane 都应 **0/1 交替**（LP11 与 HS 交替）。某条不变 → 该 lane 信号幅度/接线问题；全交替但无数据 → 查 SOT 序列与 Ths-settle（回 §5.2 第一行）
+- `UlpsActiveNotClk=0`：Clk lane 进了 ULPS → 抓上电全程波形找异常 LP10
+
+### 5.4 sensor 侧实战条目（FAQ §1 精选，与排障树互补）
+
+- **曝光/增益生效帧差导致的闪烁**（FAQ 1.2）：曝光时间 N 帧写 N+2 生效、增益 N+1 生效 → AE 同时调两者时趋势错位闪烁。解法：驱动按 `exposure_valid_frame` 间隔设置，或 **group hold 让寄存器同帧生效**
+- **多寄存器曝光/增益写引起随机条纹**（FAQ 1.10，SC8220 实例）：同一时刻分多次写多个寄存器打乱时序 → **group hold 包住整组写**（驱动移植 checklist 项）
+- **双摄帧同步**（FAQ 0.2）：选型时就要挑支持硬件同步的 sensor（OV=FSIN 脚，Sony=XVS/XHS 脚）；内容同步由曝光时刻决定，单 ISP 分时处理双摄不碍事，应用按帧号配对
+- HDR 类型平台支持表（FAQ 0.1）已在 sensor-selection.md §4
+
+## 6. 噪声日志清单（出现≠故障，别被带偏）
 
 - 相机相关 `resetLinks start!`（每次 open 都出现，正常）
 - `IPCSERVER: cid[0] Error get socket Permission denied`（rkaiq 调试通道，源码注释自认 "will always failed"）
@@ -104,7 +155,7 @@ RAW10 是 MIPI packed（4 像素 5 字节），脚本会先解包再转 png。**
 - sensor 驱动 probe 时 `dummy regulator` 警告（电源由 PMIC/常供，正常）
 - `vana2/vdig/vddl dummy regulator`（dtsi 只给了部分供电的常见组合）
 
-## 6. 方法论备忘
+## 7. 方法论备忘
 
 - **决定性证据用"成功 vs 失败同时段日志 diff"**，别单看失败日志。
 - 画面量化：截图 → 拉普拉斯均值=清晰度、均值=曝光；`v4l2-ctl -C focus_absolute` 看镜头位置——**位置相同清晰度不同 = ISP 链差异而非对焦差异**。

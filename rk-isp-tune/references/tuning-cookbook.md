@@ -7,10 +7,19 @@
 | 症状 | 方向 |
 |---|---|
 | 过曝/欠曝（AE 仍自动） | AE target/ratio（IQ 文件 AEC 段）——先确认 AE 真的在调（`v4l2-ctl -l` 看 gain/exp 变不变；imx708 实测过 AEC 反馈恒 0 的闭源库 bug） |
-| 要锁曝光 | 实时: `panel ae.mode manual` + `ae.expTimeUs`/`ae.analogGain`；或 v4l2 ctrl 直设 sensor |
+| 要锁曝光 | 实时: sensor 直写（v4l2-ctl exposure/analogue_gain，**手动 AE 的 uapi 写已封禁**——会打死 rkaiq，见 aiq_client KEYMAP 注释） |
 | 低照度太暗 | 提增益上限（AE range / sensor Gain2Reg 段覆盖），代价是噪点；或拉 Gamma 暗部 |
 | 强光死白 | AE target 降 / 启用 DRC / HDR |
 | 画面忽明忽暗 | AE 收敛太快: AEC 段 damp/收敛系数放缓 |
+
+### 1.1 AEC 调优官方四步（Tuning Guide §3.1.1，顺序不能乱）
+
+前提（缺一样 AE 就调不准）：黑电平标定对、Shading 标定完、AWB/CCM 标定对、各模式预设一组 Gamma。
+
+1. **AE 权重表**（测光感兴趣区域）——IPC 场景主体在中央，中央权重高于周边
+2. **AE Route**（曝光量在时间/增益间的分配）——抓拍快速运动→限曝光时间优先增益；车牌白天→曝光限 2~4ms；夜晚低照→优先时间保噪声
+3. **AE SetPoint/DynamicSetpoint**（目标亮度）——实验室静物标准：中心高光区（纹理卡/陶瓷）不过曝、边角枯叶图/玫瑰亮度合理
+4. **收敛速度与平滑性**（一对平衡点）——防震荡前提下提收敛；行车/DV 场景需要快收敛。验证法：实验室开关灯测收敛
 
 ## 2. 色彩类
 
@@ -41,12 +50,16 @@
 
 ## 5. 标定类（一次性）
 
+**标定顺序**（官方流程图，Tuning Guide 图 3-2——顺序错则后续标定白做）：
+黑电平 → RawNR/YUVNR/3DNR → 静态坏点(DPCC) → 镜头 Shading(LSC) → AWB → CCM → 畸变(FEC)。
+
 | 任务 | 工具 |
 |---|---|
 | CCM 标定 | 24 色卡 + PC IQ Tool（闭源，redmine 下载）或手算矩阵 |
 | LSC 标定 | 均匀光源拍 raw → IQ Tool |
 | FEC 镜头畸变 | SDK 自带 `IspFec` 工具（rkaiq 树） |
 | AWB 标定 | 灰卡 + IQ Tool AWB 标定流程 |
+| 模组 OTP 个体校正 | OTP Calibration Guide（文档地图 ISP30/35/351 包内） |
 
 ## 6. 调到满意后的固化
 
@@ -57,8 +70,11 @@
 
 ## 7. 上游文档（深入）
 
-- `Rockchip_Tuning_Guide_ISP35_CN.pdf`（rk1126b/ipc/docs/zh/isp/，调参方法通用）
-- `Rockchip_Color_Optimization_Guide_ISP39_ISP33_ISP35_CN.pdf`（色彩精调）
-- `Rockchip_Development_Guide_ISP35_CN.pdf`（架构）
+**完整官方文档地图：`rk-cam-shared/isp-docs-map.md`**（~/mnt/srv78/rk/sdk/isp/ 全量索引，按 ISP 代际/问题类型查）。高频：
+
+- `Rockchip_Tuning_Guide_ISP30/ISP39`（各代参数语义权威：AEC 公共/线性/HDR 曝光参数、sensorinfo/moduleinfo、NR/Sharp 关键参数+名词解释）
+- `Rockchip_IQ_Tools_Guide_ISP33_ISP39_CN_v3.0.2`（官方 Tuner 用法、ToolServer 参数、在线调试 FAQ）
+- `Rockchip_Color_Optimization_Guide`（各代，色彩精调：AWB/CCM 标定光源数、工具版本配套）
+- `Rockchip_Development_Guide_ISP30`（369 页，全模块 uapi API 结构体——iq-params-map 的权威版）
 - RK3588/RK3576 最新文档索引: `$SDK/docs/cn/Common/ISP/The-Latest-Camera-Documents-Link.txt`（指到 redmine.rock-chips.com/documents/53）
 - 官方 PC 端 IQ Tool 下载: redmine（用 redmine-issue skill 问 FAE 或搜文档库）

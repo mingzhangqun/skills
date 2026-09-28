@@ -92,6 +92,7 @@ sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 | 写/改 camera dtsi | `references/dts-reference.md` |
 | 新 sensor 移植、改驱动 | `references/driver-porting.md` |
 | 拓扑不全/无中断/黑屏花屏/报错翻译 | `references/pipeline-debug.md` |
+| 官方文档深查（VI 驱动指南 / MIPI FAQ / 模组信息表） | `../rk-cam-shared/isp-docs-map.md` |
 
 ## 3. 交接
 

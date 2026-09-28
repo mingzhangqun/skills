@@ -54,6 +54,7 @@ cd scripts/webui
 
 模块→路径→IQ 段映射、按 ISO 分段结构、改→校验→推板流程 → `references/iq-params-map.md`。
 调参方向速查（偏色/噪点/过曝/拖影…） → `references/tuning-cookbook.md`。
+官方参数语义深查（Tuning Guide 全模块 / ISP Dev Guide uapi 结构体 / Color Optimization） → `../rk-cam-shared/isp-docs-map.md`。
 
 ## 4. 三条铁律
 

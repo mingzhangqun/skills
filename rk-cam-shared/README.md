@@ -6,8 +6,9 @@
 
 | 文件 | 作用 |
 |---|---|
-| `boards.json` | 板卡档案（name/chip/ISP 代/SDK 路径/连接命令）+ 芯片→ISP→iqfiles 目录映射。新增板卡照抄结构填字段即可 |
+| `boards.json` | 板卡档案（name/chip/ISP 代/SDK 路径/连接命令）+ 芯片→ISP→iqfiles→官方文档包映射（`chip_isp_map[].isp_doc`）。新增板卡照抄结构填字段即可 |
 | `lib.sh` | `rsh`（板上执行）、`rscp_to/rscp_from`（传文件）、`rk_board_*`（板卡字段）、`rk_check_board` / `rk_media_dump` / `rk_sensor_entities`（板上检查）。所有脚本 `source rk-cam-shared/lib.sh` 后使用 |
+| `isp-docs-map.md` | **RK 官方 ISP 文档地图**（~/mnt/srv78/rk/sdk/isp）：9 代际包 + 专题包 + 散装文档索引、"什么问题查哪本"速查。查官方参数语义/排障 FAQ/驱动文档先看这里 |
 
 ## 快速用法
 

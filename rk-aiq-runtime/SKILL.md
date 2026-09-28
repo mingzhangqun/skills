@@ -76,6 +76,7 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 | IQ 文件格式、匹配规则、xml/json/bin 差异 | `references/iqfile-guide.md` |
 | 改 rkaiq 源码后重编（buildroot 单包 / 独立树） | `references/rebuild.md` |
 | 起不来/崩溃/调参工具连不上/常见报错翻译 | `references/troubleshooting.md` |
+| 自定义 3A 算法注册 / 官方 3A 架构文档 | `../rk-cam-shared/isp-docs-map.md` → 3A Development Guide |
 
 ## 5. 交接
 
