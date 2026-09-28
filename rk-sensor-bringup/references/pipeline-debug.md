@@ -64,14 +64,17 @@ RAW 图 OK（阶段 7 过），ISP 不出图
    看效果挂 tone 链（灰世界 AWB → 0.5/99.5 限幅 → γ2.2），rk-isp-tune 的 console.py 已内置。
 5. **RAW 存储格式三态可切（官方 sysfs，仅调试用）**：rkcif 的 compact/非 compact、低/高对齐
    可现场切换（每数字对应一个通道）：
-   `echo 0 0 0 0 > /sys/devices/platform/rkcif_mipi_lvds/compact_test`（切非紧凑）
-   `echo 0 0 0 0 > /sys/devices/platform/rkcif_mipi_lvds/is_high_align`（0=低对齐 1=高对齐）。
+   `echo 0 0 0 0 > /sys/devices/platform/rkcif-mipi-lvds2/compact_test`（切非紧凑）
+   `echo 0 0 0 0 > /sys/devices/platform/rkcif-mipi-lvds2/is_high_align`（0=低对齐 1=高对齐）。
+   **注意节点名**：RK3588 是 `rkcif-mipi-lvds2`（连字符，实测 devkit3588）；官方文档写的
+   `rkcif_mipi_lvds`（下划线）是 rv1126/rk356x 旧平台命名， rk3588 上不存在。
    紧凑↔非紧凑切换后 stride 完全不同，host 端解码参数要跟着改（与坑 2 呼应）。
    注意 **ISP mainpath 输入 Raw10/12 时统一输出 Raw12 非紧凑**（官方明示），从 mainpath 抓 raw
    的解码别按 10bit 算。
-6. **曝光设不上去 = vts 顶格**（官方 FAQ）：exposure 上限被 sensor vts 限制（vts-4 或 vts-10，
-   因 sensor 而异）。30fps 下想要 40ms 曝光必须先降帧扩 vts：
-   `vts_30fps × 30 = vts_25fps × 25` 换算出新 vts，`v4l2-ctl -c vertical_blanking=<新vts-height>`。
+6. **曝光设不上去 = vts 顶格**（官方 FAQ，devkit3588 实测验证）：exposure 上限被 sensor vts 限制。
+   `vts = height_out + vertical_blanking`，扩 vblank 即扩曝光上限——实测 vblank 58→2058 后
+   exposure max 精确从 2602 涨到 4602（+2000）。跨帧率换算：`vts_30fps × 30 = vts_25fps × 25`，
+   `v4l2-ctl -c vertical_blanking=<新vts-height>`（副作用：帧率同步降低，测完改回）。
 
 ## 3. 判定性实验：驱动层直抓（绕过所有用户态）
 
