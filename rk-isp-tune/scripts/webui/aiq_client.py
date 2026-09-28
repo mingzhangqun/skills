@@ -79,6 +79,7 @@ class AiqClient:
             board_connect = b["connect"]
         if not board_connect:
             raise ValueError("需要 board 或 board_connect")
+        self._bc, self._lp = board_connect, local_port
         self._connect(board_connect, local_port)
 
     # ---- 连接管理 ----
@@ -149,13 +150,23 @@ class AiqClient:
 
     # ---- 高层 API ----
     def set(self, path, value):
-        """写（fire-and-forget，无回包）。value 可为 dict/list/str/int。"""
+        """写（fire-and-forget，无回包）。value 可为 dict/list/str/int。
+        连接被 3A 服务重启甩死(Broken pipe/Reset)时自动重连并重试一次。"""
         if not path.startswith("/uapi/0/"):
             path = f"/uapi/0/{path.lstrip('/')}"
         inner = value if isinstance(value, str) else json.dumps(value)
         msg = {"op": "replace", "path": path, "value": inner}
-        self._send(CMD_WRITE, json.dumps(msg).encode())
-        return True
+        payload = json.dumps(msg).encode()
+        for attempt in (1, 2):
+            try:
+                self._send(CMD_WRITE, payload)
+                return True
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                if attempt == 2:
+                    raise
+                print(f"[aiq] 连接已死({path}) → 重连重试", file=sys.stderr)
+                self.close()
+                self._connect(self._bc, self._lp)
 
     def get(self, path, timeout=3.0, force=False):
         """读，返回解析后的 JSON。
