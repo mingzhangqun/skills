@@ -11,6 +11,11 @@
   #preview { flex: 1; padding: 16px; display: flex; flex-direction: column; align-items: center; }
   #preview img { max-width: 100%; max-height: calc(100vh - 120px); border: 1px solid #2e333d;
                  border-radius: 6px; background: #000; }
+  #img.mirror { transform: scaleX(-1); }
+  #img.flip { transform: scaleY(-1); }
+  #img.mirror.flip { transform: scale(-1, -1); }
+  .orient label { display: flex; align-items: center; gap: 5px; color: #d7dce3;
+                  font-size: 13px; cursor: pointer; }
   #status { padding: 6px 10px; margin-top: 8px; color: #8b93a0; font-size: 12px; }
   #panel { width: 330px; background: #1b1e24; border-left: 1px solid #2e333d; padding: 14px;
            overflow-y: auto; }
@@ -44,6 +49,11 @@
     <button onclick="snapshot()">📷 快照</button>
     <button onclick="loadParams()" id="btnParams">读取当前参数</button>
   </div>
+  <div class="row orient" style="margin-top:8px">
+    <label><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ 水平镜像 mirror</label>
+    <label><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ 垂直翻转 flip</label>
+  </div>
+  <div style="font-size:11px;color:#64748b;margin-top:4px">镜像/翻转仅作用于预览显示；快照保存的仍是相机原始方向</div>
   <div id="snapbar"></div>
 
   <h3>AE 曝光</h3>
@@ -88,6 +98,23 @@
 <script>
 let stTimer = setInterval(refreshStatus, 2000);
 const thTimers = {};
+// 镜像/翻转（纯显示层 transform；偏好存 localStorage）
+function applyOrient() {
+  const m = document.getElementById('cbMirror').checked;
+  const f = document.getElementById('cbFlip').checked;
+  const im = document.getElementById('img');
+  im.classList.toggle('mirror', m);
+  im.classList.toggle('flip', f);
+  try { localStorage.setItem('rkOrient', JSON.stringify({m, f})); } catch (e) {}
+}
+(function restoreOrient() {
+  try {
+    const o = JSON.parse(localStorage.getItem('rkOrient') || '{}');
+    document.getElementById('cbMirror').checked = !!o.m;
+    document.getElementById('cbFlip').checked = !!o.f;
+    applyOrient();
+  } catch (e) {}
+})();
 function refreshStatus() {
   fetch('/api/status').then(r => r.json()).then(s => {
     document.getElementById('status').textContent =
