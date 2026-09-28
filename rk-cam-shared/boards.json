@@ -48,6 +48,42 @@
       "iq_dir": "isp21",
       "sensor_drv": "kernel/drivers/media/i2c",
       "docs": "docs/cn/Linux/Camera"
+    },
+    "rk3572": {
+      "isp": "ISP3.51",
+      "iq_dir": "isp351",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
+    },
+    "rk3562": {
+      "isp": "ISP3.2lite",
+      "iq_dir": "isp32_lite",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
+    },
+    "rv1103": {
+      "isp": "ISP3.2",
+      "iq_dir": "isp32",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
+    },
+    "rv1106": {
+      "isp": "ISP3.2",
+      "iq_dir": "isp32",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
+    },
+    "rv1109": {
+      "isp": "ISP2.0",
+      "iq_dir": "isp20",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
+    },
+    "rv1126": {
+      "isp": "ISP2.0",
+      "iq_dir": "isp20",
+      "sensor_drv": "kernel/drivers/media/i2c",
+      "docs": "docs/cn/Linux/Camera"
     }
   }
 }

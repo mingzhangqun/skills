@@ -87,6 +87,7 @@ sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 
 | 症状/任务 | 读 |
 |---|---|
+| 选型阶段：SoC 接口/分辨率/HDR/ISP 代际兼容 | `references/sensor-selection.md` |
 | i2cdetect 无应答 / 疑供电时钟问题 | `references/sensor-checklist.md` |
 | 写/改 camera dtsi | `references/dts-reference.md` |
 | 新 sensor 移植、改驱动 | `references/driver-porting.md` |
