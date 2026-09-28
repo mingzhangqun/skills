@@ -57,13 +57,12 @@
   <div id="snapbar"></div>
 
   <h3>AE 曝光</h3>
-  <div class="ctl"><label>曝光模式 <span class="v" id="v-ae-mode">auto</span></label>
-    <div class="row"><button onclick="setP('ae.mode','auto')">Auto</button>
-    <button onclick="setP('ae.mode','manual')">Manual</button></div></div>
-  <div class="ctl"><label>曝光时间 <span class="v" id="v-ae-exp">—</span></label>
-    <input type="range" id="r-ae-exp" min="1" max="100000" value="1000" oninput="thset('ae.expTimeUs', this.value, 'v-ae-exp', v=>v+'us')"></div>
-  <div class="ctl"><label>模拟增益 <span class="v" id="v-ae-again">—</span></label>
-    <input type="range" id="r-ae-again" min="1024" max="65536" step="1024" value="1024" oninput="thset('ae.analogGain', this.value, 'v-ae-again', v=>(v/1024).toFixed(1)+'x')"></div>
+  <div style="font-size:12px;color:#e0a050;padding:6px 0">
+    ⚠ 手动 AE 滑块已禁用——uapi 手动曝光写会打死 rkaiq 进程并触发内核崩溃（实测）。
+    手动曝光请用 sensor 直写（安全）：<br>
+    <code style="color:#6fb3ff">ssh rk3588 'v4l2-ctl -d /dev/v4l-subdev2 -c exposure=1000,analogue_gain=4096'</code><br>
+    AEC 自动曝光正常工作时无需手动干预。
+  </div>
 
   <h3>AWB 白平衡</h3>
   <div class="ctl"><label>白平衡模式 <span class="v" id="v-awb-mode">auto</span></label>

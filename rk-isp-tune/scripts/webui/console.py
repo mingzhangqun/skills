@@ -407,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", 0))
             try:
                 req = json.loads(self.rfile.read(n) or b"{}")
-                ok = AIQ.set(req.get("key"), req.get("value"))
+                ok = AIQ.panel_set(req.get("key"), req.get("value"))
                 self._json({"ok": ok})
             except Exception as e:
                 self._json({"error": str(e)}, 400)

@@ -32,15 +32,10 @@ CMD_READ = 1
 # 值单位换算注意: uapi 里 AE 增益=倍数(f32)、曝光=秒(f32)；
 #   v4l2 ctrl 增益=×1024、WB 增益=×256 —— panel 键统一用 v4l2 口径，此处换算。
 KEYMAP = {
-    "ae.mode":       ("/uapi/0/ae_uapi/expsw_attr",
-                      lambda v: {"AecOpType": "RK_AIQ_OP_MODE_MANUAL" if v == "manual"
-                                 else "RK_AIQ_OP_MODE_AUTO"}),
-    "ae.expTimeUs":  ("/uapi/0/ae_uapi/expsw_attr",
-                      lambda v: {"stManual": {"LinearAE": {"ManualTimeEn": True,
-                                                           "TimeValue": v / 1e6}}}),
-    "ae.analogGain": ("/uapi/0/ae_uapi/expsw_attr",
-                      lambda v: {"stManual": {"LinearAE": {"ManualGainEn": True,
-                                                           "GainValue": v / 1024.0}}}),
+    # ⚠ ae.* 已禁用(2026-09-28 两次实锤): 手动 AE 的 uapi 写会打死 rkaiq 进程,
+    #   进程退出清理 v4l2 subdev fd 时还会触发内核 subdev_close NULL Oops(第三次崩溃根因)。
+    #   手动曝光请用 sensor 直写(安全, AEC 看门狗同款):
+    #   v4l2-ctl -d /dev/v4l-subdev2 -c exposure=<行数 1..2602>,analogue_gain=<×1024>
     "awb.mode":      ("/uapi/0/awb_uapi/mode",
                       lambda v: {"mode": "OP_MANUAL" if v == "manual" else "OP_AUTO"}),
     "awb.gainR":     ("/uapi/0/awb_uapi/wbgain", lambda v: {"rgain": v / 256.0}),
