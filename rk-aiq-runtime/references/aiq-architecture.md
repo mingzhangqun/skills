@@ -74,3 +74,35 @@ Android 差异：UNIX domain 路径换成 `/dev/socket/camera_tool%d`（CSI.md �
 | `/etc/iqfiles/` | IQ 文件 |
 | `/tmp/UNIX.domain0` | tool server ↔ 3A server 通道 |
 | TCP 5543 | PC 调参工具入口 |
+
+## 6. AIQ 内部模型与自定义 3A 算法（官方 3A Development Guide ISP30 提炼）
+
+### 库的构成（为什么 AE 行为改不了源码）
+
+librkaiq.so = 一堆**静态库链接而成**：`librkaiq_ae.a / librkaiq_awb.a / librkaiq_af.a`（3A 核心，**闭源不提供源码**）+ HDR/去雾等基础库（开源）。所以改 AE/AWB 行为不能改源码，只能换 IQ 参数或**注册自定义算法**。
+
+### 内部四线程（解释调参时序与死锁机理）
+
+1. **统计获取线程**：不断从 ISP 驱动读 3A 统计 → 发给计算线程
+2. **3A 计算线程**：收到统计 → 调各算法（含第三方回调）算新参数 → 分发给下两级
+3. **ISP 参数设置线程**：在合适时机下发新 ISP 参数
+4. **SOF 线程**：响应 sensor 帧头事件，从队列取新曝光参数写给 sensor 驱动
+
+（AEC 冷启动死锁=第1环 stats 全黑 → 第2环 InputExp==0 循环；sensor 直写曝光是绕过第4环直接喂 sensor——机理吻合，见 troubleshooting）
+
+### 自定义 3A 算法（三种开发模式）
+
+- 全 RK 库 / 混合（AE 自定义+AWB 用 RK）/ **同时跑**（先 RK 后自定义，自定义结果覆盖——自定义库无需输出全部框架结果）
+- 注册：`rk_aiq_uapi2_customAE_register(ctx, &cbs)`（cbs = init/run/ctrl/exit 四回调）→ `customAE_enable(ctx, true)`；默认 RK 与第三方算法都跑，`rk_aiq_uapi2_sysctl_enableAxlib` 可强关 RK AE。AWB/AF 同型 API。
+- 多摄环视走 camgroup：`rk_aiq_uapi2_camgroup_create(&cfg)`（sns_ent_nm_array 挂多 sensor + overlap_map_file）代替单摄 sysctl_init。
+- 场景预选（ IQ 文件内多场景参数选择）：`rk_aiq_uapi2_sysctl_preInit_scene(sns, "normal"|"hdr", "day")`。
+
+### AWB 问题定位的官方 log 口径（Color Optimization Guide §2.4）
+
+```bash
+export persist_camera_engine_log=0x2ff4    # 控制与模式级：hdr_working_mode/byPass/mode/最终 wbgain
+export persist_camera_engine_log=0x2ff2    # 一般定位：LVValue/WPType/白点数/收敛标志/平滑系数/frameChoose
+export persist_camera_engine_log=0x2ff3    # 白点条件与策略：type0 gain → s1 → clip → adjust → s5 全链
+```
+读法要点：`awbConverged` 0/1=未收敛/收敛；`frameChoose` 0/1/2=短/中/长帧做统计；增益链
+`type0:gain ⇒ strategy_result ⇒ s1 ⇒ s3(Clip) ⇒ s4(Adjust) ⇒ s5(damp) ⇒ 最终 awb_gain_algo`——哪一环跳变，问题就在哪一环。

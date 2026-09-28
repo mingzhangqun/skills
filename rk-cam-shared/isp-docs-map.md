@@ -1,11 +1,10 @@
 # RK 官方 ISP 文档地图（~/mnt/srv78/rk/sdk/isp）
 
 Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包（分卷 zip）+ 19 个散装 PDF/xlsx**，约 3.2G。
-下载清单与脚本在 `dl/download_list.txt` + `dl/download.sh`（redmine.rock-chips.com，可增量补拉）。
+本工作站：`extracted/` **12 个包全部已解压**（双层目录 `extracted/<包>/<包>/...`）；`zip/` 分卷原件；`dl/` 下载清单与脚本。
 
 - **只引用不拷贝**：skill/reference 引用本目录路径，PDF 属资料库层。
-- 解压约定：解压到 `unpack/`，目前已解 **ISP30、ISP39**，其余按需。
-- 分卷解压：`cat zip/<包名>.zip.* > /tmp/p.zip && unzip /tmp/p.zip -d unpack/ && rm /tmp/p.zip`
+- 重新解压某包：`cat zip/<包名>.zip.* > /tmp/p.zip && unzip /tmp/p.zip -d extracted/ && rm /tmp/p.zip`
 
 ## 1. 代际包索引（按芯片选包）
 

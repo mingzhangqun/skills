@@ -7,12 +7,17 @@
 ```bash
 source rk-cam-shared/lib.sh
 rsh <板> 'dmesg | grep -iE "<sensor>|cif|dphy|csi2"'   # probe 状态（chip ID/err 码）
+rsh <板> 'dmesg | grep Async'                          # 全部 camera 注册完成标志（官方）:
+                                                       #   "RKISP: Async subdev notifier completed"
+                                                       #   没有这行 = 某 sensor probe 挂了，先查 I2C
+rsh <板> 'grep "" /sys/class/video4linux/video*/name'  # video 节点归属（官方推荐，比 list-devices 轻）
 rsh <板> 'v4l2-ctl --list-devices'                      # video/subdev 归属
 rsh <板> 'media-ctl -d /dev/media0 -p'                  # 拓扑+链路使能状态
 rk_sensor_entities <板>                                  # sensor 实体在不在
 rsh <板> 'cat /proc/interrupts | grep -iE "cif|csi"'     # 帧中断计数（抓流前后各看一次）
 rsh <板> 'cat /proc/interrupts | grep rkcif'             # rk3588: rkcifhw 是总中断
 rsh <板> 'ls /dev/v4l-subdev*; v4l2-ctl -d /dev/v4l-subdevX -l'   # sensor ctrl 实况
+rsh <板> 'cat /proc/rkisp* /proc/rkcif*'                # ISP/VICAP 实时状态+帧输入输出统计（官方，多 cat 几次看帧号走不走）
 ```
 
 **拓扑健康标准**：media-ctl -p 输出里 sensor 实体名形如 `m00_b_imx415 4-001a`，到 rkcif/rkisp 每段 link 都列在 `enabled` 状态，链尾有 video node。
@@ -57,6 +62,16 @@ RAW 图 OK（阶段 7 过），ISP 不出图
    验证方法：四排列纯 demosaic 对比（灰度版干净=解包对；某排列颜色像实景=CFA 对）。
 4. **线性 raw 直出必暗**：无 gamma 的 10bit 线性映射中位亮度只有 ~25%。判颜色用纯 demosaic，
    看效果挂 tone 链（灰世界 AWB → 0.5/99.5 限幅 → γ2.2），rk-isp-tune 的 console.py 已内置。
+5. **RAW 存储格式三态可切（官方 sysfs，仅调试用）**：rkcif 的 compact/非 compact、低/高对齐
+   可现场切换（每数字对应一个通道）：
+   `echo 0 0 0 0 > /sys/devices/platform/rkcif_mipi_lvds/compact_test`（切非紧凑）
+   `echo 0 0 0 0 > /sys/devices/platform/rkcif_mipi_lvds/is_high_align`（0=低对齐 1=高对齐）。
+   紧凑↔非紧凑切换后 stride 完全不同，host 端解码参数要跟着改（与坑 2 呼应）。
+   注意 **ISP mainpath 输入 Raw10/12 时统一输出 Raw12 非紧凑**（官方明示），从 mainpath 抓 raw
+   的解码别按 10bit 算。
+6. **曝光设不上去 = vts 顶格**（官方 FAQ）：exposure 上限被 sensor vts 限制（vts-4 或 vts-10，
+   因 sensor 而异）。30fps 下想要 40ms 曝光必须先降帧扩 vts：
+   `vts_30fps × 30 = vts_25fps × 25` 换算出新 vts，`v4l2-ctl -c vertical_blanking=<新vts-height>`。
 
 ## 3. 判定性实验：驱动层直抓（绕过所有用户态）
 

@@ -67,6 +67,35 @@ static long imx415_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg) {
 }
 ```
 
+### RK 私有 ioctl 语义表（VI Driver Guide v1.1.5「CIS 驱动说明」提炼）
+
+| ioctl | 作用 | 不实现的后果 |
+|---|---|---|
+| `RKMODULE_GET_MODULE_INFO` | 上传 DTS 模组信息（module-index/facing/name/lens-name）给 camera_engine，用于设备匹配与 IQ 文件匹配 | rkaiq/HAL 配对失败 |
+| `RKMODULE_AWB_CFG` / `RKMODULE_LSC_CFG` | 模组 OTP 使能时，camera_engine 下发典型模组 AWB/LSC 标定值，驱动比较后生成 R/B gain | OTP 个体校正不生效 |
+| `RKMODULE_GET/SET_HDR_CFG` | HDR↔normal 模式切换 | **HDR sensor 必须实现**，否则无法切换模式 |
+| `PREISP_CMD_SET_HDRAE_EXP` | HDR 模式曝光设置（线性模式走标准 V4L2_CID_EXPOSURE/GAIN，HDR 切到它） | HDR 曝光失控 |
+| `RKMODULE_SET_QUICK_STREAM` | 只写 stream on/off 寄存器——异常复位用；RK3588 多摄同步也靠它统一开流 | 复位恢复/同步异常 |
+| `RKMODULE_GET_CHANNEL_INFO` | RK3588 新增：配置 vc 通道（默认 id0~id3↔vc0~vc3）、SPD/EBD 数据采集 | 特殊通道需求不满足 |
+| `RKMODULE_GET/SET_SYNC_MODE` | RK3588 多摄同步模式 | 同步不工作 |
+| `RKMODULE_SET_CONVERSION_GAIN` | 线性模式 DCG 切换（HCG 低照 SNR 更好）；sensor 不支持可不实现 | — |
+
+### 实现细节红线（官方要求 + 实测印证）
+
+- **s_stream 时机**：MIPI clk 为 continuous 模式的 sensor，**必须在 .s_stream 回调内开数据流**——提前开会识别不到 MIPI LP 状态（对应排障树"无报错但无数据"一类）。
+- **s_power 拆表**：寄存器数组长的 sensor，把公共部分归纳到上电（s_power）执行，s_stream 只配当前模式差异寄存器——加速分辨率切换。
+- **get_selection**：ISP 输入宽度要求 **16 对齐、高度 8 对齐**——裁剪参数不齐会导致后级 PicSize 类错误。
+- **曝光公式链**（camera_engine 按此算曝光，ctrl 报错值会让 AE 全盘算错）：
+  `line_time = HTS/PIXEL_RATE`；`PIXEL_RATE = HTS×VTS×FPS`（MIPI 等价式 `pixel_rate = link_freq × 2 × lanes / bits_per_sample`）；`HTS = width_out + HBLANK`，`VTS = height_out + VBLANK`
+- **V4L2_CID_ANALOGUE_GAIN 是 total gain**（analog×digital，单位寄存器值）——RK 惯例把 dgain 混进 again 下发，驱动内分解成两段寄存器。
+- **HFLIP/VFLIP**：ISP **不带镜像功能**，镜像需求必须用 sensor 自身镜像机制实现（web 预览的 mirror/flip 只能算显示层方案）。
+- **HDR 曝光首帧**：`PREISP_CMD_SET_HDRAE_EXP` 要能缓存参数，start_stream 写完 init 表后把初始曝光重新写进 sensor 覆盖默认值；init 表里**不能**含开流寄存器——否则第一帧亮度与曝光不匹配，AE 收敛变慢。
+- **黑白 sensor**：get_fmt/enum_mbus_code 返回 `MEDIA_BUS_FMT_Y8/Y10/Y12_1X*`；应用层要 Y8 输出只能走 SP path。
+
+### Sensor Info 填写（调参侧 sensorinfo 参数的驱动来源）
+
+IQ 文件 `[SectionName]` 段的 `CISAgainRange/CISDgainRange/...` 来自 datasheet 换算（VI Driver Guide「Sensor Info 填写指南」，imx290 全算例）：`reg_gain = 20×log10(增益倍数)×10/3`；`CISExtraAgainRange` = again×DCG ratio（无 HCG/LCG 填 [1 1]）；HDR 短帧最大曝光行受限的 sensor（如 imx290 上限 8 行）要如实填 `CISHdrTimeRegMax`，否则 AE 会下发出界值。驱动写完用 AEC 的 SyncTest（循环设 N 组曝光）验证线性度与生效帧数。
+
 ### 顶层匹配
 
 ```c
@@ -92,6 +121,8 @@ MODULE_DEVICE_TABLE(of, imx415_of_match);
 - HDR 模式（`hdr_mode = HDR_X2/X3`）在模式表里成对出现，rkaiq 会通过 `RKMODULE_GET_HDR_CFG` 取通道信息（X2: 长短曝两帧同链路时分）。
 - `rockchip,camera-module-index` 多摄各不相同（0/1/2...），实体名 m00/m01/m02 必须唯一。
 - 带 VCM：DTS `lens-focus = <&dw9807_1>`；VCM 驱动要有 RK 私有 ioctl（`RK_VIDIOC_VCM_TIMEINFO/GET_SET_VCM_CFG/SET_VCM_MAX_LOGICALPOS/FOCUS_SET_POSITION`，参考 `dw9807-vcm.c`——DW9817 与 DW9807 寄存器兼容加个 compatible 即可）+ 实体名 `mNN_F_dw9817` 与所属 sensor 的 index/facing 一致，否则 rkaiq 配对不到 LENS。
+- **VCM 电流三参数**（官方 VI Guide「VCM驱动」，配错=镜头推不满或抖振）：
+  `rockchip,vcm-start-current` = 启动电流（刚好推动镜头离开远焦端）；`rockchip,vcm-rated-current` = 额定电流（推到近焦最远端）；`rockchip,vcm-step-mode` = 电流输出模式（决定到达目标电流的时间，影响振荡）。VCM 节点也要有 module-index/facing 四件套。
 - EEPROM/OTP：DTS `eeprom-ctrl = <&otp_eeprom>` + `rk,otp_eeprom` 兼容节点。
 
 ## 5. 驱动层调试钩子

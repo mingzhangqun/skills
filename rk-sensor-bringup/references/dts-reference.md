@@ -128,6 +128,12 @@ RK3588 有两类物理层：**csi2_dphyX**（MIPI D-PHY，多数 sensor）与 **
 
 **DCPHY 版本**（`csi2_dcphy0`）结构相同，只是 sensor endpoint 直连 dcphy 的 port@0，dcphy port@1 出去接 `mipi0_csi2_input`。
 
+**RK3588 DPHY 双模式**（官方 VI Driver Guide）：2 个 dphy 硬件（dphy0_hw/dphy1_hw）各自可配——
+- **full mode**：节点 `csi2_dphy0`/`csi2_dphy3`，最多 4 lane
+- **split mode**：拆成 `csi2_dphy1`（lane 0/1）+ `csi2_dphy2`（lane 2/3），各 2 lane
+- dphy0_hw 处于 full 时链路按 csi2_dphy0 配；split 时按 dphy1/dphy2 两条链各配。
+- 带宽上限：DPHY 2.5Gbps/lane；DCPHY 2.5Gsps/lane（C-PHY 2×3 trios）。HDR 3 帧合成双 ISP 最大 8192x6144，四摄 3840x2160，>四摄 2560x1536——超带宽先查这里的硬件上限。
+
 ## 3. RK3588 mipi → isp 挂法表（官方 rk3588-evb1-cam-6x.dtsi 惯例）
 
 | MIPI 口 | csi2 节点 | 挂 isp | 说明 |

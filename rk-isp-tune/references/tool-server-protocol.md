@@ -82,7 +82,7 @@ PC/aiq_client.py ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.do
 
 ## 7. 官方文档对照（Rockchip IQ Tools Guide v3.0.2，ISP33/39）
 
-官方对 ToolServer 的正式说明在 `Rockchip_IQ_Tools_Guide_ISP33_ISP39_CN_v3.0.2.pdf`（~/mnt/srv78/rk/sdk/isp/unpack/ISP39_Doc_250324/，索引见 rk-cam-shared/isp-docs-map.md）。与我们逆向结论互证的要点：
+官方对 ToolServer 的正式说明在 `Rockchip_IQ_Tools_Guide_ISP33_ISP39_CN_v3.0.2.pdf`（~/mnt/srv78/rk/sdk/isp/extracted/ISP39_Doc_250324/，索引见 rk-cam-shared/isp-docs-map.md）。与我们逆向结论互证的要点：
 
 ### 7.1 官方启动方式与参数
 
