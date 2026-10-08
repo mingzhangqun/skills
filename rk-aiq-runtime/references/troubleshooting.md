@@ -24,8 +24,20 @@
    console.py 已内置自动看门狗（近黑帧检测 → 自动直写）。
 2. **uapi READ 包会把 rkaiq_3A_server 打成 SEGV**：tool server(5543) 转发读命令 → 3A 段错误
    core-dump → systemd 反复重启（NRestarts 涨）→ 每次重启换 /tmp/UNIX.domain0 → tool server 连接悬空。
-   **写命令实测安全**。aiq_client 的 get() 已默认禁读（force=True 才发）。
-   修复方向：换 value:"{}" 试读/给 Seeed 提 issue（redmine）。
+   aiq_client 的 get() 已默认禁读（force=True 才发）。
+   **源码级机理（linux6.12-sdk 源码分析，2026-09-29）——"写安全"是表象**：
+   - uapi 框架 `__rkaiq_uapi_common_call`（uAPI2/rk_aiq_user_api2_helper.cpp）的 **SET 分支第一步是
+     内部 GET readback**（拿旧参数 JSON → cJSON patch → j2s 反序列化 → arg_set）——
+     **每个 uapi 写都隐含一次读**，风险不在读写方向而在模块。
+   - AE 的 getExpSwAttr（uAPI2/rk_aiq_user_api2_ae.cpp:471）**没有 enable/就绪检查**（set 有
+     CHECK_USER_API_ENABLE，get 没有），SYNC 分支直插闭源库 `rk_aiq_uapi_ae_getExpSwAttr(mAlgoCtx)`
+     ——引擎状态不就绪/正在 reconfig 时读到坏上下文 → SEGV。**手动 AE 的 uapi SET 踩的就是
+     这个内部 readback 的雷**。
+   - setExpSwAttr 变更后 `waitSignal(sync_mode)`：SYNC 模式**阻塞等算法线程消费**，3A 停滞时
+     写线程挂死（且持 mCfgMutex，连锁堵死后续 AE uapi）。
+   - AWB/饱和度的小结构（几个 float）readback 安全，实测存活——但同样走 readback 路径，只是没踩雷。
+   - 新版（USE_NEWSTRUCT）加了 algo_handle 判空，**readback-then-set 设计未变**——升级 AIQ 不消除风险。
+   修复方向：换 value:"{}" 试读/给 Seeed 提 issue（redmine）。手动曝光唯一安全路径仍是 sensor 直写。
 3. **3A 服务重启会甩掉 tool server**：tool server 的 domain 连接绑老进程。3A 意外重启后需
    `systemctl restart rkaiq-tool` 重连。
 
@@ -34,6 +46,24 @@
    特征: panic 前 dmesg 刷 `rk3x-i2c fd880000.i2c: timeout ... dev addr: 0x42/0x43`。
    **缓解（已验证）**: 大核 governor 钉 performance（中断 262/s→0），板上已装 dvfs-pin.service 持久化。
    注意与 VCM 异常区分: VCM 在 i2c-3 (0x0c)，不同总线，其 error -9 只影响 AF 不致命。
+
+5. **kernel panic（第 4/5 次，2026-09-29 终局定因）——4608 全幅的 DDR readback 统计 + 流起停循环**:
+   两次都在 `rkisp_stats_get_rawaelite_meas_ddr` 于 **ISP 帧中断上下文** NULL deref（读悬空的 DDR 统计区）
+   → "Fatal exception in interrupt" → panic。第 5 次时**全程无人操作**（仅 host console 自动重连拉流），
+   推翻了"stop/start 3A 专属"的首次定位——真正条件：
+   - **前提**：ISP 输入 = sensor 全幅 4608x2592（超在线统计上限 → stats 走 **DDR readback** 路径）
+   - **触发**：**任何** mainpath 流的 stop/start 循环（手动切换/断流重连/MIPI drop 后超时重启）——
+     每次起停都可能与 3A/params 交互竞态（dmesg `waiting on params stream on/off event timeout` 是失同步实锤）
+   - ssh 拉流客户端的"断线自动重连"设计 = 持续制造流循环 = 反复掷骰子
+   **根治（console.py 已实现，实测有效）**: 启动时把 sensor 降档到 binning 小尺寸（imx708 实际 1920x1080，
+   ISP 在线统计、67fps），再重启 3A 令其按新尺寸 re-prepare 全链路（运行中的 3A 占用 csi2/isp-subdev，
+   直接 media-ctl set 会 EINVAL）。`--full-res` 可跳过（自担风险）。
+   验证（2026-09-29 烤机）: 1920 模式下 3 次强制断流重连 + 2 轮手动曝光完整循环 + 长时预览，
+   板子零 Oops（dmesg 里 grep oops 命中的全是 ramoops 注册日志）。
+   **注意**: sensor 模式切换后必须重启 3A 才生效——只切 sensor 不重启 3A 会 `CIF_ISP_PIC_SIZE_ERROR`。
+   遗留: 平帧检测对 NV12+NR+静景误报（相邻帧可完全一致）已修——NV12 平帧照常展示并喂 AEC 看门狗
+   （吞掉会让看门狗失明→全黑死锁无法自愈）。
+   **教训: 在有 panic 前科的板上，任何"自动重试/自动重连"都要先问一句——重试的每次循环会不会踩雷**。
 
 ## 2. 标准诊断序列
 

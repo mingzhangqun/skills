@@ -11,9 +11,9 @@
   #preview { flex: 1; padding: 16px; display: flex; flex-direction: column; align-items: center; }
   #preview img { max-width: 100%; max-height: calc(100vh - 120px); border: 1px solid #2e333d;
                  border-radius: 6px; background: #000; }
-  #img.mirror { transform: scaleX(-1); }
-  #img.flip { transform: scaleY(-1); }
-  #img.mirror.flip { transform: scale(-1, -1); }
+  img.mirror { transform: scaleX(-1); }
+  img.flip { transform: scaleY(-1); }
+  img.mirror.flip { transform: scale(-1, -1); }
   .orient label { display: flex; align-items: center; gap: 5px; color: #d7dce3;
                   font-size: 13px; cursor: pointer; }
   #status { padding: 6px 10px; margin-top: 8px; color: #8b93a0; font-size: 12px; }
@@ -39,6 +39,7 @@
 <body>
 <div id="preview">
   <img id="img" src="/stream" alt="camera preview">
+  <img id="imgB" style="display:none" alt="standby">
   <div id="status">connecting…</div>
 </div>
 <div id="panel">
@@ -57,12 +58,21 @@
   <div id="snapbar"></div>
 
   <h3>AE 曝光</h3>
-  <div style="font-size:12px;color:#e0a050;padding:6px 0">
-    ⚠ 手动 AE 滑块已禁用——uapi 手动曝光写会打死 rkaiq 进程并触发内核崩溃（实测）。
-    手动曝光请用 sensor 直写（安全）：<br>
-    <code style="color:#6fb3ff">ssh rk3588 'v4l2-ctl -d /dev/v4l-subdev2 -c exposure=1000,analogue_gain=4096'</code><br>
-    AEC 自动曝光正常工作时无需手动干预。
-  </div>
+  <div class="ctl"><label>模式 <span class="v" id="v-ae-mode">auto (3A 在跑)</span></label>
+    <div class="row">
+      <button id="btnAecAuto" onclick="aecMode('auto')">AEC 自动</button>
+      <button class="warn" id="btnAecManual" onclick="aecMode('manual')">手动冻结</button>
+    </div></div>
+  <div style="font-size:11.5px;color:#8b93a0;margin:4px 0 6px">
+    手动冻结 = <b>先停预览流再停 3A</b>（安全序列：流开着重启 3A 会触发内核 panic，实测第四次崩溃根因）——切换期间预览暂停、
+    AWB/NR 冻结，正好做曝光实验。滑块经 ssh 直写 sensor，<b>不碰 uapi AE</b>。切回自动后预览 2~3s 恢复、AEC 重新接管。</div>
+  <div class="ctl"><label>曝光（行） <span class="v" id="v-exp">—</span></label>
+    <input type="range" id="r-exp" min="1" max="2602" step="1" value="1000"
+           oninput="thexp('exposure', this.value)" disabled></div>
+  <div class="ctl"><label>模拟增益 <span class="v" id="v-gain">—</span></label>
+    <input type="range" id="r-gain" min="1024" max="16384" step="64" value="4096"
+           oninput="thexp('gain', this.value)" disabled></div>
+  <div id="aebar" class="ctl" style="font-size:12px;color:#8b93a0;min-height:16px"></div>
 
   <h3>AWB 白平衡</h3>
   <div class="ctl"><label>白平衡模式 <span class="v" id="v-awb-mode">auto</span></label>
@@ -96,14 +106,66 @@
 
 <script>
 let stTimer = setInterval(refreshStatus, 2000);
+// MJPEG 保活(双 img 轮换): console 重启会掐断 <img> 的 multipart 长连接且浏览器不重连。
+// 无条件方案: 隐藏后备 img 先建新连接, 首帧到手后与前台无缝互换, 旧连接立刻断开。
+// 服务端重启最多黑一个轮换周期自愈; onerror 兜底立即重连。
+let imgFront = document.getElementById('img'), imgBack = document.getElementById('imgB');
+setInterval(swapStream, 8000);
+function swapStream() {
+  imgBack.src = '/stream?r=' + Date.now();
+  setTimeout(() => {
+    const old = imgFront;
+    imgFront = imgBack; imgBack = old;
+    imgFront.style.display = '';
+    // 明确中止旧流请求: 设 1px 占位图(比 removeAttribute 更可靠地 abort 进行中的加载),
+    // 防止挂死的 MJPEG 长连接占满浏览器 6 个并发槽 → 后续 /stream 全部排队挂起(Size 不增长)
+    imgBack.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    imgBack.style.display = 'none';
+  }, 400);
+}
+for (const _im of [imgFront, imgBack]) {
+  _im.addEventListener('error', () => {
+    setTimeout(() => { _im.src = '/stream?r=' + Date.now(); }, 500);
+  });
+}
 const thTimers = {};
-// 镜像/翻转（纯显示层 transform；偏好存 localStorage）
+// ---- 手动曝光: 模式切换(停/起 3A) + 滑块直写 sensor ----
+const expTimers = {};
+function setAeUI(manual) {
+  document.getElementById('v-ae-mode').textContent = manual ? 'manual (3A 已停, 预览暂停)' : 'auto (3A 在跑)';
+  document.getElementById('r-exp').disabled = !manual;
+  document.getElementById('r-gain').disabled = !manual;
+  document.getElementById('btnAecManual').style.opacity = manual ? 1 : 0.5;
+  document.getElementById('btnAecAuto').style.opacity = manual ? 0.5 : 1;
+}
+function aecMode(mode) {
+  fetch('/api/aec_mode', {method:'POST', headers:{'Content-Type':'application/json'},
+                          body: JSON.stringify({mode})})
+    .then(r => r.json())
+    .then(s => {
+      setAeUI(s.mode === 'manual');
+      document.getElementById('aebar').textContent = s.ok ? `模式: ${s.mode}` : (s.error || s.detail || '切换失败');
+    });
+}
+function thexp(kind, value) {
+  if (kind === 'exposure') document.getElementById('v-exp').textContent = value;
+  else document.getElementById('v-gain').textContent = (value/1024).toFixed(1) + 'x';
+  clearTimeout(expTimers[kind]);
+  expTimers[kind] = setTimeout(() => {
+    fetch('/api/exp', {method:'POST', headers:{'Content-Type':'application/json'},
+                       body: JSON.stringify(kind === 'exposure' ? {exposure:+value} : {gain:+value})})
+      .then(r => r.json())
+      .then(s => { document.getElementById('aebar').textContent = s.ok ? (s.current || 'OK') : (s.error || '写失败'); });
+  }, 300);
+}
+// 镜像/翻转（纯显示层 transform；偏好存 localStorage; 作用于当前前台 img）
 function applyOrient() {
   const m = document.getElementById('cbMirror').checked;
   const f = document.getElementById('cbFlip').checked;
-  const im = document.getElementById('img');
-  im.classList.toggle('mirror', m);
-  im.classList.toggle('flip', f);
+  for (const im of [imgFront, imgBack]) {
+    im.classList.toggle('mirror', m);
+    im.classList.toggle('flip', f);
+  }
   try { localStorage.setItem('rkOrient', JSON.stringify({m, f})); } catch (e) {}
 }
 (function restoreOrient() {
@@ -121,6 +183,7 @@ function refreshStatus() {
     const a = document.getElementById('aiqstate');
     if (s.aiq === true) { a.innerHTML = '调参通道: <span class="ok">已连接 tool server</span>'; }
     else { a.innerHTML = `调参通道: <span class="bad">${s.aiq}</span>`; }
+    if (s.ae_mode) setAeUI(s.ae_mode === 'manual');   // 与后端手动曝光状态对齐
   }).catch(() => {});
 }
 function snapshot() {

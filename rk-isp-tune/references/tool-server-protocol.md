@@ -119,3 +119,32 @@ rkaiq_tool_server [-d 0] [-w 1920] [-h 1080] [-c /dev/video0] [-s /dev/video11]
 - 官方确认 tool_server "仅传递数据，不含拉流推流预览"——与我们"纯透传"结论一致；官方预览走 rtsp_server demo 或用户自己的应用
 - 官方 Tuner 的 AIQ 版本匹配机制（Get AIQ Version → 版本列表）解释了**协议/字段随 AIQ 版本变**的原因（asharp manual_v4/manual_v34 之类代际差异）——字段不生效先核 AIQ 版本
 - `strings /oem/usr/lib/librkaiq.so | grep "AIQ v"` 可直接读板上 AIQ 版本号
+
+## 8. SET 内部 readback 机理（linux6.12-sdk 源码分析，2026-09-29）
+
+**每个 uapi SET 都隐含一次 GET**——`__rkaiq_uapi_common_call`（uAPI2/rk_aiq_user_api2_helper.cpp，
+宏版在 rk_aiq_user_api2_helper.h `__RKAIQUAPI_CALLER`）的 SET 分支：
+
+```
+SET 请求 → 先内部 GET（arg_get 读当前参数 → j2s_struct_to_json dump）
+        → cJSON patch 合并 → j2s_json_to_struct 反序列化 → arg_set 下发
+```
+
+对调参客户端的含义：
+
+1. **"写无回包但写不是纯写"**——写命令把读路径的风险全继承了。某模块 READ 会崩（如 AE），
+   它的 SET 同样可能崩（内部 readback 踩同一个雷）。
+2. **AE 是高危模块的三重叠加**：getExpSwAttr 无就绪检查 + 直插闭源库读 mAlgoCtx（引擎
+   reconfig 中读到坏上下文→SEGV）；setExpSwAttr 的 SYNC 模式 `waitSignal` 阻塞等算法线程消费，
+   3A 停滞时写线程挂死（还持 mCfgMutex 连锁堵死）。手动 AE 封禁因此**不能只看成"写危险"，
+   是 readback+同步等待+reconfig 的组合**。
+3. **patch 语义的来源**：正因为 readback-merge，部分字段替换才能工作（我们只发变更字段，
+   框架用旧值补全）——get→改→set 的官方建议同源于此。
+4. `sync.sync_mode` 字段：请求里设 ASYNC 可绕过 waitSignal 阻塞，但 readback 依旧——不构成解禁理由。
+5. 新版源码（USE_NEWSTRUCT）有 algo_handle 判空等修补，**readback-then-set 设计未变**——
+   升级 AIQ 版本不消除该风险面。
+
+源码位置备忘：`linux6.12-sdk/external/camera_engine_rkaiq/rkaiq/`——
+uAPI2/rk_aiq_user_api2_helper.{cpp,h}（分发/j2s）、uAPI2/rk_aiq_user_api2_ae.cpp（AE 入口，
+set 带 CHECK_USER_API_ENABLE/get 不带）、aiq_core/algo_handlers/RkAiqAeHandle.cpp（waitSignal/
+readback 深层）、ipc_server/command_process.cpp（旧二进制 RPC 路径，5543 JSON 不走它）。
