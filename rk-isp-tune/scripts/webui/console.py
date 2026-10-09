@@ -32,6 +32,54 @@ import urllib.parse
 # 手动曝光模式标志: set=3A 已停(手动冻结), 看门狗停写、滑块直写生效
 AEC_MANUAL = threading.Event()
 
+# 板端状态缓存(时间/CPU/RAM), board_info_poll 线程 5s 刷新, /api/status 直接读
+BOARD_INFO = {"time": "--:--:--", "cpu": "?%", "ram": "?"}
+
+
+def board_info_poll(interval=1):
+    """后台周期采集板端状态(时间/CPU%/RAM)。读 Handler.connect 动态跟随切板。
+    CPU 用 /proc/stat 两次差值(比 top 单次采样准); RAM 用 MemTotal-MemAvailable。
+    ControlMaster 复用 ssh 连接——1s 采集频率下免得每秒付 0.3s 建连开销。"""
+    prev_cpu = None
+    ssh_args = ["-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/rkcam-ssh-%r@%h:%p",
+                "-o", "ControlPersist=60s"]
+    while True:
+        try:
+            args = Handler.connect.split()
+            # connect 形如 'ssh -o A host' → ssh 选项后、目标主机前插入复用参数
+            r = subprocess.run(
+                args[:-1] + ssh_args + [args[-1]] +
+                ["date '+%T'; grep 'cpu ' /proc/stat; "
+                 "grep -E 'MemTotal|MemAvailable' /proc/meminfo"],
+                capture_output=True, text=True, timeout=5)
+            lines = r.stdout.strip().splitlines()
+            t = cpu_line = ram_t = ram_a = None
+            for ln in lines:
+                if ":" in ln and len(ln) == 8 and ln.count(":") == 2:
+                    t = ln
+                elif ln.startswith("cpu "):
+                    cpu_line = ln
+                elif ln.startswith("MemTotal:"):
+                    ram_t = int(ln.split()[1])          # kB
+                elif ln.startswith("MemAvailable:"):
+                    ram_a = int(ln.split()[1])
+            if t:
+                BOARD_INFO["time"] = t
+            if ram_t and ram_a is not None:
+                used = ram_t - ram_a
+                BOARD_INFO["ram"] = f"{used/1048576:.1f}/{ram_t/1048576:.1f}G ({used*100//ram_t}%)"
+            if cpu_line:
+                v = [int(x) for x in cpu_line.split()[1:]]
+                cur = (sum(v), v[3] + v[4])             # (total, idle)
+                if prev_cpu:
+                    dt, di = cur[0] - prev_cpu[0], cur[1] - prev_cpu[1]
+                    if dt > 0:
+                        BOARD_INFO["cpu"] = f"{(dt - di) * 100 // dt}%"
+                prev_cpu = cur
+        except Exception:
+            pass
+        time.sleep(interval)
+
 BOARDS_JSON = os.path.join(os.path.dirname(os.path.realpath(__file__)),
                            "..", "..", "..", "rk-cam-shared", "boards.json")
 
@@ -56,6 +104,9 @@ class SshRawSource:
                 # 与 MIPI 标准假设不符(平坦区 std 55.9 vs 非紧凑 2.5), 弃用 compact
                 self.stride = stride or ((w * 2 + 255) // 256) * 256
             else:
+                if w % 4:
+                    raise ValueError(f"紧凑 RAW10({fmt}) 5 字节装 4 像素, 宽须为 4 的倍数"
+                                     f"(当前 {w})——改用非紧凑 RG10U 或修正 --size")
                 self.stride = stride or ((w * 10 // 8 + 255) // 256) * 256
             self.frame_bytes = self.stride * h
         else:
@@ -63,6 +114,7 @@ class SshRawSource:
             self.frame_bytes = w * h * 3 // 2 if fmt == "NV12" else w * h * 2
         self.proc = None
         self.paused = False
+        self.stopped = False         # 会话退役(切板): frames() 驻留循环据此退出, 线程收回
 
     def _start(self):
         if self.unpacked:
@@ -77,12 +129,19 @@ class SshRawSource:
         # 恶性循环(实测 queue busy 37→68); pkill 则因 bash -c 命令行含目标字面量
         # 自杀。改为重连首退避 1.5s 给旧进程自然退出(SIGHUP→close→queue 释放)。
         cmd = (f"v4l2-ctl -d {self.dev} --set-fmt-video=width={self.w},height={self.h},"
-               f"pixelformat={fourcc} --stream-mmap=4 --stream-count=100000 "
+               f"pixelformat={fourcc} --stream-mmap=4 --stream-count=10000000 "
                f"--stream-poll --stream-to=-")
         args = self.connect.split()
         # stderr 落临时文件: 断流重启时打印板端报错尾巴，避免黑盒
-        self._errpath = os.environ.get("RKCAM_ERRLOG", "/tmp/rkcam_src.err")
-        self._errf = open(self._errpath, "wb")
+        # stderr 尾巴日志: 每实例独立(带 pid)——固定名会在不同终端环境(/tmp 视图
+        # 隔离/多实例)下 Permission denied, 实测整条拉流循环死在这(2026-10-09);
+        # 打开再失败则降级 devnull(丢诊断但不致死)
+        self._errpath = os.environ.get("RKCAM_ERRLOG", f"/tmp/rkcam_src.{os.getpid()}.err")
+        try:
+            self._errf = open(self._errpath, "wb")
+        except OSError:
+            self._errpath = "/dev/null"
+            self._errf = open(self._errpath, "wb")
         self.proc = subprocess.Popen(args + [cmd], stdout=subprocess.PIPE,
                                      stderr=self._errf, bufsize=0)
         return self.proc
@@ -107,6 +166,8 @@ class SshRawSource:
         import select
         while True:
             while getattr(self, "paused", False):
+                if getattr(self, "stopped", False):
+                    return              # 源随会话退役: 生成器退出, _loop 线程随之收回
                 time.sleep(0.3)
                 try: self.proc.kill()   # 保险: 暂停期间确保无流
                 except Exception: pass
@@ -124,6 +185,7 @@ class SshRawSource:
                     raw += chunk
                     if len(raw) < self.frame_bytes:
                         continue
+                    self._backoff = 1.5   # 健康帧到手: 退避复位——例行 recycle/断线恢复不吃累积退避
                     # 完整帧到手 → drain 管道积压, 丢旧留新
                     while True:
                         r, _, _ = select.select([fd], [], [], 0)
@@ -226,20 +288,18 @@ class SshRawSource:
                     img = np.dstack([_up(Rp), _up(Gp), _up(Bp)])
                     if not self.tone:
                         return (np.clip(img, 0, 1) * 255).astype(np.uint8)
-            # --- tone 链(--tone 开启): AWB → 限幅 → (full模式列FPN抑制) → γ2.2 ---
+            # --- tone 链(--tone 开启): AWB → 限幅 → γ ≈2 (2026-10-09 提速重写:
+            # 全统计用 1/16 采样(np.mean/percentile 全图 float64 是旧版 tone 2.7fps 主因);
+            # 列 FPN 抑制删除——那是 compact 布局时代的列噪声补偿, 非紧凑数据干净
+            # (平坦区 std 2.5)无列噪声可抑; γ2.2 幂运算 → 平方近似(x*x, 视觉无差) ---
             img = img.astype(np.float32) / (255.0 if u8 else 1.0)
-            mr, mg, mb = (float(img[:, :, i].mean()) for i in range(3))
+            s = img[::4, ::4]                                     # 1/16 采样统计
+            mr, mg, mb = (float(s[:, :, i].mean()) for i in range(3))
             img = img * np.array([np.clip(mg / max(mr, 1e-6), 0.5, 2.0), 1.0,
-                                  np.clip(mg / max(mb, 1e-6), 0.5, 2.0)])
-            lo_, hi_ = np.percentile(img, [0.5, 99.5])
+                                  np.clip(mg / max(mb, 1e-6), 0.5, 2.0)], np.float32)
+            lo_, hi_ = np.percentile(s, [0.5, 99.5])
             img = np.clip((img - lo_) / max(hi_ - lo_, 1e-6), 0, 1)
-            Hh, Ww = img.shape[:2]
-            if not getattr(self, "half", False):   # 列FPN抑制仅全分辨率有意义
-                ph = np.pad(img, ((0, 0), (2, 2), (0, 0)), mode="edge")
-                img = (ph[:, 0:Ww] + ph[:, 1:Ww+1] + ph[:, 2:Ww+2] + ph[:, 3:Ww+3] + ph[:, 4:Ww+4]) / 5.0
-                pv = np.pad(img, ((1, 1), (0, 0), (0, 0)), mode="edge")
-                img = (pv[0:Hh] + pv[1:Hh+1] + pv[2:Hh+2]) / 3.0
-            return (np.clip(img, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)
+            return (np.sqrt(img) * 255).astype(np.uint8)          # γ2 提亮(sqrt=x^0.5, 方向别搞反: 是提亮不是平方)
         if self.fmt == "NV12":
             y = a[:self.w * self.h].reshape(self.h, self.w).astype(np.float32)
             uv = a[self.w * self.h:].reshape(self.h // 2, self.w // 2, 2)
@@ -275,7 +335,6 @@ class TcpMjpegSource:
             try:
                 s = socket.create_connection(self.addr, timeout=5)
                 f = s.makefile("rb")
-                buf = b""
                 while True:
                     line = f.readline()
                     if not line:
@@ -302,17 +361,25 @@ class TcpMjpegSource:
 
 
 class StreamHub:
-    """帧枢纽: 单路拉流 → N 个订阅者（各自 latest 帧副本）"""
+    """帧枢纽: 单路拉流 → N 个订阅者（各自 latest 帧副本）。
+    retired=True 后 _loop 自行退出(切板时整体退役旧 hub, 线程不空转堆积)。"""
     def __init__(self, source, quality, recycle=300):
         self.source, self.quality = source, quality
         self.recycle = recycle      # 周期性源回收秒数（漂移漏检兜底; 0=关）
         self.lock = threading.Lock()
         self.jpeg = None            # 最新已编码帧
         self.rgb = None             # 最新 RGB（调参/快照用）
-        self.subs = 0
         self.started = False
+        self.retired = False        # 退役标志(切板重建时置位)
         self.stats = {"frames": 0, "fps": 0.0, "t0": time.time(), "resyncs": 0}
-        self._recent = []           # 最近帧灰度均值（漂移检测基线）
+
+    def retire(self):
+        """退役: 停止源 + 标记, _loop 在下一帧检查/EOF 后退出"""
+        self.retired = True
+        try: self.source.stopped = True    # frames() 驻留循环退出, _loop 线程收回
+        except Exception: pass
+        if hasattr(self.source, "pause"):
+            self.source.pause()            # paused=True + kill → EOF 快速退出
 
     def start(self):
         with self.lock:
@@ -323,10 +390,12 @@ class StreamHub:
 
     def _loop(self):
         errs = 0
-        while True:
+        while not self.retired:
             t0 = time.time()
             try:
                 for frame in self._healthy_frames():
+                    if self.retired:
+                        return
                     self._ingest(frame)
                     if self.recycle and time.time() - t0 > self.recycle:
                         raise RuntimeError(f"周期性源回收（>{self.recycle}s 兜底防未检测漂移）")
@@ -350,7 +419,10 @@ class StreamHub:
         # "平帧"是合法现象(2026-09-29 实测 1920 binning+NR 全同帧误报循环)。
         is_raw = getattr(self.source, "fmt", "") in getattr(self.source, "BAYER", {})
         for frame in self.source.frames():
-            g = frame.mean(axis=2) if frame.ndim == 3 else frame
+            if isinstance(frame, bytes):   # mode B jpeg 帧: 无裸字节流漂移问题, 直通
+                yield frame                # (此前 frame.ndim 对 bytes 属性错误 → 无限 resync)
+                continue
+            g = frame.mean(axis=2)
             col = g.mean(axis=0)                  # 列剖面（w 向量）
             if col.std() < 1:                     # 行内近常数
                 flat_streak += 1
@@ -363,11 +435,13 @@ class StreamHub:
                 flat_streak = 0
             if prev_col is not None and col.std() > 2:
                 # 帧间列剖面相关: 场景静止时 ≈1; 字节流水平错位后塌掉
-                # ⚠ 连续 2 帧异常才判漂移——AEC 收敛/场景切换的单帧突变是合法的
+                # ⚠ 阈值 4(2026-10-09): AEC 明暗突变分两步调 exposure+gain, 各产生
+                # 1 帧半明半暗过渡帧 → 相关性连塌 2 帧——旧阈值 2 误判漂移杀流重建
+                # (用户实测明暗切换即卡顿+dmesg size err)。真漂移持续塌, 4 帧必中
                 c = np.corrcoef(col[::4], prev_col[::4])[0, 1]
                 if c < 0.3:
                     bad_corr += 1
-                    if bad_corr >= 2:
+                    if bad_corr >= 4:
                         raise RuntimeError(f"列剖面相关连续低 ({c:.2f})（帧边界漂移）")
                 else:
                     bad_corr = 0
@@ -375,21 +449,21 @@ class StreamHub:
             yield frame
 
     def _ingest(self, frame):
-            with self.lock:
-                if isinstance(frame, bytes):          # mode B 已是 jpeg
-                    self.jpeg = frame
-                else:
-                    img = Image.fromarray(frame)
-                    buf = io.BytesIO()
-                    img.save(buf, "JPEG", quality=self.quality)
-                    self.jpeg = buf.getvalue()
-                    self.rgb = frame
-                self.stats["frames"] += 1
-                dt = time.time() - self.stats["t0"]
-                if dt > 2:
-                    self.stats["fps"] = self.stats["frames"] / dt
-                    self.stats["frames"] = 0
-                    self.stats["t0"] = time.time()
+        with self.lock:
+            if isinstance(frame, bytes):          # mode B 已是 jpeg
+                self.jpeg = frame
+            else:
+                img = Image.fromarray(frame)
+                buf = io.BytesIO()
+                img.save(buf, "JPEG", quality=self.quality)
+                self.jpeg = buf.getvalue()
+                self.rgb = frame
+            self.stats["frames"] += 1
+            dt = time.time() - self.stats["t0"]
+            if dt > 2:
+                self.stats["fps"] = self.stats["frames"] / dt
+                self.stats["frames"] = 0
+                self.stats["t0"] = time.time()
 
     def get_jpeg(self):
         with self.lock:
@@ -431,9 +505,8 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _rsh(cmd, timeout=15):
-        import subprocess as sp
-        r = sp.run(Handler.connect.split() + [cmd], capture_output=True,
-                   text=True, timeout=timeout)
+        r = subprocess.run(Handler.connect.split() + [cmd], capture_output=True,
+                           text=True, timeout=timeout)
         out = (r.stdout + r.stderr).strip()
         return r.returncode, out
 
@@ -467,6 +540,10 @@ class Handler(BaseHTTPRequestHandler):
             open(name, "wb").write(jpg)
             self._json({"saved": name, "w": rgb.shape[1] if rgb is not None else 0,
                         "h": rgb.shape[0] if rgb is not None else 0})
+        elif u.path == "/api/boards":
+            boards = json.load(open(BOARDS_JSON))
+            self._json([{"name": x["name"], "desc": (x.get("desc") or "")[:60]}
+                        for x in boards["boards"]])
         elif u.path == "/api/status":
             st = dict(self.hub.stats)
             st["aiq"] = (AIQ.connected() if AIQ else
@@ -474,6 +551,9 @@ class Handler(BaseHTTPRequestHandler):
                           (AIQ_ERR or "未连接 tool server")))
             st["board"] = self.board
             st["ae_mode"] = "manual" if AEC_MANUAL.is_set() else "auto"
+            st["btime"] = BOARD_INFO["time"]
+            st["bcpu"] = BOARD_INFO["cpu"]
+            st["bram"] = BOARD_INFO["ram"]
             self._json(st)
         elif u.path == "/api/params":
             if not AIQ:
@@ -486,6 +566,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         n = int(self.headers.get("Content-Length", 0))
+        if u.path == "/api/connect":
+            # 切板: 退役旧会话 → 按新板重建(拉流/看门狗/调参通道)
+            try:
+                req = json.loads(self.rfile.read(n) or b"{}")
+                name = req.get("board") or ""
+                if name == self.board:
+                    self._json({"ok": True, "board": name, "note": "已是当前板"})
+                    return
+                _connect_session(name, self.opts, old_hub=self.hub)
+                self._json({"ok": True, "board": name})
+            except Exception as e:
+                self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 500)
+            return
         # ---- 手动曝光路由(不依赖 tool server, 经 ssh 直写 sensor) ----
         if u.path == "/api/aec_mode":
             # 安全序列(第四次 panic 教训): 3A 生命周期必须与流绑定——
@@ -498,15 +591,22 @@ class Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 self._json({"error": "bad json"}, 400); return
             src = getattr(self.hub, "source", None)
+            if src is not None and not hasattr(src, "pause"):
+                # mode B(板上 gst 持流)无断流手段: 流开着停/起 3A = 踩 stats DDR 释放
+                # 竞态(第四次 panic 同款路径)。拒绝, 不冒险。
+                self._json({"error": "mode B 帧源(tcp)无法断流, 停/起 3A 会触发内核 panic 路径"
+                                     "——请用 mode A(默认 ssh 拉流)后再切手动"}, 409)
+                return
+            svc = self.opts.aec_svc if self.opts else "rkaiq_3A"
             if req.get("mode") == "manual":
                 AEC_MANUAL.set()                      # 先停看门狗
                 if src and hasattr(src, "pause"):
                     src.pause()                       # ① 断流(ISP 中断随之停止)
                     time.sleep(0.8)                   # ② 等在途 ISR 跑完
-                rc, out = self._rsh("systemctl stop rkaiq_3A")   # ③ 停 3A
+                rc, out = self._rsh(f"systemctl stop {svc}")        # ③ 停 3A
             else:
                 AEC_MANUAL.clear()
-                rc, out = self._rsh("systemctl start rkaiq_3A")  # ① 起 3A
+                rc, out = self._rsh(f"systemctl start {svc}")       # ① 起 3A
                 time.sleep(1.5)                       # ② 等引擎就绪
                 if src and hasattr(src, "resume"):
                     src.resume()                      # ③ 重启拉流
@@ -622,6 +722,8 @@ def aec_unlock_watchdog(hub, connect, sensor_subdev="/dev/v4l-subdev2", interval
     last_write = 0.0
     while True:
         time.sleep(interval)
+        if getattr(hub, "retired", False):
+            return             # 会话已切板退役: 看门狗随会话退出(否则每 30s 向旧板抢写曝光)
         if AEC_MANUAL.is_set():
             continue    # 手动冻结模式下用户在控曝光, 看门狗不许抢写
         rgb = hub.get_rgb()
@@ -635,6 +737,68 @@ def aec_unlock_watchdog(hub, connect, sensor_subdev="/dev/v4l-subdev2", interval
                 print("[AEC解锁] 近黑帧 → 直写 sensor 曝光 1000行/4x")
             except Exception as e:
                 print(f"[AEC解锁] 失败: {e}", file=sys.stderr)
+
+
+def _connect_session(board_name, args, old_hub=None):
+    """按板重建整套会话(拉流源+hub+看门狗+调参通道)。切板(/api/connect)与启动共用。
+    old_hub 非空时先退役(停流停线程)。返回 (hub, board_entry) 或抛异常。"""
+    boards = json.load(open(BOARDS_JSON))
+    b = next((x for x in boards["boards"] if x["name"] == board_name), None)
+    if not b:
+        raise ValueError(f"板 '{board_name}' 不在 boards.json: "
+                         f"{[x['name'] for x in boards['boards']]}")
+    if old_hub is not None:
+        old_hub.retire()
+        time.sleep(1.6)             # 等旧板上 v4l2-ctl 退出释放节点(退避同款)
+    dev = args.dev if old_hub is None else None   # 切板不复用 --dev: 节点号属旧板拓扑, 必须重探
+    if not dev:
+        probe = subprocess.run(
+            b["connect"].split() +
+            ["for m in /dev/media*; do media-ctl -d $m -p 2>/dev/null | "
+             "grep -A3 'entity.*mainpath' | grep -oE 'video[0-9]+'; done | head -1"],
+            capture_output=True, text=True, timeout=30)
+        dev = f"/dev/{probe.stdout.strip()}" if probe.stdout.strip() else None
+        if not dev:
+            raise RuntimeError(f"板 {board_name}: 自动探测 mainpath 失败")
+    if not args.full_res:
+        _safe_sensor_downscale(b["connect"], b.get("sensor") or "",
+                               args.sensor_fmt, args.aec_svc)
+    w, h = (int(x) for x in args.size.lower().split("x"))
+    src = SshRawSource(board_name, dev, w, h, args.fmt, b["connect"],
+                       args.stride, args.tone, args.half)
+    m = re.search(r"subdev=([^\s)]+)", b.get("sensor") or "")
+    subdev = m.group(1) if m else "/dev/v4l-subdev2"
+    hub = StreamHub(src, args.quality, args.recycle)
+    hub.start()
+    if not args.no_aec_unlock:
+        # 看门狗与 /api/exp 用同一 subdev(boards.json 解析值), 不让它写错 sensor
+        threading.Thread(target=aec_unlock_watchdog,
+                         args=(hub, b["connect"], subdev), daemon=True).start()
+    global AIQ, AIQ_ERR
+    try:
+        AIQ.close() if AIQ else None
+    except Exception:
+        pass
+    if _HAS_AIQ:
+        try:
+            AIQ = AiqClient(board_connect=b["connect"], probe_only=True)
+            AIQ_ERR = None
+        except Exception:
+            AIQ = None
+            AIQ_ERR = ("板上 rkaiq_tool_server 未运行（TCP 5543 不通）——调参不可用，预览不受影响。"
+                       "部署方法见 rk-aiq-runtime skill（需 rkaiq_3A_server + rkaiq_tool_server）")
+    Handler.hub, Handler.board = hub, board_name
+    Handler.connect = b["connect"]
+    Handler.subdev = subdev
+    AEC_MANUAL.clear()              # 新会话从自动模式开始(与板上 3A 对齐再校准)
+    try:
+        rc, out = Handler._rsh(f"systemctl is-active {args.aec_svc}", timeout=10)
+        if out.strip() != "active":
+            AEC_MANUAL.set()
+    except Exception:
+        pass
+    print(f"[会话] 已连接板 {board_name} → {dev} {w}x{h} {args.fmt}")
+    return hub, b
 
 
 def main():
@@ -670,65 +834,21 @@ def main():
 
     if args.src:
         src = TcpMjpegSource(args.src)
+        hub = StreamHub(src, args.quality, args.recycle)
+        hub.start()
+        Handler.hub, Handler.board = hub, args.board
+        Handler.connect = b["connect"]   # 板端状态采集/_rsh 需要(手动曝光仍被 aec_mode 守卫拦)
     else:
-        dev = args.dev
-        if not dev:
-            # 自动探测: 板上 media-ctl 找 mainpath 对应 video 节点（找不到让用户 --dev 指定）
-            probe = subprocess.run(
-                b["connect"].split() +
-                ["for m in /dev/media*; do media-ctl -d $m -p 2>/dev/null | "
-                 "grep -A3 'entity.*mainpath' | grep -oE 'video[0-9]+'; done | head -1"],
-                capture_output=True, text=True, timeout=30)
-            dev = f"/dev/{probe.stdout.strip()}" if probe.stdout.strip() else None
-            if not dev:
-                sys.exit("自动探测 mainpath 失败——用 --dev /dev/videoN 显式指定")
-        if not args.full_res:
-            _safe_sensor_downscale(b["connect"], b.get("sensor") or "",
-                                   args.sensor_fmt, args.aec_svc)
         w, h = (int(x) for x in args.size.lower().split("x"))
-        src = SshRawSource(args.board, dev, w, h, args.fmt, b["connect"], args.stride,
-                           args.tone, args.half)
-        extra = f" stride={src.stride}" if src.stride else ""
-        print(f"预览源: ssh → {dev} {w}x{h} {args.fmt}{extra}"
-              + ("（RAW 直解, 无 3A 颜色偏正常; 调参面板需板上 rkaiq）" if args.fmt in src.BAYER else ""))
-        if args.fmt in src.BAYER:
-            tone_state = "开启(灰世界AWB+限幅+γ2.2, 观感用)" if args.tone \
-                         else "关闭(默认)——纯 demosaic 线性直出, 暗与色偏是 sensor 真实数据"
-            print(f"tone 链: {tone_state}")
-
-    hub = StreamHub(src, args.quality, args.recycle)
-    hub.start()
-    if not args.no_aec_unlock:
-        threading.Thread(target=aec_unlock_watchdog, args=(hub, b["connect"]), daemon=True).start()
-
-    global AIQ
-    if _HAS_AIQ:
+        print(f"预览参数: {args.fmt} {w}x{h}"
+              + ("（RAW 直解, 无 3A 颜色偏正常; 调参面板需板上 rkaiq）" if args.fmt in ("RG10", "RG10U", "BA10", "GB10", "BG10") else ""))
         try:
-            # ⚠ 实测(2026-09-28): uapi READ 包会把 rkaiq_3A_server 打成 SEGV——
-            #   探测只建 TCP 连接(不发包), 读一律禁用(aiq_client.py 有护栏)
-            c = AiqClient(board_connect=b["connect"], probe_only=True)
-            AIQ = c
-            print("调参通道: TCP 已连 tool server（读已禁用——READ 会 SEGV 3A server）")
+            hub, b = _connect_session(args.board, args)
         except Exception as e:
-            global AIQ_ERR
-            AIQ_ERR = ("板上 rkaiq_tool_server 未运行（TCP 5543 不通）——调参不可用，预览不受影响。"
-                       "部署方法见 rk-aiq-runtime skill（需 rkaiq_3A_server + rkaiq_tool_server）")
-            print(f"调参通道不可用（预览不受影响）: {type(e).__name__}")
-            AIQ = None
+            sys.exit(f"连接板 {args.board} 失败: {e}")
 
-    Handler.hub, Handler.board, Handler.opts = hub, args.board, args
-    Handler.connect = b["connect"]
-    m = re.search(r"subdev=([^\s)]+)", b.get("sensor") or "")
-    if m:
-        Handler.subdev = m.group(1)
-    # 手动曝光状态以板上 3A 服务为准(console 重启后恢复, 防止内存标志与板失同步)
-    try:
-        rc, out = Handler._rsh("systemctl is-active rkaiq_3A", timeout=10)
-        if out.strip() != "active":    # 注意 "inactive" 含 "active" 子串, 必须全等比较
-            AEC_MANUAL.set()
-            print(f"[AE] 检测到板上 3A 未运行({out.strip()}) → 恢复手动模式(滑块直写可用)")
-    except Exception:
-        pass
+    Handler.opts = args
+    threading.Thread(target=board_info_poll, daemon=True).start()
     print(f"\n  ==> 浏览器打开 http://localhost:{args.port}  (板: {args.board})\n")
     ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
 

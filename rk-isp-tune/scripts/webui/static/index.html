@@ -39,11 +39,20 @@
 <body>
 <div id="preview">
   <img id="img" src="/stream" alt="camera preview">
-  <img id="imgB" style="display:none" alt="standby">
   <div id="status">connecting…</div>
 </div>
 <div id="panel">
   <h2>RK ISP 控制台</h2>
+  <div class="ctl" style="margin-bottom:10px">
+    <div class="row" style="align-items:center">
+      <input id="boardSel" list="boardList" style="flex:1;background:#14161a;color:#d7dce3;
+             border:1px solid #2e333d;border-radius:4px;padding:5px 6px;font-size:13px"
+             placeholder="板名(boards.json 里的 name)">
+      <datalist id="boardList"></datalist>
+      <button onclick="connectBoard()">连接</button>
+    </div>
+    <div id="connbar" style="font-size:11.5px;color:#8b93a0;margin-top:3px;min-height:14px"></div>
+  </div>
   <div id="aiqstate">调参通道: 检测中…</div>
   <h3>操作</h3>
   <div class="row">
@@ -53,6 +62,9 @@
   <div class="row orient" style="margin-top:8px">
     <label><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ 水平镜像 mirror</label>
     <label><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ 垂直翻转 flip</label>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button onclick="streamReconnect && streamReconnect()">↻ 重连视频流</button>
   </div>
   <div style="font-size:11px;color:#64748b;margin-top:4px">镜像/翻转仅作用于预览显示；快照保存的仍是相机原始方向</div>
   <div id="snapbar"></div>
@@ -105,29 +117,23 @@
 </div>
 
 <script>
-let stTimer = setInterval(refreshStatus, 2000);
-// MJPEG 保活(双 img 轮换): console 重启会掐断 <img> 的 multipart 长连接且浏览器不重连。
-// 无条件方案: 隐藏后备 img 先建新连接, 首帧到手后与前台无缝互换, 旧连接立刻断开。
-// 服务端重启最多黑一个轮换周期自愈; onerror 兜底立即重连。
-let imgFront = document.getElementById('img'), imgBack = document.getElementById('imgB');
-setInterval(swapStream, 8000);
-function swapStream() {
-  imgBack.src = '/stream?r=' + Date.now();
-  setTimeout(() => {
-    const old = imgFront;
-    imgFront = imgBack; imgBack = old;
-    imgFront.style.display = '';
-    // 明确中止旧流请求: 设 1px 占位图(比 removeAttribute 更可靠地 abort 进行中的加载),
-    // 防止挂死的 MJPEG 长连接占满浏览器 6 个并发槽 → 后续 /stream 全部排队挂起(Size 不增长)
-    imgBack.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-    imgBack.style.display = 'none';
-  }, 400);
+let stTimer = setInterval(refreshStatus, 1000);
+// MJPEG 自愈(事件驱动, 2026-10-09 重写): 之前用"每 4s 重设 img.src"做保活——
+// Firefox HAR 实测每条流活 3953ms 就被下一次定时重设 abort, 每 4s 只渲染 1 帧
+// → "画面静止"。改为只在连接出问题时重连:
+//   error(异常断开)/load(流正常关闭, 如 console 重启) 都触发重连;
+//   页面从后台切回(visibilitychange)时刷新一次(长后台期间断的流);
+//   另留手动重连按钮兜底。正常流不再被定时器打扰, MJPEG 持续渲染。
+const imgEl = document.getElementById('img');
+function streamReconnect() {
+  imgEl.src = '/stream?r=' + Date.now();
 }
-for (const _im of [imgFront, imgBack]) {
-  _im.addEventListener('error', () => {
-    setTimeout(() => { _im.src = '/stream?r=' + Date.now(); }, 500);
-  });
+for (const ev of ['error', 'load']) {
+  imgEl.addEventListener(ev, () => setTimeout(streamReconnect, 500));
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) streamReconnect();
+});
 const thTimers = {};
 // ---- 手动曝光: 模式切换(停/起 3A) + 滑块直写 sensor ----
 const expTimers = {};
@@ -158,14 +164,13 @@ function thexp(kind, value) {
       .then(s => { document.getElementById('aebar').textContent = s.ok ? (s.current || 'OK') : (s.error || '写失败'); });
   }, 300);
 }
-// 镜像/翻转（纯显示层 transform；偏好存 localStorage; 作用于当前前台 img）
+// 镜像/翻转（纯显示层 transform；偏好存 localStorage; 作用于预览 img）
 function applyOrient() {
   const m = document.getElementById('cbMirror').checked;
   const f = document.getElementById('cbFlip').checked;
-  for (const im of [imgFront, imgBack]) {
-    im.classList.toggle('mirror', m);
-    im.classList.toggle('flip', f);
-  }
+  const im = document.getElementById('img');
+  im.classList.toggle('mirror', m);
+  im.classList.toggle('flip', f);
   try { localStorage.setItem('rkOrient', JSON.stringify({m, f})); } catch (e) {}
 }
 (function restoreOrient() {
@@ -179,13 +184,43 @@ function applyOrient() {
 function refreshStatus() {
   fetch('/api/status').then(r => r.json()).then(s => {
     document.getElementById('status').textContent =
-      `fps: ${s.fps ? s.fps.toFixed(1) : 0}   frames: ${s.frames}   board: ${s.board}`;
+      `fps: ${s.fps ? s.fps.toFixed(1) : 0}   ⏱ ${s.btime || '--'}  CPU ${s.bcpu || '?'}  RAM ${s.bram || '?'}`;
     const a = document.getElementById('aiqstate');
     if (s.aiq === true) { a.innerHTML = '调参通道: <span class="ok">已连接 tool server</span>'; }
     else { a.innerHTML = `调参通道: <span class="bad">${s.aiq}</span>`; }
     if (s.ae_mode) setAeUI(s.ae_mode === 'manual');   // 与后端手动曝光状态对齐
   }).catch(() => {});
 }
+// ---- 板卡输入 + 连接(/api/boards + /api/connect) ----
+function loadBoards(current) {
+  fetch('/api/boards').then(r => r.json()).then(list => {
+    const dl = document.getElementById('boardList');
+    dl.innerHTML = '';
+    for (const x of list) {
+      const o = document.createElement('option');
+      o.value = x.name; o.label = x.desc;
+      dl.appendChild(o);
+    }
+    const inp = document.getElementById('boardSel');
+    if (current) inp.value = current;   // 显示当前板; 可自由编辑成其他板名
+  });
+}
+function connectBoard() {
+  const name = document.getElementById('boardSel').value.trim();
+  const bar = document.getElementById('connbar');
+  if (!name) { bar.textContent = '请输入板名'; return; }
+  bar.textContent = `连接 ${name} 中…（切板含安全降档+3A 重启, ~10s）`;
+  fetch('/api/connect', {method:'POST', headers:{'Content-Type':'application/json'},
+                         body: JSON.stringify({board: name})})
+    .then(r => r.json())
+    .then(s => {
+      bar.textContent = s.ok ? `已连接: ${s.board}${s.note ? ' (' + s.note + ')' : ''}` : (s.error || '连接失败');
+      if (s.ok) loadBoards(s.board);   // 同步下拉选中态
+    })
+    .catch(e => bar.textContent = `连接失败: ${e}`);
+}
+// 初始: 拉板列表并选中当前板
+fetch('/api/status').then(r => r.json()).then(s => loadBoards(s.board));
 function snapshot() {
   fetch('/snapshot').then(r => r.json()).then(s => {
     document.getElementById('snapbar').textContent = s.saved ? `已保存 ${s.saved} (${s.w}x${s.h})` : (s.error || '失败');
