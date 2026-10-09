@@ -371,7 +371,8 @@ class StreamHub:
         self.rgb = None             # 最新 RGB（调参/快照用）
         self.started = False
         self.retired = False        # 退役标志(切板重建时置位)
-        self.stats = {"frames": 0, "fps": 0.0, "t0": time.time(), "resyncs": 0}
+        self.stats = {"frames": 0, "fps": 0.0, "t0": time.time(), "resyncs": 0,
+                      "last": 0.0}   # last=最后帧时刻, 供 /api/status 判流停归零
 
     def retire(self):
         """退役: 停止源 + 标记, _loop 在下一帧检查/EOF 后退出"""
@@ -459,6 +460,7 @@ class StreamHub:
                 self.jpeg = buf.getvalue()
                 self.rgb = frame
             self.stats["frames"] += 1
+            self.stats["last"] = time.time()
             dt = time.time() - self.stats["t0"]
             if dt > 2:
                 self.stats["fps"] = self.stats["frames"] / dt
@@ -546,6 +548,8 @@ class Handler(BaseHTTPRequestHandler):
                         for x in boards["boards"]])
         elif u.path == "/api/status":
             st = dict(self.hub.stats)
+            if time.time() - st.get("last", 0) > 3:
+                st["fps"] = 0.0   # 流停后 _ingest 不再刷新窗口 → 按最后帧龄清零(断流/手动冻结如实显示)
             st["aiq"] = (AIQ.connected() if AIQ else
                          ("aiq_client 模块未安装" if not _HAS_AIQ else
                           (AIQ_ERR or "未连接 tool server")))
@@ -850,7 +854,10 @@ def main():
     Handler.opts = args
     threading.Thread(target=board_info_poll, daemon=True).start()
     print(f"\n  ==> 浏览器打开 http://localhost:{args.port}  (板: {args.board})\n")
-    ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
+    try:
+        ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
+    except KeyboardInterrupt:      # Ctrl+C 干净退出, 不打 traceback
+        print("\nbye")
 
 
 if __name__ == "__main__":
