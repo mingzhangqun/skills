@@ -29,17 +29,15 @@ fbcpath 有 FBC 压缩数据)。格式框里的 NV12 选项在这块板上会是
 cd rk-isp-tune/scripts/webui/js
 npm install
 node demo.js --bench          # 解码/JPEG 基准(不碰板)
-node demo.js --mock           # 合成流验证帧组装/追新/pause/stop(不碰板)
 node demo.js --live --sec 6   # 真板: board_info×3 + 6s RG10U 拉流(加 --jpeg 含编码)
-node server.js --mock         # 完整预览服务(mock 流, 不碰板) → http://localhost:8092
 node server.js                # 真板预览服务(需板空闲; 默认 8092, 避开 python console 8090/8091)
 ```
 
-server.js = 纯预览控制台(/, /stream MJPEG, /api/status 含流停 fps 归零), 按
-"先不管调参"裁剪: 无 5543/无滑块/无 aec 安全序列。启动做只读安全前置检查:
+server.js = 纯预览控制台(/, /stream MJPEG, /api/status 含流停 fps 归零, /api/modes
+模式表, /api/nodes 全量节点+实时占用), 按"先不管调参"裁剪: 无 5543/无滑块/无 aec
+安全序列。启动做只读安全前置检查:
 sensor 不在在线统计安全档就拒绝拉流(降档动作留给 python console, 3A 生命周期
 操作不进 JS 原型)。⚠ 两个控制台不可同时拉同一 video 节点(EBUSY)。
-实测(mock): /api/status fps 24.5(25fps 源)、/stream 2s 50 帧、页面 200。
 
 ## 分层判决
 

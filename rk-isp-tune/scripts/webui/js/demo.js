@@ -1,11 +1,10 @@
 'use strict';
 // demo.js — JS 可行性原型入口(非生产):
 //   node demo.js --bench           解码基准(与 python _decode 同参数对比)
-//   node demo.js --mock            本地合成流: 帧组装/追新/退避, 不碰板
 //   node demo.js --live [--sec 6]  真板: board_info 采样 + RG10U 拉流解码统计
 const { sleep, connectBoard, execOnce } = require('./util');
 const { rg10uHalf, bench } = require('./decode');
-const { SshRawSource, ssh2Channel, mockChannel } = require('./ssh-source');
+const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -23,23 +22,6 @@ async function runBench() {
       await sharp(rgb, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 70 }).toBuffer();
     console.log(`JS  sharp jpeg 960x540 q70: ${(Number(process.hrtime.bigint() - t0) / 1e6 / 30).toFixed(2)} ms/帧`);
   } catch (e) { console.log('sharp 不可用, 跳过 JPEG 基准:', e.message); }
-}
-
-async function runMock() {
-  const w = 1920, h = 1080;
-  const src = new SshRawSource({
-    w, h, fmt: 'RG10U',
-    openChannel: mockChannel(w, h, Math.ceil((w * 2) / 256) * 256, 60, 5),
-  });
-  const out = Buffer.allocUnsafe((w >> 1) * (h >> 1) * 3);
-  let n = 0, t0 = Date.now();
-  setTimeout(() => src.pause(), 2000);          // 2s 后暂停(测 pause/追新)
-  setTimeout(() => src.stop(), 2600);           // 再退役(测线程/生成器退出)
-  for await (const frame of src.frames(m => console.log(m))) {
-    rg10uHalf(frame, w, h, src.stride, out);
-    if (++n % 30 === 0) console.log(`  mock 帧#${n} 首像素=${frame.readUInt16LE(0)} elapsed=${((Date.now() - t0) / 1000).toFixed(1)}s`);
-  }
-  console.log(`mock 结束: 消费 ${n} 帧 / 2.6s(60fps 源+每5帧加塞, 应只保最新) → 生成器随 stop 正常退出 ✓`);
 }
 
 async function runLive() {
@@ -86,8 +68,7 @@ async function runLive() {
 (async () => {
   const mode = process.argv[2] || '--bench';
   if (mode === '--bench') await runBench();
-  else if (mode === '--mock') await runMock();
   else if (mode === '--live') await runLive();
-  else console.log('用法: node demo.js --bench | --mock | --live [--sec N]');
+  else console.log('用法: node demo.js --bench | --live [--sec N]');
   process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

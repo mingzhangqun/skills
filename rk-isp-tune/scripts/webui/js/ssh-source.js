@@ -3,14 +3,13 @@
 //   frame_bytes = stride(256对齐)×h; 凑满一帧后丢旧留新(drain 追新, ssh 字节流不丢旧字节);
 //   12s 凑不齐一帧 = 死流 → 销毁 channel 重建; 退避 1.5→10s, 健康帧到手复位 1.5;
 //   pause/resume(手动冻结安全序列用)/stop(切板退役)。
-// 传输差异: channel 工厂注入 —— ssh2(单 TCP 连接复用, 原生 ControlMaster 等价)
-//           或 mock(本地合成流, 测帧组装不碰板)。背压由 Node stream 原生处理,
-//           不再需要 python 版的 select+非阻塞 drain 手工体操。
+// 传输: channel 工厂注入 —— ssh2(单 TCP 连接复用, 原生 ControlMaster 等价)。
+//       背压由 Node stream 原生处理, 不再需要 python 版的 select+非阻塞 drain 手工体操。
 
 const { sleep } = require('./util');
 
 class SshRawSource {
-  // openChannel: async () => Readable(板端裸字节流); 由调用方选 ssh2 或 mock
+  // openChannel: async () => Readable(板端裸字节流)
   constructor({ w, h, fmt = 'RG10U', stride = 0, openChannel }) {
     this.w = w; this.h = h; this.fmt = fmt; this.openChannel = openChannel;
     if (/^(RG|BA|GB|BG)10U?$/.test(fmt)) {
@@ -84,23 +83,4 @@ function ssh2Channel(conn, dev, w, h, fmt) {
   });
 }
 
-// mock channel 工厂: 本地合成 RG10U 帧 @fps, 验证帧组装/追新/重连不碰板
-function mockChannel(w, h, stride, fps = 20, dropEvery = 0) {
-  const { Readable } = require('stream');
-  const frameBytes = stride * h;
-  let i = 0;
-  return () => Promise.resolve(new Readable({
-    read() {
-      const f = Buffer.alloc(frameBytes, 0);
-      f.writeUInt16LE((i * 173) & 0x3ff, 0);        // 帧序号伪像素, 供消费侧验证追新
-      i++;
-      setTimeout(() => {
-        this.push(f);
-        if (dropEvery && i % dropEvery === 0) this.push(Buffer.alloc(frameBytes, 0)); // 制造积压
-        if (i > 1e9) this.push(null);
-      }, 1000 / fps);
-    },
-  }));
-}
-
-module.exports = { SshRawSource, ssh2Channel, mockChannel };
+module.exports = { SshRawSource, ssh2Channel };
