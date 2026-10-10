@@ -1,0 +1,11 @@
+{
+  "name": "rkcam-console-js-probe",
+  "version": "0.1.0",
+  "private": true,
+  "description": "console.py JS 可行性原型: ssh2 传输/帧组装/RAW 解码 (非生产)",
+  "main": "demo.js",
+  "dependencies": {
+    "sharp": "^0.35.5",
+    "ssh2": "^1.17.0"
+  }
+}

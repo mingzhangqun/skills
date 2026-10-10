@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>RK ISP 预览 (JS)</title>
+<style>
+  body { margin: 0; background: #14161a; color: #d7dce3;
+         font: 14px/1.5 "Segoe UI", "Noto Sans CJK SC", sans-serif;
+         display: flex; min-height: 100vh; }
+  #panel { width: 240px; background: #1b1e24; border-right: 1px solid #2e333d;
+           padding: 14px; flex-shrink: 0; }
+  #panel h2 { font-size: 15px; margin: 4px 0 10px; color: #e6e9ee; }
+  #panel select, #panel input { width: 100%; background: #14161a; color: #d7dce3;
+           border: 1px solid #2e333d; border-radius: 4px; padding: 5px 6px;
+           font-size: 13px; margin-bottom: 6px; }
+  #panel select:disabled, #panel input:disabled { opacity: .45; }   /* 已连接锁定目标 */
+  #manual { display: none; }          /* 选"手动输入"时展开 */
+  button { background: #2a4a75; color: #fff; border: 0; border-radius: 4px;
+           padding: 6px 12px; cursor: pointer; margin-top: 4px; font-size: 13px; width: 100%; }
+  button:hover { background: #35609b; }
+  button.on { background: #75402a; }  /* 已连接 → 断开样式 */
+  #connmsg { font-size: 11.5px; color: #8b93a0; margin-top: 6px; min-height: 15px;
+             word-break: break-all; }
+  #devinfo { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
+             font: 12px/1.7 "JetBrains Mono", monospace; color: #8b93a0; display: none; }
+  #devinfo .t { color: #e6e9ee; font-size: 12.5px; }
+  #fmtbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
+            display: none; }
+  #fmtbox select { margin-bottom: 6px; }
+  #fmtcur { font: 11px/1.5 "JetBrains Mono", monospace; color: #8b93a0; }
+  #preview { flex: 1; padding: 16px; display: flex; flex-direction: column; align-items: center; }
+  img { max-width: 100%; max-height: calc(100vh - 64px);
+        border: 1px solid #2e333d; border-radius: 6px; background: #000; }
+  img.off { opacity: .25; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h2>Connection</h2>
+  <select id="hostSel" onchange="selChanged()"></select>
+  <div id="manual">
+    <input id="mHost" placeholder="IP / 主机名">
+    <input id="mUser" placeholder="用户名 (root)">
+    <input id="mPass" type="password" placeholder="密码">
+  </div>
+  <button id="btnConn" onclick="toggleConn()">连接</button>
+  <div id="connmsg"></div>
+  <div id="devinfo"></div>
+  <div id="fmtbox">
+    <select id="fmtSel" onchange="setFmt()" disabled></select>
+    <div id="fmtcur">—</div>
+  </div>
+</div>
+<div id="preview">
+  <img id="img" class="off" src="/stream" alt="camera preview">
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const img = $('img');
+const rc = () => img.src = '/stream?r=' + Date.now();
+for (const ev of ['error', 'load']) img.addEventListener(ev, () => setTimeout(rc, 500));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) rc(); });
+
+(async () => {                       // 主机下拉: ~/.ssh/config + 手动项
+  const hosts = await (await fetch('/api/ssh-hosts')).json();
+  const sel = $('hostSel');
+  for (const h of hosts) {
+    const o = document.createElement('option'); o.value = h; o.textContent = h; sel.appendChild(o);
+  }
+  const o = document.createElement('option'); o.value = '__manual__'; o.textContent = '✎ 手动输入 IP/密码';
+  sel.appendChild(o);
+  selChanged();
+  refresh();
+})();
+function selChanged() { $('manual').style.display = $('hostSel').value === '__manual__' ? 'block' : 'none'; }
+
+async function toggleConn() {
+  const btn = $('btnConn'), msg = $('connmsg');
+  if (btn.classList.contains('on')) {                    // 断开
+    btn.disabled = true; msg.textContent = '断开中…';
+    await fetch('/api/disconnect', { method: 'POST' }).catch(() => {});
+    btn.disabled = false; refresh();
+    return;
+  }
+  let body;
+  if ($('hostSel').value === '__manual__') {
+    if (!$('mHost').value.trim()) { msg.textContent = '请填 IP/主机名'; return; }
+    body = { host: $('mHost').value.trim(), user: $('mUser').value.trim() || 'root',
+             password: $('mPass').value };
+  } else {
+    body = { alias: $('hostSel').value };
+  }
+  btn.disabled = true; msg.textContent = `连接 ${body.host || body.alias} 中…(探测+安全前置 ~5s)`;
+  try {
+    const r = await (await fetch('/api/connect', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    msg.textContent = r.ok ? '' : (r.error || '连接失败');
+  } catch (e) { msg.textContent = `连接失败: ${e}`; }
+  btn.disabled = false; refresh();
+}
+
+// ---- 格式框: 读板枚举(/api/formats), 切换(/api/format) ----
+async function loadFormats() {
+  try {
+    const r = await (await fetch('/api/formats')).json();
+    const sel = $('fmtSel');
+    sel.innerHTML = '';
+    for (const f of r.formats || []) {
+      const o = document.createElement('option');
+      o.value = f.id; o.textContent = f.label; sel.appendChild(o);
+    }
+    sel.value = r.current;
+  } catch {}
+}
+async function setFmt() {
+  const sel = $('fmtSel');
+  sel.disabled = true; $('connmsg').textContent = `切换 ${sel.value} 中…(~3s 重建流)`;
+  try {
+    const r = await (await fetch('/api/format', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: sel.value }) })).json();
+    $('connmsg').textContent = r.ok ? '' : (r.error || '切换失败');
+  } catch (e) { $('connmsg').textContent = `切换失败: ${e}`; }
+  refresh();
+}
+
+setInterval(refresh, 1000);
+async function refresh() {
+  let s; try { s = await (await fetch('/api/status')).json(); } catch { return; }
+  const btn = $('btnConn'), di = $('devinfo'), fb = $('fmtbox');
+  btn.classList.toggle('on', !!s.connected);
+  btn.textContent = s.connected ? '断开' : '连接';
+  img.classList.toggle('off', !s.connected);
+  $('hostSel').disabled = !!s.connected;                  // 已连接: 目标不可改
+  for (const id of ['mHost', 'mUser', 'mPass']) $(id).disabled = !!s.connected;
+  const sel = $('fmtSel');
+  if (s.connected) {
+    if (fb.style.display !== 'block') { fb.style.display = 'block'; loadFormats(); }
+    if (sel.options.length && s.fmt && sel.value !== s.fmt.id && !sel.disabled) sel.value = s.fmt.id;
+    sel.disabled = false;
+    $('fmtcur').textContent = s.fmtline || '—';
+  } else { fb.style.display = 'none'; sel.disabled = true; }
+  if (s.connected) {
+    di.style.display = 'block';
+    di.innerHTML = `<div class="t">${s.host}</div>`
+      + `⏱ ${s.time || '--'}<br>CPU ${s.cpu || '?'}<br>RAM ${s.ram || '?'}`;
+  } else { di.style.display = 'none'; }
+}
+</script>
+</body>
+</html>

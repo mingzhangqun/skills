@@ -63,7 +63,20 @@
    **注意**: sensor 模式切换后必须重启 3A 才生效——只切 sensor 不重启 3A 会 `CIF_ISP_PIC_SIZE_ERROR`。
    遗留: 平帧检测对 NV12+NR+静景误报（相邻帧可完全一致）已修——NV12 平帧照常展示并喂 AEC 看门狗
    （吞掉会让看门狗失明→全黑死锁无法自愈）。
+   ⚠ **2026-10-10 修正**: 上段"NR+静景导致相邻帧全同"是误读——那些帧是**全零帧**（见第 6 条），
+   平帧照常展示/喂看门狗的设计依然正确（理由换成"零帧也必须喂看门狗"）。
    **教训: 在有 panic 前科的板上，任何"自动重试/自动重连"都要先问一句——重试的每次循环会不会踩雷**。
+
+6. **mainpath(video11) NV12 全零输出——板级常态，2026-10-10 定论（跨重启复现）**:
+   - 症状: mainpath/selfpath 出 NV12（任意尺寸）帧率正常（66fps）但内容**全零**；rkcif(video0) RAW 正常；
+     **fbcpath(video13) 有真数据**（FBC 压缩格式，3264512 B/帧@1080p，均值≈33）
+   - 引擎侧无异常: `CAMHW start success. isOnline:1` + `sysctl_start success`，
+     CSI/MIPI/ISP 中断活跃；媒体链路/格式协商（SRGGB10_1X10/1920x1080）全程一致
+   - **板上 bash 历史佐证从未跑通过**: video11 仅一条 `--info`，所有流操作都在 video0+RG10
+   - compact_test 0/1、多次 3A 重启、强制 sensor fmt 重设、**整机重启**均无效；
+     断开 rkcif→ISP online 链路强制 offline 则连帧都不出（offline 需 SDK 协调 DDR 喂入）
+   - 结论: 此板（seeed 镜像+当前内核）ISP 无压缩输出口不可用，**预览唯一通路 = RAW 直解(video0)**；
+     FBC 数据解压需 RGA/MPP（未验证）。修复方向: 给 Seeed/Rockchip 提 redmine（附本条证据链）
 
 ## 2. 标准诊断序列
 

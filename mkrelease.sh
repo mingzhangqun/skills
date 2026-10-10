@@ -20,6 +20,7 @@ for d in rk-sensor-bringup rk-aiq-runtime rk-isp-tune rk-cam-shared; do
     cp -r "$ROOT/$d" "$REL/$d"
 done
 find "$REL" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
+rm -rf "$REL/rk-isp-tune/scripts/webui/js/node_modules"   # js 原型的 npm 依赖(含 sharp 原生二进制, 使用者自行 npm install)
 
 # 3) 文本脱敏（规则变更在这改）
 python3 - <<'EOF'
@@ -66,7 +67,7 @@ edit("rk-isp-tune/references/tool-server-protocol.md", [
 ])
 # 个人板名 → 占位名（含历史 industrial，防止旧引用回流）
 for p in REL.rglob("*"):
-    if p.suffix in {".md", ".sh", ".py", ".json", ".html"} and p.is_file():
+    if p.suffix in {".md", ".sh", ".py", ".json", ".html", ".js"} and p.is_file():
         s = p.read_text()
         t = (s.replace("devkit3588", "myboard").replace("industrial", "myboard")
                .replace("~/mnt/srv78/rk/sdk/isp", "<你的 RK 官方 ISP 文档库>"))
@@ -97,6 +98,11 @@ for f in release/rk-cam-shared/lib.sh release/rk-sensor-bringup/scripts/*.sh rel
     bash -n "$f" || { echo "!! 语法失败: $f" >&2; exit 1; }
 done
 python3 -m py_compile release/rk-isp-tune/scripts/webui/*.py && rm -rf release/rk-isp-tune/scripts/webui/__pycache__
+if command -v node >/dev/null; then   # js 预览原型语法检查(node_modules 不需要)
+    for f in release/rk-isp-tune/scripts/webui/js/*.js; do
+        node --check "$f" || { echo "!! js 语法失败: $f" >&2; exit 1; }
+    done
+fi
 jq empty release/rk-cam-shared/boards.json
 echo "语法检查: 全部 OK ✅"
 
