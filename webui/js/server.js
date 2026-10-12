@@ -272,7 +272,9 @@ const srv = http.createServer((req, res) => {
   const body = () => new Promise(r => { let b = ''; req.on('data', d => b += d); req.on('end', () => r(b)); });
 
   if (u.pathname === '/') {
-    const page = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));  // 按请求读, 改前端免重启
+    // 按请求读(改前端免重启); 单文件 dist 构建时由 esbuild --define 内嵌(__INDEX_HTML__)
+    const page = (typeof __INDEX_HTML__ !== 'undefined' ? __INDEX_HTML__ : null)
+               || fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': page.length });
     return res.end(page);
   }

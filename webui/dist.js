@@ -1,0 +1,27 @@
+'use strict';
+// dist.js — 单文件构建: esbuild bundle(js/server.js + 6 模块) + index.html 内嵌 → dist/rkcam-console.js
+//   dev 态保持 8 模块不变; 本脚本是发布产物生成器, 不参与日常开发。
+//   运行: node ../dist.js  (或 cd webui && node dist.js)
+//   产物依赖: npm i sharp ssh2 (原生二进制无法入包), node dist/rkcam-console.js 即跑。
+const fs = require('fs');
+const path = require('path');
+const esbuild = require('./js/node_modules/esbuild');
+
+const ROOT = __dirname;
+const html = fs.readFileSync(path.join(ROOT, 'js', 'public', 'index.html'), 'utf8');
+
+esbuild.build({
+  entryPoints: [path.join(ROOT, 'js', 'server.js')],
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  outfile: path.join(ROOT, 'dist', 'rkcam-console.js'),
+  external: ['sharp', 'ssh2'],          // 原生/重依赖: 留给使用者 npm install
+  define: { __INDEX_HTML__: JSON.stringify(html) },
+  minify: false,                         // 调试产物可读; 要压缩改 true
+  banner: { js: '// rkcam-console — single-file build (bundle + embedded index.html)\n'
+              + '// deps: npm i sharp ssh2 ; run: node rkcam-console.js [--port 8092]\n' },
+}).then(() => {
+  const kb = (fs.statSync(path.join(ROOT, 'dist', 'rkcam-console.js')).size / 1024).toFixed(1);
+  console.log(`dist/rkcam-console.js ✓  ${kb} KB`);
+});
