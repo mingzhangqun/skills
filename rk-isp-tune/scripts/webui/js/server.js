@@ -43,7 +43,7 @@ class Hub {                       // 最新帧枢纽(对标 python StreamHub 的
 
 // ---- 会话: 连接 → 探测格式 → 安全前置 → 拉流+调参通道; 断开全回收 ----
 const session = { conn: null, src: null, hub: new Hub(),
-                  state: { time: '--:--:--', cpu: '?%', ram: '?', net: '--' },
+                  state: { time: '--:--:--', cpu: '--', ram: '--', net: '--' },
                   host: null, formats: [], fmt: null, subdev: '/dev/v4l-subdev2', busy: false,
                   modes: [], sensorEntity: null, devs: [], nodeFmts: null,
                   notice: '', modeSize: null, media: null, vcmNode: null,   // notice=面板通告(零输出等); vcmNode=对焦马达 subdev
@@ -55,8 +55,8 @@ const session = { conn: null, src: null, hub: new Hub(),
 function vcmHold(on) {
   if (on && session.vcmNode && !session.vcmHoldChan && session.conn) {
     session.conn.exec(`exec 3< ${session.vcmNode}; sleep 100000`, (err, ch) => {
-      if (!err) { session.vcmHoldChan = ch; slog(`[vcm] 已持握 ${session.vcmNode}(芯片供电保持)`); }
-      else slog(`[vcm] 持握失败: ${err.message}`);
+      if (!err) { session.vcmHoldChan = ch; slog(`[vcm] holding ${session.vcmNode} (chip kept powered)`, 'ok'); }
+      else slog(`[vcm] hold failed: ${err.message}`, 'warn');
     });
   } else if (!on && session.vcmHoldChan) {
     try { session.vcmHoldChan.destroy(); } catch {}
@@ -73,7 +73,7 @@ function sessionDisconnect() {
   session.notice = ''; session.modeSize = null; session.media = null; session.vcmNode = null;
   session.aiqErr = null; session.aecManual = false;
   session.hub = new Hub();
-  session.state = { time: '--:--:--', cpu: '?%', ram: '?', net: '--' };
+  session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
 }
 
 // ---- 日志环(前端 log 窗数据源): 最近 300 条, /api/log?since= 增量拉取 ----
@@ -81,8 +81,8 @@ function sessionDisconnect() {
 // 游标(持旧最大 id)仍能继续收新行, 不会因 id 重置而变瞎。
 const LOG = [];
 let logSeq = 0;
-function slog(s) {
-  const line = { id: ++logSeq,
+function slog(s, lvl = 'info') {      // lvl: ok(绿)/info(默认灰)/warn(黄)/err(红), 前端按此着色
+  const line = { id: ++logSeq, lvl,
                  t: new Date().toTimeString().slice(0, 8), s: String(s) };
   LOG.push(line);
   if (LOG.length > 300) LOG.splice(0, LOG.length - 300);
@@ -100,8 +100,8 @@ async function preflight(conn, alias) {
         `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${m[1]}":0[fmt]' 2>/dev/null`);
       const sz = cur.match(/fmt:\S+\/(\d+)x(\d+)/);
       if (sz && (+sz[1] > W || +sz[2] > H)) {       // 只拦超大档(DDR readback panic 红线)
-        throw Error(`sensor 在 ${sz[1]}x${sz[2]} > ${W}x${H}(在线统计安全档)`
-          + `——全幅拉流有 panic 风险, 先跑一次 python console 降档`);
+        throw Error(`sensor at ${sz[1]}x${sz[2]} > ${W}x${H} (online-stats safe mode)`
+          + ` — full-res streaming risks DDR panic; switch mode down first`);
       }
       return;
     }
@@ -114,14 +114,14 @@ async function preflight(conn, alias) {
       const cur = await execOnce(conn,
         `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${e}":0[fmt]' 2>/dev/null`);
       const m = cur.match(/(\d+)x(\d+)/);
-      if (m && +m[1] > W) console.error(`[安全告警] 陌生主机 sensor ${e} 在 ${m[0]},`
-        + ` 大于 ${W}x${H} 在线统计档——拉流有 panic 风险, 继续是用户的选择`);
+      if (m && +m[1] > W) console.error(`[safety warn] unknown-host sensor ${e} at ${m[0]},`
+        + ` above ${W}x${H} safe mode — streaming risks panic, continuing is user's choice`);
     }
   } catch { /* 探测失败不拦 */ }
 }
 
 async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
-  if (session.busy) throw Error('连接操作进行中');
+  if (session.busy) throw Error('connect operation in progress');
   session.busy = true;
   try {
     const hadPrev = !!session.conn || !!session.src;
@@ -144,7 +144,7 @@ async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
     session.formats = await probeFormats(conn, session.devs,
                                          session.media.isp && session.media.isp.mainpath,
                                          { w: W, h: H });
-    if (!session.formats.length) throw Error('板上未找到可用格式(rkcif RAW / mainpath NV12 均无)');
+    if (!session.formats.length) throw Error('no usable formats on board (neither rkcif RAW nor mainpath NV12)');
     session.fmt = session.formats.find(f => f.kind === 'raw') || session.formats[0];  // 默认 RAW
     if (session.fmt.kind === 'raw') await ensureUnpacked(conn);
     // sensor 实体: 图发现优先(rkaiq 同款拓扑反查), boards.json/实体名扫描兜底
@@ -162,9 +162,9 @@ async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
     // 阶段模型: 连接即落 raw 阶段(bringup 先行)。此刻无我方流, 先停 3A 时序安全
     // (panic 红线是"我方流开着时动 3A"); 曝光冻结在 3A 最后写入值, 看门狗休眠(aecManual)。
     session.aiq = null; session.aecManual = true;
-    session.aiqErr = 'raw 阶段(3A 已停) — 切 isp 进入调参';
+    session.aiqErr = 'raw phase (3A stopped) — switch to ISP for tuning';
     await execOnce(conn, `systemctl stop ${AEC_SVC} 2>&1 || true`, 30000);
-    slog('[3A] raw 阶段: 3A 已停(sensor 直控就绪, 看门狗休眠)');
+    slog('[3A] raw phase: 3A stopped (sensor direct control ready, watchdog idle)');
     startStream();
     const info = await boardInfoOnce(conn);
     return { host: session.host, fmt: fmtLine(),
@@ -185,7 +185,7 @@ function startStream() {
   //     3A 重启/流启动会把曝光清 0 → 全黑死循环; 直写 sensor 一点亮, AEC 随即自愈接管
   const zero = { n: 0 };     // 零输出检测(板级缺陷): 帧率正常但内容全零
   (async () => {
-    for await (const frame of src.frames(msg => slog(msg))) {
+    for await (const frame of src.frames(msg => slog(msg, msg.startsWith('[src]') ? 'warn' : 'info'))) {
       if (src !== session.src) return;   // 已切到新会话/新格式, 旧循环退出
       // ⚠ rg10uHalf 是 (src,w,h,stride,out) 五参——漏传 stride 曾让解码写进被丢弃的
       // 临时 buffer, sharp 编码到未初始化内存 → 花屏/黑屏(2026-10-09 实证)
@@ -199,8 +199,8 @@ function startStream() {
         // 连续 ~60 帧(≈2s)零输出 → 通告一次, 不自动回退: 阶段模型下连接恒落 raw、
         // isp 必为显式选择, 本板 mainpath 零输出是已知缺陷(§6), isp 阶段 aiq 调参仍可用。
         if (++zero.n === 60) {
-          session.notice = `⚠ ${f.id} 通路零输出(${f.kind === 'raw' ? '无 DMA 数据' : '板级缺陷, 见 troubleshooting.md §6; 调参通道仍可用'})`;
-          slog(`[格式] ${session.notice}`);
+          session.notice = `⚠ ${f.id} path zero output (${f.kind === 'raw' ? 'no DMA data' : 'board defect, see troubleshooting.md §6; tuning channel still usable'})`;
+          slog(`[fmt] ${session.notice}`, 'warn');
         }
       } else {
         zero.n = 0;
@@ -210,7 +210,7 @@ function startStream() {
         else if (mean >= 25) unlock.darks = 0;
         else if (++unlock.darks >= 2 && Date.now() - unlock.last > 30000 && session.conn) {
           unlock.last = Date.now(); unlock.darks = 0;
-          slog('[AEC解锁] 近黑帧 → 直写 sensor 曝光 1000行/4x');
+          slog('[AEC unlock] near-black frames → direct sensor write exposure=1000 gain=4x', 'warn');
           execOnce(session.conn,
             `v4l2-ctl -d ${session.subdev} -c exposure=1000,analogue_gain=4096 2>/dev/null`).catch(() => {});
         }
@@ -218,7 +218,7 @@ function startStream() {
       session.hub.set(await sharp(out, { raw: { width: f.w >> 1, height: f.h >> 1, channels: 3 } })
         .jpeg({ quality: parseInt(arg('--quality', '70')) }).toBuffer());
     }
-  })().catch(e => slog(`[流循环退出] ${e.message}`));
+  })().catch(e => slog(`[stream loop exit] ${e.message}`, 'err'));
 }
 
 // ---- 阶段切换: raw=bringup / isp=tuning, 3A 生命周期与流绑定(第四次 panic 红线) ----
@@ -230,7 +230,7 @@ async function switchPhase(f) {
   if (session.src) { session.src.stop(); session.src = null; }
   if (f.kind === 'raw') {
     if (session.aiq) { session.aiq.close(); session.aiq = null; }
-    session.aiqErr = 'raw 阶段(3A 已停) — 切 isp 进入调参';
+    session.aiqErr = 'raw phase (3A stopped) — switch to ISP for tuning';
     await sleep(800);                                  // 等 in-flight ISP ISR(来自 isp 阶段时)
     await execOnce(session.conn, `systemctl stop ${AEC_SVC} 2>&1 || true`, 30000);
     session.aecManual = true;
@@ -249,8 +249,8 @@ async function switchPhase(f) {
   if (f.kind !== 'raw') {
     try {
       session.aiq = await AiqClient.open(session.conn, { transport: AIQ_TRANSPORT });
-      slog(`[aiq] 调参通道就绪: ${session.aiq.desc}`);
-    } catch (e) { session.aiqErr = e.message; slog(`[aiq] 调参不可用(预览不受影响): ${e.message}`); }
+      slog(`[aiq] tuning channel ready: ${session.aiq.desc}`);
+    } catch (e) { session.aiqErr = e.message; slog(`[aiq] tuning unavailable (preview unaffected): ${e.message}`, 'warn'); }
   }
 }
 
@@ -313,15 +313,15 @@ const srv = http.createServer((req, res) => {
                   fmt: session.fmt && { ...session.fmt }, fmtline: fmtLine(),
                   notice: session.notice, modeSize: session.modeSize,
                   aiq: session.aiq ? { ok: true, desc: session.aiq.desc }
-                                   : { ok: false, err: session.aiqErr || '未连接' } });
+                                   : { ok: false, err: session.aiqErr || 'not connected' } });
   }
   if (u.pathname === '/api/formats') {
-    if (!session.conn) return json({ error: '未连接' }, 503);
+    if (!session.conn) return json({ error: 'not connected' }, 503);
     return json({ formats: session.formats, current: session.fmt && session.fmt.id });
   }
   // sensor 支持的分辨率档位(modes)与各节点像素格式(formats.fourccs), 连接时探测缓存
   if (u.pathname === '/api/modes') {
-    if (!session.conn) return json({ error: '未连接' }, 503);
+    if (!session.conn) return json({ error: 'not connected' }, 503);
     return json({ sensor: session.sensorEntity,
                   modes: session.modes.map(m => ({ ...m, risk: m.w > W || m.h > H })),  // 超安全档=DDR readback panic 红线
                   formats: session.formats });
@@ -330,7 +330,7 @@ const srv = http.createServer((req, res) => {
   // 注意 rkaiq_3A_server 常驻打开多个节点属 prepare 常态(open≠streaming, 可共存);
   // 真正的 EBUSY 冲突 = 节点上有"别家的 v4l2-ctl"(cmd 一眼可辨)。
   if (u.pathname === '/api/nodes') {
-    if (!session.conn) return json({ error: '未连接' }, 503);
+    if (!session.conn) return json({ error: 'not connected' }, 503);
     return (async () => {
       if (!session.nodeFmts) {
         session.nodeFmts = {};
@@ -366,14 +366,15 @@ const srv = http.createServer((req, res) => {
   if (u.pathname === '/api/format' && req.method === 'POST') {
     return (async () => {
       try {
-        const { id } = JSON.parse((await body()) || '{}');
-        const f = session.formats.find(x => x.id === id);
-        if (!session.conn) return json({ error: '未连接' }, 503);
-        if (!f) return json({ error: `未知格式 ${id}` }, 400);
-        if (session.fmt && session.fmt.id === f.id) return json({ ok: true, note: '已是当前阶段' });
+        const { id, kind } = JSON.parse((await body()) || '{}');
+        // 按 id 精确匹配, 或按 kind(raw/nv12)匹配(前端静态 radio 只有 kind)
+        const f = session.formats.find(x => x.id === id || (!id && kind && x.kind === kind));
+        if (!session.conn) return json({ error: 'not connected' }, 503);
+        if (!f) return json({ error: `unknown format ${id || kind}` }, 400);
+        if (session.fmt && session.fmt.id === f.id) return json({ ok: true, note: 'already current phase' });
         session.notice = '';
         await switchPhase(f);
-        slog(`[阶段] → ${f.kind === 'raw' ? 'raw(bringup: 3A 停, sensor 直控)' : 'isp(tuning: 3A 起, aiq 通道)'}`);
+        slog(`[phase] → ${f.kind === 'raw' ? 'raw (bringup: 3A stopped, sensor direct)' : 'ISP (tuning: 3A started, aiq channel)'}`);
         return json({ ok: true, fmtline: fmtLine(), kind: f.kind });
       } catch (e) { return json({ ok: false, error: e.message }, 502); }
     })();
@@ -386,12 +387,12 @@ const srv = http.createServer((req, res) => {
       try {
         const req2 = JSON.parse((await body()) || '{}');
         const m = session.modes.find(x => x.size === req2.size);
-        if (!session.conn || !session.sensorEntity) return json({ error: '未连接' }, 503);
-        if (!m) return json({ error: `未知模式 ${req2.size}` }, 400);
-        if (m.size === session.modeSize) return json({ ok: true, note: '已是当前档' });
+        if (!session.conn || !session.sensorEntity) return json({ error: 'not connected' }, 503);
+        if (!m) return json({ error: `unknown mode ${req2.size}` }, 400);
+        if (m.size === session.modeSize) return json({ ok: true, note: 'already current mode' });
         if (m.risk && !req2.force)
-          return json({ error: `${m.size} 超在线统计安全档 — DDR readback panic 红线, 拒绝`
-            + `(python console --full-res 同款风险, 需 force)` }, 403);
+          return json({ error: `${m.size} exceeds online-stats safe mode — DDR readback panic red line`
+            + ` (same risk as python console --full-res, force required)` }, 403);
         session.notice = '';
         const opts = session.connectOpts;
         const entity = session.sensorEntity;        // sessionDisconnect 会清掉, 先存
@@ -417,7 +418,7 @@ const srv = http.createServer((req, res) => {
           }
           if (/Invalid|failed/i.test(setR)) {
             await sessionConnect(opts).catch(() => {});   // 恢复会话再报错
-            return json({ ok: false, error: `模式切换失败: ${setR.trim().slice(0, 80)}` });
+            return json({ ok: false, error: `mode switch failed: ${setR.trim().slice(0, 80)}` });
           }
           // 3A 活着才需要 restart re-prepare(§5); raw 阶段 3A 已停 → 跳过, 省一轮生命周期
           await execOnce(mconn,
@@ -428,19 +429,19 @@ const srv = http.createServer((req, res) => {
           const fi = session.formats.find(x => x.kind !== 'raw');
           if (fi) await switchPhase(fi);
         }
-        slog(`[模式] sensor → ${m.size}@${m.fps}fps, 会话已重建`);
+        slog(`[mode] sensor → ${m.size}@${m.fps}fps, session rebuilt`);
         return json({ ok: true, mode: m.size, fmtline: fmtLine() });
       } catch (e) { return json({ ok: false, error: e.message }, 502); }
     })();
   }
   // ---- 调参: 面板初值(读已禁 → 静态提示) / 滑块写 ----
   if (u.pathname === '/api/params') {
-    if (!session.aiq) return json({ error: session.aiqErr || '调参通道未建立' }, 503);
+    if (!session.aiq) return json({ error: session.aiqErr || 'tuning channel not established' }, 503);
     return json(session.aiq.getParams());
   }
   if (u.pathname === '/api/set' && req.method === 'POST') {
     return (async () => {
-      if (!session.aiq) return json({ error: session.aiqErr || '调参通道未建立' }, 503);
+      if (!session.aiq) return json({ error: session.aiqErr || 'tuning channel not established' }, 503);
       try {
         const { key, value } = JSON.parse((await body()) || '{}');
         await session.aiq.panelSet(key, value);        // KEYMAP 语义见 aiq-client.js(无 ae.* 红线)
@@ -451,7 +452,7 @@ const srv = http.createServer((req, res) => {
   // ---- raw 阶段: sensor subdev 直控(枚举 + 直写; 3A 已停, 写入不会被 AEC 覆盖) ----
   // 手动曝光/手动冻结按钮已退役: 阶段模型里 raw 档本身就是"3A 停 + 直写"。
   if (u.pathname === '/api/subdev-ctrls') {
-    if (!session.conn) return json({ error: '未连接' }, 503);
+    if (!session.conn) return json({ error: 'not connected' }, 503);
     return (async () => {
       try {
         const out = { ctrls: await enumSubdevCtrls(session.conn, session.subdev), subdev: session.subdev };
@@ -465,20 +466,20 @@ const srv = http.createServer((req, res) => {
   }
   if (u.pathname === '/api/subdev-set' && req.method === 'POST') {
     return (async () => {
-      if (!session.conn) return json({ error: '未连接' }, 503);
+      if (!session.conn) return json({ error: 'not connected' }, 503);
       if (!session.fmt || session.fmt.kind !== 'raw')
-        return json({ error: '仅 raw 阶段可直写 sensor(3A 运行中会被 AEC 覆盖) — 先切 raw' }, 409);
+        return json({ error: 'direct sensor/VCM writes only in raw phase (AEC would overwrite while 3A runs) — switch to raw first' }, 409);
       try {
         const req2 = JSON.parse((await body()) || '{}');
         const { name, value } = req2;
         const dev = req2.vcm ? session.vcmNode : session.subdev;   // vcm=true → 对焦马达节点
-        if (req2.vcm && !dev) return json({ error: '无 VCM 节点(图发现未找到)' }, 400);
+        if (req2.vcm && !dev) return json({ error: 'no VCM node (not found in media graph)' }, 400);
         const ctrls = await enumSubdevCtrls(session.conn, dev);       // 白名单: 只收枚举得出的控件名
         const c = ctrls.find(x => x.name === name);
-        if (!c) return json({ error: `未知控件 ${name}` }, 400);
-        if (c.ro) return json({ error: `${name} 只读` }, 400);
+        if (!c) return json({ error: `unknown control ${name}` }, 400);
+        if (c.ro) return json({ error: `${name} is read-only` }, 400);
         const v = parseInt(value, 10);
-        if (!(v >= c.min && v <= c.max)) return json({ error: `${name} 超范围 ${c.min}..${c.max}` }, 400);
+        if (!(v >= c.min && v <= c.max)) return json({ error: `${name} out of range ${c.min}..${c.max}` }, 400);
         // 直写 + 读回(CLIENT_CAP 警告无妨, 以读回为准); grabbed 控件(flip 类, modify-layout)
         // 流开着被拒 → 停流窗口重写: pause → 板端 v4l2-ctl 退出/sensor 停流 → 写 → resume
         const writeOnce = () => execOnce(session.conn,
@@ -490,7 +491,7 @@ const srv = http.createServer((req, res) => {
         let cur = await readOnce();
         let got = (cur.match(/:\s*(-?\d+)/) || [])[1];
         if ((got === undefined || +got !== v) && c.grabbed && session.src && !session.src.paused) {
-          slog(`[subdev] ${name}=${v} 被拒(grabbed), 开停流窗口重写`);
+          slog(`[subdev] ${name}=${v} rejected (grabbed), retrying in stream-pause window`, 'warn');
           session.src.pause();
           await sleep(1600);                           // 节点释放(EBUSY 教训同款宽限)
           try {
@@ -499,10 +500,10 @@ const srv = http.createServer((req, res) => {
             got = (cur.match(/:\s*(-?\d+)/) || [])[1];
           } finally { session.src.resume(); }          // 流自愈重开(SshRawSource 退避)
         }
-        const out = { ok: got !== undefined && +got === v, current: clean(cur) || '读回失败' };
+        const out = { ok: got !== undefined && +got === v, current: clean(cur) || 'readback failed' };
         // 滑杆写全量入 log 窗(防抖已把一次拖拽收敛成一次写, 不会刷屏)
-        if (out.ok) slog(`[subdev] ${name}=${v} ✓`);
-        else slog(`[subdev] ${name}=${v} 写未生效, 读回: ${out.current}`);
+        if (out.ok) slog(`[subdev] ${name}=${v} ✓`, 'ok');
+        else slog(`[subdev] ${name}=${v} not applied, readback: ${out.current}`, 'err');
         if (name === 'vertical_blanking')               // vts 变 → 曝光上限变, 回传新表刷新滑块 max
           out.ctrls = await enumSubdevCtrls(session.conn, session.subdev).catch(() => null);
         return json(out);
@@ -512,15 +513,15 @@ const srv = http.createServer((req, res) => {
   // 快照: 当前 JPEG 落 host /tmp; 结果 slog 进 log 窗(raw 阶段 tunebar 隐藏, 面板内提示看不见)
   if (u.pathname === '/api/snapshot') {
     const j = session.hub.jpeg;
-    if (!j) { slog('[快照] 还没有帧'); return json({ error: '还没有帧' }, 503); }
+    if (!j) { slog('[snapshot] no frame yet', 'warn'); return json({ error: 'no frame yet' }, 503); }
     const name = `/tmp/rkcam_${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.jpg`;
     fs.writeFileSync(name, j);
     const f = session.fmt;
-    slog(`[快照] ${name}${f ? ` (${f.w >> 1}x${f.h >> 1})` : ''}`);
+    slog(`[snapshot] saved ${name}${f ? ` (${f.w >> 1}x${f.h >> 1})` : ''}`, 'ok');
     return json({ saved: name });
   }
   if (u.pathname === '/stream') {
-    if (!session.conn) return json({ error: '未连接' }, 503);
+    if (!session.conn) return json({ error: 'not connected' }, 503);
     // HTTP/1.1 multipart 必须 Connection: close(python 版 2026-10-08 实证)
     res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
                          'Connection': 'close' });
@@ -542,17 +543,17 @@ const srv = http.createServer((req, res) => {
     return (async () => {
       try {
         const r = await sessionConnect(JSON.parse((await body()) || '{}'));
-        slog(`[会话] 已连接 ${r.host} → ${r.fmt}`);
+        slog(`[session] connected ${r.host} → ${r.fmt}`, 'ok');
         return json({ ok: true, ...r });
       } catch (e) {
-        const m = e.message; slog(`[会话] 连接失败: ${m}`);
+        const m = e.message; slog(`[session] connect failed: ${m}`, 'err');
         return json({ ok: false, error: e.message }, 502);
       }
     })();
   }
   if (u.pathname === '/api/disconnect' && req.method === 'POST') {
     sessionDisconnect();
-    slog('[会话] 已断开');
+    slog('[session] disconnected');
     return json({ ok: true });
   }
   res.writeHead(404); res.end('not found');
@@ -564,7 +565,7 @@ srv.listen(port, '0.0.0.0', async () => {
   const name = arg('--board', null);           // 启动即连(可选)
   if (name) {
     const alias = (BOARDS.find(x => x.name === name) || {}).connect?.split(/\s+/).pop() || name;
-    try { const r = await sessionConnect({ alias }); console.log(`[会话] 已连接 ${r.host} → ${r.fmt}`); }
+    try { const r = await sessionConnect({ alias }); console.log(`[session] connected ${r.host} → ${r.fmt}`); }
     catch (e) { console.error(`[会话] 连接 ${name} 失败: ${e.message}`); }
   }
 });

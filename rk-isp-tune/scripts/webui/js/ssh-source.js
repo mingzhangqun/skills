@@ -14,12 +14,12 @@ class SshRawSource {
     this.w = w; this.h = h; this.fmt = fmt; this.openChannel = openChannel;
     if (/^(RG|BA|GB|BG)10U?$/.test(fmt)) {
       const bytesPerPx = fmt.endsWith('U') ? 2 : 10 / 8;
-      if (!fmt.endsWith('U') && w % 4) throw new Error('紧凑 RAW10 宽须为 4 的倍数(或用 RG10U)');
+      if (!fmt.endsWith('U') && w % 4) throw new Error('packed RAW10 width must be multiple of 4 (or use RG10U)');
       this.stride = stride || Math.ceil((w * bytesPerPx) / 256) * 256;
       this.frameBytes = this.stride * h;
     } else if (fmt === 'NV12') { this.stride = 0; this.frameBytes = w * h * 3 / 2; }
     else if (fmt === 'YUYV')   { this.stride = 0; this.frameBytes = w * h * 2; }
-    else throw new Error(`不支持的格式 ${fmt}`);
+    else throw new Error(`unsupported format ${fmt}`);
     this.paused = false; this.stopped = false; this._backoff = 1.5; this._chan = null;
     this.stats = { frames: 0, reconnects: 0 };
   }
@@ -46,7 +46,7 @@ class SshRawSource {
   async *_session(log) {
     const chan = await this.openChannel();
     this._chan = chan;
-    chan.stderr?.on?.('data', d => log(`[板端stderr] ${d.toString().trim().slice(-160)}`));
+    chan.stderr?.on?.('data', d => log(`[board stderr] ${d.toString().trim().slice(-160)}`));
     let pending = null;
     let lastData = Date.now();
     // 死流看门狗: 12s 无新字节(即使 channel 未断) → 销毁重建(python 同款 12s 凑帧超时)

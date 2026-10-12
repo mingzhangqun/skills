@@ -66,5 +66,4 @@ node server.js [--port 8092] [--board devkit3588] [--aiq-transport auto|unix|tcp
 node aiq-client.js --board devkit3588 panel awb.gainB 300        # ×256 口径
 node aiq-client.js --board devkit3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2}'
 node aiq-client.js --board devkit3588 paths
-node demo.js --bench                                              # 解码/JPEG 基准(不碰板)
 ```

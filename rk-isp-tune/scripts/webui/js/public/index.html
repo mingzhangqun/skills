@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>RK Camera</title>
@@ -20,14 +20,12 @@
            padding: 6px 12px; cursor: pointer; margin-top: 4px; font-size: 13px; width: 100%; }
   button:hover { background: #35609b; }
   button.on { background: #75402a; }  /* 已连接 → 断开样式 */
-  #connmsg { font-size: 11.5px; color: #8b93a0; margin-top: 6px; min-height: 15px;
-             word-break: break-all; }
   #devinfo { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
              font: 12px/1.7 "JetBrains Mono", monospace; color: #8b93a0; display: none; }
   #devinfo .t { color: #e6e9ee; font-size: 12.5px; }
   #connbox { padding: 8px; border: 1px solid #2e333d; border-radius: 6px; }  /* 首框, 无 margin-top */
-  #fmtbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px; }
-           /* 常驻可见: 未连接禁用态, 不再等连接完才弹出 */
+  #fmtbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
+            display: none; }                  /* 连接后才显示 */
   #fmtRadios { display: flex; gap: 10px; align-items: center; flex: 1; min-width: 0; }
   #fmtbox label.radio { display: flex; align-items: center; gap: 4px; font-size: 13px;
                         cursor: pointer; color: #d7dce3; margin-bottom: 0; }
@@ -37,9 +35,8 @@
   /* ---- 调参面板 ---- */
   #tunebox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
              display: none; }
-  #tunebox h4 { font-size: 12px; margin: 10px 0 4px; color: #9fb0c8;
-                text-transform: uppercase; letter-spacing: .5px; }
-  #tunebox h4#sensTitle { text-transform: none; letter-spacing: 0; }  /* 含 dev 路径, 不强制大写 */
+  #tunebox h4, #focusbox h4 { font-size: 15px; margin: 8px 0 6px; color: #e6e9ee; }
+              /* 与 #panel h2(Connection/Preview/Focus)统一: 同字号同色, 无大写/字距特例 */
   #focusbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
               display: none; }                       /* 对焦马达独立框(VCM 有才显示) */
   #aiqstate { font-size: 11.5px; color: #8b93a0; word-break: break-all; }
@@ -77,7 +74,7 @@
             max-height: calc(100vh - 220px); overflow: hidden; }
   #imgbox img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #imgbox.off img { visibility: hidden; }              /* 无图: 黑框占位, 保持画幅 */
-  #imgbox.off::after { content: '未连接'; position: absolute; inset: 0;
+  #imgbox.off::after { content: 'Not connected'; position: absolute; inset: 0;
             display: flex; align-items: center; justify-content: center;
             color: #2e333d; font-size: 20px; letter-spacing: 4px; }
   #logbar { width: 96%; display: flex; justify-content: flex-end; margin-top: 10px; }
@@ -87,8 +84,9 @@
             overflow-y: auto; padding: 6px 10px;
             font: 11px/1.6 "JetBrains Mono", monospace; color: #8b93a0;
             white-space: pre-wrap; word-break: break-all; }
-  #logbox .err { color: #e07070; }
+  #logbox .ok { color: #6ecf7e; }
   #logbox .warn { color: #fbbf24; }
+  #logbox .err { color: #e07070; }
 </style>
 </head>
 <body>
@@ -97,28 +95,30 @@
     <h2>Connection</h2>
     <div class="row">
       <select id="hostSel" onchange="selChanged()"></select>
-      <button id="btnConn" onclick="toggleConn()">连接</button>
+      <button id="btnConn" onclick="toggleConn()">Connect</button>
     </div>
     <div id="manual">
-      <input id="mHost" placeholder="IP / 主机名">
-      <input id="mUser" placeholder="用户名 (root)">
-      <input id="mPass" type="password" placeholder="密码">
+      <input id="mHost" placeholder="IP / hostname">
+      <input id="mUser" placeholder="Username (root)">
+      <input id="mPass" type="password" placeholder="Password">
     </div>
-    <div id="connmsg"></div>
     <div id="devinfo"></div>
   </div>
   <div id="fmtbox">
     <h2>Preview</h2>
     <div class="row">
-      <div id="fmtRadios"></div>
-      <button id="btnSnap" onclick="snapshot()" disabled>📷 快照</button>
+      <div id="fmtRadios">
+        <label class="radio"><input type="radio" name="fmt" data-kind="raw" onchange="setFmt()"> Sensor</label>
+        <label class="radio"><input type="radio" name="fmt" data-kind="nv12" onchange="setFmt()"> ISP</label>
+      </div>
+      <button id="btnSnap" onclick="snapshot()" disabled>📷 Snapshot</button>
     </div>
-    <div id="fmtcur">—</div>
+    <div id="fmtcur">--</div>
     <div class="row chkrow">
-      <label class="chk"><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ 水平镜像</label>
-      <label class="chk"><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ 垂直翻转</label>
+      <label class="chk"><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ Mirror</label>
+      <label class="chk"><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ Flip</label>
     </div>
-    <div class="note">镜像/翻转仅显示层；快照保存原始方向。</div>
+    <div class="note">Mirror/Flip: display only.</div>
   </div>
   <div id="tunebox">
     <div id="sensorbox" style="display:none">
@@ -126,34 +126,34 @@
       <div id="sensCtrls"><div class="note">Loading controls…</div></div>
     </div>
     <div id="ispbox" style="display:none">
-      <div id="aiqstate">调参通道: …</div>
-    <h4>AWB 白平衡</h4>
+      <div id="aiqstate">Tuning channel: …</div>
+    <h4>AWB</h4>
     <div class="row">
       <button onclick="setP('awb.mode','auto')">Auto</button>
       <button onclick="setP('awb.mode','manual')">Manual</button>
     </div>
-    <div class="ctl"><label>R 增益<span class="v" id="v-awb-gainR">1.00</span></label>
+    <div class="ctl"><label>R Gain<span class="v" id="v-awb-gainR">1.00</span></label>
       <input type="range" id="r-awb-gainR" min="100" max="800" value="256"
              oninput="thset('awb.gainR', this.value, v=>(v/256).toFixed(2))"></div>
-    <div class="ctl"><label>B 增益<span class="v" id="v-awb-gainB">1.00</span></label>
+    <div class="ctl"><label>B Gain<span class="v" id="v-awb-gainB">1.00</span></label>
       <input type="range" id="r-awb-gainB" min="100" max="800" value="256"
              oninput="thset('awb.gainB', this.value, v=>(v/256).toFixed(2))"></div>
-    <h4>NR / 锐化 / 饱和度</h4>
-    <div class="ctl" title="v1: 仅切手动模式, 值暂不生效(结构体字段随 ISP 版本变)"><label>2D 降噪<span class="v" id="v-nr-strength2d">50</span></label>
+    <h4>NR / Sharpness / Saturation</h4>
+    <div class="ctl" title="v1: manual mode only, value not applied yet (struct fields vary by ISP version)"><label>2D NR<span class="v" id="v-nr-strength2d">50</span></label>
       <input type="range" id="r-nr-strength2d" min="0" max="100" value="50"
              oninput="thset('nr.strength2d', this.value)"></div>
-    <div class="ctl" title="v1: 仅切手动模式, 值暂不生效"><label>3D 降噪<span class="v" id="v-nr-strength3d">50</span></label>
+    <div class="ctl" title="v1: manual mode only, value not applied yet"><label>3D NR<span class="v" id="v-nr-strength3d">50</span></label>
       <input type="range" id="r-nr-strength3d" min="0" max="100" value="50"
              oninput="thset('nr.strength3d', this.value)"></div>
-    <div class="ctl" title="v1: 仅切手动模式, 值暂不生效"><label>锐化<span class="v" id="v-sharp-strength">50</span></label>
+    <div class="ctl" title="v1: manual mode only, value not applied yet"><label>Sharpness<span class="v" id="v-sharp-strength">50</span></label>
       <input type="range" id="r-sharp-strength" min="0" max="100" value="50"
              oninput="thset('sharp.strength', this.value)"></div>
-    <div class="ctl" title="128=中性"><label>饱和度<span class="v" id="v-ccm-saturation">128</span></label>
+    <div class="ctl" title="128 = neutral"><label>Saturation<span class="v" id="v-ccm-saturation">128</span></label>
       <input type="range" id="r-ccm-saturation" min="0" max="200" value="128"
              oninput="thset('ccm.saturation', this.value)"></div>
     <div id="tunebar"></div>
-    <div class="note">AEC 由 3A 自动（手动曝光在 raw 阶段）；滑块为纯写模式（uapi 读已禁——READ 会崩
-      3A server），键→uapi 映射见 tool-server-protocol.md。</div>
+    <div class="note">AEC runs in 3A (manual exposure lives in the Sensor/raw phase); sliders are write-only
+      (uapi reads disabled — READ crashes the 3A server); key→uapi mapping in tool-server-protocol.md.</div>
     </div>
   </div>
   <div id="focusbox">                        <!-- 对焦马达独立框(有 VCM 才显示) -->
@@ -165,11 +165,22 @@
   <div id="imgbox" class="off">
     <img id="img" src="/stream" alt="camera preview">
   </div>
-  <div id="logbar"><button onclick="clearLog()">✕ 清除</button></div>
+  <div id="logbar"><button onclick="clearLog()">✕ Clear</button></div>
   <div id="logbox"></div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
+// 面板过程消息(连接/切换进度、失败)进 log 窗——与 /api/log 轮询行同款渲染;
+// 成功路径多数已由服务端 slog 覆盖, 这里只补客户端进度与本地错误
+function clog(text, cls) {
+  const box = $('logbox');
+  const div = document.createElement('div');
+  if (cls) div.className = cls;
+  div.textContent = `${new Date().toTimeString().slice(0, 8)} ${text}`;
+  box.appendChild(div);
+  while (box.childNodes.length > 500) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;          // 动作消息必可见(不受贴底规则约束)
+}
 const img = $('img');
 const rc = () => img.src = '/stream?r=' + Date.now();
 for (const ev of ['error', 'load']) img.addEventListener(ev, () => setTimeout(rc, 500));
@@ -183,7 +194,7 @@ function fillHosts(hosts) {
   for (const h of hosts) {
     const o = document.createElement('option'); o.value = h; o.textContent = h; sel.appendChild(o);
   }
-  const o = document.createElement('option'); o.value = '__manual__'; o.textContent = '✎ 手动输入 IP/密码';
+  const o = document.createElement('option'); o.value = '__manual__'; o.textContent = '✎ Manual IP / password';
   sel.appendChild(o);
   try {                               // 选择优先级: 当前项仍在清单 > 上次存储(rkHost) > 首项
     const last = localStorage.getItem('rkHost');
@@ -191,7 +202,16 @@ function fillHosts(hosts) {
     if (want && [...sel.options].some(x => x.value === want)) sel.value = want;
   } catch {}
   selChanged();
+  try {                               // 手动连接凭据回填(rkManual): 切到 Manual 即有值
+    const m = JSON.parse(localStorage.getItem('rkManual') || 'null');
+    if (m && m.host) {
+      $('mHost').value = m.host;
+      if (m.user) $('mUser').value = m.user;
+      if (m.password) $('mPass').value = m.password;
+    }
+  } catch {}
 }
+
 let hostProbe = 0;
 async function refreshHosts() {       // 探活(~3s); 并发去重, 后到覆盖
   const my = ++hostProbe;
@@ -223,71 +243,45 @@ async function restorePhase() {
   if (want !== 'isp') return;
   try {
     const r = await (await fetch('/api/formats')).json();
-    const f = (r.formats || []).find(x => x.kind !== 'raw');
-    if (f && r.current !== f.id) {
-      $('connmsg').textContent = `恢复上次阶段 ${f.label}…(~5s)`;
+    const cur = (r.formats || []).find(x => x.id === r.current);
+    if (cur && cur.kind === 'raw') {              // 连接恒落 raw; 上次在 isp 才补切
+      clog('Restoring phase ISP…(~5s)');
       await fetch('/api/format', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: f.id }) });
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'nv12' }) });
     }
   } catch {}
 }
 async function toggleConn() {
-  const btn = $('btnConn'), msg = $('connmsg');
+  const btn = $('btnConn');
   if (btn.classList.contains('on')) {                    // 断开
-    btn.disabled = true; msg.textContent = '断开中…';
+    btn.disabled = true; clog('Disconnecting…');
     await fetch('/api/disconnect', { method: 'POST' }).catch(() => {});
     btn.disabled = false; refresh();
     return;
   }
   let body;
   if ($('hostSel').value === '__manual__') {
-    if (!$('mHost').value.trim()) { msg.textContent = '请填 IP/主机名'; return; }
+    if (!$('mHost').value.trim()) { clog('Enter IP / hostname', 'err'); return; }
     body = { host: $('mHost').value.trim(), user: $('mUser').value.trim() || 'root',
              password: $('mPass').value };
   } else {
     body = { alias: $('hostSel').value };
   }
-  btn.disabled = true; msg.textContent = `连接 ${body.host || body.alias} 中…(探测+安全前置 ~5s)`;
+  btn.disabled = true;
+  clog(`Connecting to ${body.host || body.alias}… (probe+preflight ~5s)`);
   try {
     const r = await (await fetch('/api/connect', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
-    msg.textContent = r.ok ? '' : (r.error || '连接失败');
-    if (r.ok) restorePhase();
-  } catch (e) { msg.textContent = `连接失败: ${e}`; }
+    if (!r.ok) clog(r.error || 'Connect failed', 'err');   // 成功由服务端 slog 进 log
+    else {
+      if (body.host) try { localStorage.setItem('rkManual', JSON.stringify(body)); } catch {}  // 连上才存(密码明文)
+      restorePhase();
+    }
+  } catch (e) { clog(`Connect failed: ${e}`, 'err'); }
   btn.disabled = false; refresh();
 }
 
-// ---- 格式框: Raw/ISP 单选(读板枚举 /api/formats), 切换(/api/format) ----
-function buildFmtRadios(formats, current) {
-  const box = $('fmtRadios');
-  box.innerHTML = '';
-  for (const f of formats || []) {
-    const lb = document.createElement('label');
-    lb.className = 'radio';
-    const cb = document.createElement('input');
-    cb.type = 'radio'; cb.name = 'fmt'; cb.value = f.id;
-    cb.dataset.kind = f.kind;
-    if (f.id === current) cb.checked = true;
-    cb.onchange = () => setFmt();
-    lb.appendChild(cb);
-    lb.appendChild(document.createTextNode(' ' + f.label));
-    box.appendChild(lb);
-  }
-}
-// 连接后拉取板上真实格式表(缓存进 localStorage 供下次打开即时渲染)
-async function loadFormats() {
-  try {
-    const r = await (await fetch('/api/formats')).json();
-    buildFmtRadios(r.formats || [], r.current);
-    try { localStorage.setItem('rkFormats',
-      JSON.stringify({ formats: r.formats || [], current: r.current })); } catch {}
-  } catch {}
-}
-// 首帧即时渲染: 用上次会话的格式缓存(未连接禁用态, 连接后 loadFormats 校正)
-try {
-  const c = JSON.parse(localStorage.getItem('rkFormats') || 'null');
-  if (c) buildFmtRadios(c.formats, c.current);
-} catch {}
+// ---- 格式框: Raw/ISP 单选为静态 HTML(页面加载即显示, 无动态构建); 切换按 kind 走 /api/format ----
 const fmtRadios = () => document.querySelectorAll('#fmtRadios input');
 let fmtBusy = false;   // 阶段切换进行中: refresh 不抢同步单选(服务端 fmt 仍是旧值, 会闪跳回)
 function setFmt() {
@@ -295,18 +289,18 @@ function setFmt() {
   if (!rb || fmtBusy) return;
   const kind = rb.dataset.kind;
   const msg2 = kind === 'raw'
-    ? 'raw 阶段切换中…(停流→停 3A→固定曝光重启 ~8s)'
-    : 'isp 阶段切换中…(停流→起 3A→mainpath 重启 ~8s)';
+    ? 'Switching to raw… (stop stream → stop 3A → fixed-exposure restart ~8s)'
+    : 'Switching to ISP… (stop stream → start 3A → mainpath restart ~8s)';
   fmtBusy = true;
   for (const x of fmtRadios()) x.disabled = true;
-  $('connmsg').textContent = msg2;
+  clog(msg2);
   (async () => {
     try {
       const r = await (await fetch('/api/format', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: rb.value }) })).json();
-      $('connmsg').textContent = r.ok ? '' : (r.error || '切换失败');
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind }) })).json();
+      if (!r.ok) clog(r.error || 'Switch failed', 'err');  // 成功由服务端 slog
       if (r.ok && kind) { try { localStorage.setItem('rkPhase', kind); } catch {} }  // 阶段持久化
-    } catch (e) { $('connmsg').textContent = `切换失败: ${e}`; }
+    } catch (e) { clog(`Switch failed: ${e}`, 'err'); }
     fmtBusy = false;      // 切换已落地(或已失败), 恢复与服务端同步
     refresh();
   })();
@@ -318,7 +312,7 @@ function setP(key, value) {
   fetch('/api/set', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ key, value }) })
     .then(r => r.json())
-    .then(s => { $('tunebar').textContent = s.ok ? `已设置 ${key} = ${value}` : (s.error || '设置失败'); });
+    .then(s => { $('tunebar').textContent = s.ok ? `Set ${key} = ${value}` : (s.error || 'Set failed'); });
 }
 function thset(key, value, fmt) {
   const vid = 'v-' + key.replace(/\./g, '-');
@@ -499,26 +493,24 @@ async function refresh() {
   let s; try { s = await (await fetch('/api/status')).json(); } catch { return; }
   const btn = $('btnConn'), di = $('devinfo'), fb = $('fmtbox'), ib = $('imgbox');
   btn.classList.toggle('on', !!s.connected);
-  btn.textContent = s.connected ? '断开' : '连接';
+  btn.textContent = s.connected ? 'Disconnect' : 'Connect';
   ib.classList.toggle('off', !s.connected);            // 无图: 黑框占位
   $('hostSel').disabled = !!s.connected;                  // 已连接: 目标不可改
   for (const id of ['mHost', 'mUser', 'mPass']) $(id).disabled = !!s.connected;
   if (s.connected) {
     fb.style.display = 'block';
-    if (!fb.dataset.loaded) { fb.dataset.loaded = '1'; loadFormats(); }
     if (!fmtBusy) {                           // 切换中不抢同步(服务端 fmt 尚为旧值)
       for (const rb of fmtRadios()) {
-        if (s.fmt && rb.value === s.fmt.id) rb.checked = true;
+        if (s.fmt && rb.dataset.kind === s.fmt.kind) rb.checked = true;
         rb.disabled = false;
       }
     }
-    $('fmtcur').textContent = s.fmtline || '—';
+    $('fmtcur').textContent = s.fmtline || '--';
     $('btnSnap').disabled = false;
-  } else {                                    // 未连接: 隐藏(重连后由缓存即时渲染)
-    delete fb.dataset.loaded;
+  } else {                                    // 未连接: 整框隐藏
     fb.style.display = 'none';
     for (const rb of fmtRadios()) rb.disabled = true;
-    $('fmtcur').textContent = '—';
+    $('fmtcur').textContent = '--';
     $('btnSnap').disabled = true;
   }
   const tb = $('tunebox');
@@ -526,25 +518,27 @@ async function refresh() {
     if (tb.style.display !== 'block') tb.style.display = 'block';
     const raw = !!(s.fmt && s.fmt.kind === 'raw');       // 阶段 = Raw/ISP 单选
     const sb = $('sensorbox'), ib2 = $('ispbox');
-    if (sb.style.display !== (raw ? 'block' : 'none')) {
-      sb.style.display = raw ? 'block' : 'none';
-      if (raw) loadSensCtrls();                          // 进 raw 阶段: 枚举 sensor/VCM 控件
-    }
+    sb.style.display = raw ? 'block' : 'none';           // 每拍直写(幂等): 旧会话残留的
+    ib2.style.display = raw ? 'none' : 'block';          // 内联样式不再参与判断, 不可能卡死
     const fcb = $('focusbox');
     fcb.style.display = (raw && fcb.dataset.has) ? 'block' : 'none';   // VCM 框(有才显示)
-    ib2.style.display = raw ? 'none' : 'block';
+    if (raw && !sb.dataset.loaded) { sb.dataset.loaded = '1'; loadSensCtrls(); }  // 每会话/每次进 raw 枚举一次
+    if (!raw) delete sb.dataset.loaded;
     if (!raw) {
       const a = $('aiqstate');
       a.innerHTML = s.aiq && s.aiq.ok
-        ? `调参通道: <span class="ok">${s.aiq.desc}</span>`
-        : `调参通道: <span class="bad">${(s.aiq && s.aiq.err) || '—'}</span>`;
+        ? `Tuning channel: <span class="ok">${s.aiq.desc}</span>`
+        : `Tuning channel: <span class="bad">${(s.aiq && s.aiq.err) || '--'}</span>`;
     }
-  } else { tb.style.display = 'none'; $('focusbox').style.display = 'none'; }
-  if (s.notice) $('connmsg').textContent = s.notice;    // 服务端通告(零输出自动回退等)
+  } else {                                      // 断开: 复位到页面加载基线, 重连走与首连完全相同的路径
+    tb.style.display = 'none'; $('focusbox').style.display = 'none';
+    $('sensorbox').style.display = 'none'; $('ispbox').style.display = 'none';
+    delete $('sensorbox').dataset.loaded;
+  }
   if (s.connected) {
     di.style.display = 'block';
-    di.innerHTML = `<div class="t">${s.hostname || s.host}</div>`
-      + `⏱ ${s.time || '--'}<br>CPU ${s.cpu || '?'}<br>RAM ${s.ram || '?'}<br>`
+    di.innerHTML = `<div class="t">${s.hostname || '--'}</div>`
+      + `⏱ ${s.time || '--'}<br>CPU ${s.cpu || '--'}<br>RAM ${s.ram || '--'}<br>`
       + `NET ${s.net || '--'}<br>FPS ${s.fps ? s.fps.toFixed(1) : '--'}`;
   } else { di.style.display = 'none'; }
 }
@@ -563,8 +557,7 @@ setInterval(async () => {
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 20;   // 贴底才自动滚
   for (const l of r.lines) {
     const div = document.createElement('div');
-    if (/零输出|失败|退出|⚠/.test(l.s)) div.className = 'err';
-    else if (/AEC解锁|告警/.test(l.s)) div.className = 'warn';
+    div.className = l.lvl || 'info';          // 服务端 slog 分级着色: ok/info/warn/err
     div.textContent = `${l.t} ${l.s}`;
     box.appendChild(div);
   }

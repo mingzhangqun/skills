@@ -80,19 +80,19 @@ async function toolServerRunning(conn) {
 // ---- 通道 ----
 function openStreamLocal(conn, path) {
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`unix 通道建立超时(${path})`)), 6000);
+    const t = setTimeout(() => reject(new Error(`unix channel setup timeout (${path})`)), 6000);
     conn.openssh_forwardOutStreamLocal(path, (err, chan) => {
       clearTimeout(t);
-      err ? reject(new Error(`连不上 ${path}: ${err.message}`)) : resolve(chan);
+      err ? reject(new Error(`cannot connect ${path}: ${err.message}`)) : resolve(chan);
     });
   });
 }
 function openTcp5543(conn) {
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('tcp 通道建立超时')), 6000);
+    const t = setTimeout(() => reject(new Error('tcp channel setup timeout')), 6000);
     conn.forwardOut('127.0.0.1', 0, '127.0.0.1', 5543, (err, chan) => {
       clearTimeout(t);
-      err ? reject(new Error(`连不上板 5543: ${err.message}`)) : resolve(chan);
+      err ? reject(new Error(`cannot connect board 5543: ${err.message}`)) : resolve(chan);
     });
   });
 }
@@ -109,12 +109,12 @@ class AiqClient {
     const unixPath = await discoverUnixPath(conn);
     const tool = await toolServerRunning(conn);
     if (unixPath && !tool && (transport === 'unix' || transport === 'auto'))
-      return new AiqClient(conn, 'unix', `unix ${unixPath} (直连 3A)`,
+      return new AiqClient(conn, 'unix', `unix ${unixPath} (direct to 3A)`,
                            () => openStreamLocal(conn, unixPath));
     if (transport === 'unix') {
       if (unixPath && tool)
-        throw new Error('rkaiq_tool_server 在跑, 占着 3A 的 unix socket(单客户端互斥, 直连会静默丢写): '
-          + '先 systemctl stop rkaiq-tool(建议 disable --now 一次性退役), 或改用 tcp 通道');
+        throw new Error('rkaiq_tool_server is running and holds the 3A unix socket (single-client mutex, '
+          + 'direct writes would be silently dropped): systemctl stop rkaiq-tool (or disable --now), or use tcp transport');
       throw new Error('板上没有 /tmp/UNIX.domain* —— rkaiq_3A_server 没跑? (rk-aiq-runtime skill)');
     }
     try {   // auto 兜底 / 显式 tcp
