@@ -135,7 +135,7 @@ compact_test 强制非紧凑避开两者；离线 dump 转换脚本已退役（g
 
 ## 5. 官方 MIPI 错误分类与处理顺序（Camera External FAQ v2.1 提炼）
 
-提炼自 RK 官方 `Camera_Exteranl_FAQ_v2.1.pdf`（§2，全文见 `~/mnt/srv78/rk/sdk/isp/`，索引见 rk-cam-shared/isp-docs-map.md）。
+提炼自 RK 官方 `Camera_Exteranl_FAQ_v2.1.pdf`（§2，全文见 `~/mnt/srv78/rk/sdk/isp/`，索引见 rk-isp-tune/references/isp-docs-map.md）。
 MIPI 通路 = **DPHY → CSI-2 Controller → VICAP/ISP**，错误也按这三段分层。**处理顺序固定：从物理层往上修——底层错误会派生上层症状，跳层修必翻车**：
 
 ```

@@ -7,7 +7,6 @@ RK sensor 开发 + ISP 调试技能集（RK3588 ISP30 / RK3576 ISP39，架构预
 | `rk-sensor-bringup/` | sensor 点亮→出图 | 硬件/I2C/驱动移植/DTS/pipeline 验证/RAW 抓图 |
 | `rk-aiq-runtime/` | rkaiq / 3A server 运行 | 启停/日志/IQ 文件链路/重编部署/排障 |
 | `rk-isp-tune/` | ISP 调参 + web 预览 | 实时调参协议客户端（unix 直连 3A 优先）+ web 控制台 + IQ 静态调参 |
-| `rk-cam-shared/` | （共享层，非 skill） | ISP 官方文档地图 + 连接/路径约定 |
 
 ## 安装（symlink 进 ~/.claude/skills，本仓库为开发真身）
 

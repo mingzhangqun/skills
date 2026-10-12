@@ -11,8 +11,6 @@ rk-sensor-bringup/   skill①：sensor 点亮→出图（8 阶段流程 + refere
 rk-aiq-runtime/      skill②：rkaiq/3A server 运行与排障
 rk-isp-tune/         skill③：实时调参 + web 控制台（scripts/webui/js/，node 单运行时：
                      server.js 预览+调参、aiq-client.js 协议客户端+CLI；python 版已退役删除）
-rk-cam-shared/       共享层，无 SKILL.md（不会被子代理识别为 skill）：
-                     isp-docs-map.md（官方文档地图）+ README（连接/路径约定）
 release/             发布版，独立 git 仓库（嵌套）；.gitignore 用锚定的 /release/ 排除
 mkrelease.sh         一键重建发布版
 diagram/             架构图（随发布拷入 release/diagram/）
@@ -44,7 +42,7 @@ git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq
 ## 发布体系（mkrelease.sh 的不变式）
 
 - release/ 是**给外人用的独立仓库**：开发版的私有信息（`mingzq|srv78|devkit3588|industrial|192.168.1.77|w/notes|recomputer|-J pve|~/mnt/srv78/rk/sdk/isp`）由 python 脱敏块与审计 grep 双重拦截——**任何命中直接中止**。新增引用本机路径/板名时，同步在 mkrelease.sh 脱敏规则里加替换。
-- 三个文件走模板覆盖（release README、rk-cam-shared README、release/.gitignore）——模板以 heredoc 内嵌在 mkrelease.sh 第 4 步（2026-10-12 从 tools/release/ 收编，目录已删）；其余从开发版拷贝后文本替换。
+- 两个文件走模板覆盖（release README、release/.gitignore）——模板以 heredoc 内嵌在 mkrelease.sh 第 4 步（2026-10-12 从 tools/release/ 收编，目录已删）；其余从开发版拷贝后文本替换。
 - `.gitignore` 的 `/release/` 必须保持**锚定**——不锚定的 glob 会误伤仓库其它同名目录（历史教训：曾把模板目录一并忽略，模板丢过一次）。
 
 ## 板上安全红线（改 aiq-client.js / server.js 前必读）
@@ -61,7 +59,7 @@ devkit3588（seeed rkaiq 镜像）实测出的致命操作，已封禁，勿"修
 
 ## 官方文档引用纪律
 
-官方 PDF 有 Rockchip 版权条款（不得再分发）：**只引用路径/链接，永不拷贝进仓库**。获取渠道分层（SDK 自带 / redmine documents/53 需账号 / 本机快照 `~/mnt/srv78/rk/sdk/isp/`）见 `rk-cam-shared/isp-docs-map.md`。skill 内提炼（标注出处）覆盖日常使用。
+官方 PDF 有 Rockchip 版权条款（不得再分发）：**只引用路径/链接，永不拷贝进仓库**。获取渠道分层（SDK 自带 / redmine documents/53 需账号 / 本机快照 `~/mnt/srv78/rk/sdk/isp/`）见 `rk-isp-tune/references/isp-docs-map.md`。skill 内提炼（标注出处）覆盖日常使用。
 
 ## 提交纪律
 

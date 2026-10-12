@@ -4,7 +4,7 @@
 #       ./mkrelease.sh --commit   # 重建后直接 commit（信息自动带时间戳）
 #
 # 设计:
-#   - 三个整文件重写的（release 根 README / rk-cam-shared README / release/.gitignore）
+#   - 两个整文件重写的（release 根 README / release/.gitignore）
 #     → 模板以 heredoc 内嵌在本脚本第 4 步（保证字节稳定；2026-10-12 从 tools/release/ 收编）
 #   - 其余文件 → 从开发版拷贝后做文本替换（脱敏规则集中在下方 python 块）
 #   - release/.git 保留（独立仓库），每次重建后 git add -A，变更可 diff 可回滚
@@ -16,7 +16,7 @@ cd "$ROOT"
 # 1) 清空 release（保留 .git）
 find "$REL" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 # 2) 拷贝开发版（排除 pyc 缓存）
-for d in rk-sensor-bringup rk-aiq-runtime rk-isp-tune rk-cam-shared; do
+for d in rk-sensor-bringup rk-aiq-runtime rk-isp-tune; do
     cp -r "$ROOT/$d" "$REL/$d"
 done
 find "$REL" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
@@ -80,14 +80,13 @@ Rockchip sensor 开发 + ISP 调试技能集（Claude Code skills）。面向 RK
 | `rk-sensor-bringup/` | sensor 点亮→出图 | 硬件/I2C 检查、驱动移植、camera DTS、media 拓扑验证、RAW 抓图解码 |
 | `rk-aiq-runtime/` | rkaiq / 3A server 运行 | 启停/日志/IQ 文件链路/重编部署/排障 |
 | `rk-isp-tune/` | ISP 调参 + web 预览 | rkaiq 调参协议实时调参（unix 直连 3A 优先 / tool_server 5543 兜底，逆向文档+node 客户端）、MJPEG web 控制台、IQ 静态调参 |
-| `rk-cam-shared/` | （共享层，非 skill） | ISP 官方文档地图 + 约定（连接走 ssh config 别名） |
 
 ## 安装
 
 ```bash
 git clone <repo> ~/rk-camera-skills
-# 四个目录都链接进 Claude skills 目录（rk-cam-shared 无 SKILL.md，不会出现在技能列表，但脚本依赖它）
-for s in rk-sensor-bringup rk-aiq-runtime rk-isp-tune rk-cam-shared; do
+# 三个目录都链接进 Claude skills 目录
+for s in rk-sensor-bringup rk-aiq-runtime rk-isp-tune; do
   ln -sfn ~/rk-camera-skills/$s ~/.claude/skills/$s
 done
 ```
@@ -120,27 +119,6 @@ node server.js                                # web 预览+调参 http://localho
 - NR/锐化的实时参数字段名随 ISP 代际变化，v1 仅提供模块级手动模式切换，细调用 get→改→set（read-modify-write）。
 - web 控制台调参面板依赖板上 tool server；无 rkaiq 的系统（如 Armbian 原厂镜像）只能用 RAW 预览。
 TPL_RELEASE_README
-cat > release/rk-cam-shared/README.md <<'TPL_SHARED_README'
-# rk-cam-shared — RK camera skills 共享层
-
-三个 skill（`rk-sensor-bringup` / `rk-aiq-runtime` / `rk-isp-tune`）共用这里。**本目录没有 SKILL.md，不会被识别为 skill**，安装时随三个 skill 一起放进 skills 目录。
-
-| 文件 | 内容 |
-|---|---|
-| `isp-docs-map.md` | Rockchip ISP 官方文档地图（按芯片代际索引文档包名/获取渠道） |
-
-## 约定
-
-- **板卡连接的真身 = `~/.ssh/config` 别名**（免密）。文档与脚本统一 `ssh <别名>`，
-  无板卡注册表——连接选项（跳板/端口/密钥）都写进 ssh config：
-  ```
-  Host myboard
-      HostName 192.168.x.x
-      User root
-      IdentityFile ~/.ssh/id_rsa
-  ```
-- SDK 路径统一用 `$SDK` 指代，按板自行代入。
-TPL_SHARED_README
 cat > release/.gitignore <<'TPL_GITIGNORE'
 __pycache__/
 *.pyc

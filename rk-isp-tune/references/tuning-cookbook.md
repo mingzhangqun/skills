@@ -95,7 +95,7 @@
 
 ## 7. 上游文档（深入）
 
-**完整官方文档地图：`rk-cam-shared/isp-docs-map.md`**（~/mnt/srv78/rk/sdk/isp/ 全量索引，按 ISP 代际/问题类型查）。高频：
+**完整官方文档地图：`isp-docs-map.md`（同目录）**（~/mnt/srv78/rk/sdk/isp/ 全量索引，按 ISP 代际/问题类型查）。高频：
 
 - `Rockchip_Tuning_Guide_ISP30/ISP39`（各代参数语义权威：AEC 公共/线性/HDR 曝光参数、sensorinfo/moduleinfo、NR/Sharp 关键参数+名词解释）
 - `Rockchip_IQ_Tools_Guide_ISP33_ISP39_CN_v3.0.2`（官方 Tuner 用法、ToolServer 参数、在线调试 FAQ）
