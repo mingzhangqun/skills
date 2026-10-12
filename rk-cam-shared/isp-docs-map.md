@@ -65,4 +65,4 @@ Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包�
 - rk-sensor-bringup：pipeline-debug.md §5（FAQ 提炼）、sensor-checklist.md §0（信息表提炼）、dts-reference/driver-porting（查 VI Driver Guide）
 - rk-aiq-runtime：aiq-architecture/rebuild（查 3A Dev Guide）
 - rk-isp-tune：tool-server-protocol.md §7（IQ Tools Guide 提炼）、tuning-cookbook.md §1.1/§5/§7（Tuning Guide 提炼）、iq-params-map（查 ISP Dev Guide）
-- 芯片→包名映射另见 boards.json `chip_isp_map[].isp_doc`
+- 芯片→包名映射见本文各条目的包名字段

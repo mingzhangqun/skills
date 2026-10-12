@@ -5,19 +5,18 @@
 ## 1. 验证命令速查
 
 ```bash
-source rk-cam-shared/lib.sh
-rsh <板> 'dmesg | grep -iE "<sensor>|cif|dphy|csi2"'   # probe 状态（chip ID/err 码）
-rsh <板> 'dmesg | grep Async'                          # 全部 camera 注册完成标志（官方）:
+ssh <别名> 'dmesg | grep -iE "<sensor>|cif|dphy|csi2"'   # probe 状态（chip ID/err 码）
+ssh <别名> 'dmesg | grep Async'                          # 全部 camera 注册完成标志（官方）:
                                                        #   "RKISP: Async subdev notifier completed"
                                                        #   没有这行 = 某 sensor probe 挂了，先查 I2C
-rsh <板> 'grep "" /sys/class/video4linux/video*/name'  # video 节点归属（官方推荐，比 list-devices 轻）
-rsh <板> 'v4l2-ctl --list-devices'                      # video/subdev 归属
-rsh <板> 'media-ctl -d /dev/media0 -p'                  # 拓扑+链路使能状态
-rk_sensor_entities <板>                                  # sensor 实体在不在
-rsh <板> 'cat /proc/interrupts | grep -iE "cif|csi"'     # 帧中断计数（抓流前后各看一次）
-rsh <板> 'cat /proc/interrupts | grep rkcif'             # rk3588: rkcifhw 是总中断
-rsh <板> 'ls /dev/v4l-subdev*; v4l2-ctl -d /dev/v4l-subdevX -l'   # sensor ctrl 实况
-rsh <板> 'cat /proc/rkisp* /proc/rkcif*'                # ISP/VICAP 实时状态+帧输入输出统计（官方，多 cat 几次看帧号走不走）
+ssh <别名> 'grep "" /sys/class/video4linux/video*/name'  # video 节点归属（官方推荐，比 list-devices 轻）
+ssh <别名> 'v4l2-ctl --list-devices'                      # video/subdev 归属
+ssh <别名> 'media-ctl -d /dev/media0 -p'                  # 拓扑+链路使能状态
+ssh <别名> 'media-ctl -d /dev/media0 -p | grep -oE "m[0-9]{2}_f_[a-z0-9_]+ [0-9]+-[0-9a-f]+"'   # sensor 实体在不在
+ssh <别名> 'cat /proc/interrupts | grep -iE "cif|csi"'     # 帧中断计数（抓流前后各看一次）
+ssh <别名> 'cat /proc/interrupts | grep rkcif'             # rk3588: rkcifhw 是总中断
+ssh <别名> 'ls /dev/v4l-subdev*; v4l2-ctl -d /dev/v4l-subdevX -l'   # sensor ctrl 实况
+ssh <别名> 'cat /proc/rkisp* /proc/rkcif*'                # ISP/VICAP 实时状态+帧输入输出统计（官方，多 cat 几次看帧号走不走）
 ```
 
 **拓扑健康标准**：media-ctl -p 输出里 sensor 实体名形如 `m00_b_imx415 4-001a`，到 rkcif/rkisp 每段 link 都列在 `enabled` 状态，链尾有 video node。
@@ -63,7 +62,7 @@ RAW 图 OK（阶段 7 过），ISP 不出图
    ⚠ 例外：驱动不做 flip→mbus 同步时（imx708 实证，见 driver-porting 红线 HFLIP 条），flip 后
    mbus 不可信，按 hflip=左移1像素/vflip=上移1行 人工换算。
 4. **线性 raw 直出必暗**：无 gamma 的 10bit 线性映射中位亮度只有 ~25%。判颜色用纯 demosaic，
-   看效果挂 tone 链（灰世界 AWB → 0.5/99.5 限幅 → γ2.2），rk-isp-tune 的 console.py 已内置。
+   看效果挂 tone 链（灰世界 AWB → 0.5/99.5 限幅 → γ2.2）——python 版已退役，链路实现翻 git 历史找 console.py tone 段。
 5. **RAW 存储格式三态可切（官方 sysfs，仅调试用）**：rkcif 的 compact/非 compact、低/高对齐
    可现场切换（每数字对应一个通道）：
    `echo 0 0 0 0 > /sys/devices/platform/rkcif-mipi-lvds2/compact_test`（切非紧凑）
@@ -83,7 +82,7 @@ RAW 图 OK（阶段 7 过），ISP 不出图
 media-ctl 手动使能全链 + v4l2-ctl 直抓。**成功 = 内核/DTS/供电/sensor 全部无辜，问题在用户态（rkaiq/HAL/应用）**；失败 = 问题在下面的层。
 
 **前置：停 3A server**（`S40rkaiq_3A` 开机自启，别默认它没跑）：
-`rsh <板> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'`（或 rk-aiq-runtime 的 `rkaiq-ctl.sh stop`）。
+`ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'`（或 rk-aiq-runtime 的 `rkaiq-ctl.sh stop`）。
 它跑着会抢手动 link/subdev 格式配置（sensor 模式切换必须重启 3A 即是实证），新 sensor 无 IQ 文件时还可能半配置挂死 pipeline，dmesg 亦被其噪声刷屏（§6 清单全是它打的）。tool server 单向依赖 3A（domain socket），顺手一起停。
 
 3A/tool server 全程开关时点（"何时该停、何时该起"总表）：
@@ -100,7 +99,7 @@ media-ctl 手动使能全链 + v4l2-ctl 直抓。**成功 = 内核/DTS/供电/se
 （sensor 直写是安全红线内唯一手动曝光路径）：`v4l2-ctl -d /dev/v4l-subdevX -c exposure=1000,analogue_gain=4096`。
 
 ```bash
-rsh <板> '
+ssh <别名> '
 # 1. 看拓扑里各 pad 名（示例是 rk3588 单链；以 media-ctl -p 实际输出为准）
 media-ctl -d /dev/media0 -p
 # 2. 使能链路（把 sensor→dphy→csi2→rkcif 每段 [1]）

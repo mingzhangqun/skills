@@ -15,10 +15,9 @@ make O=$SDK/output/<板>-buildroot camera-engine-rkaiq-rebuild -j$(nproc)
 
 推到板（比出镜像快，调试期用）：
 ```bash
-source rk-cam-shared/lib.sh
-rscp_to <板> $SDK/output/<板>-buildroot/target/usr/bin/rkaiq_3A_server /usr/bin/
-rscp_to <板> $SDK/output/<板>-buildroot/target/usr/lib/librkaiq.so /usr/lib/   # 有 so 更新时
-rsh <板> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start'
+scp $SDK/output/<板>-buildroot/target/usr/bin/rkaiq_3A_server <别名>:/usr/bin/
+scp $SDK/output/<板>-buildroot/target/usr/lib/librkaiq.so <别名>:/usr/lib/   # 有 so 更新时
+ssh <别名> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start'
 ```
 
 注意事项：

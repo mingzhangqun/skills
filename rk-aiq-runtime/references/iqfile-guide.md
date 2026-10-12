@@ -33,12 +33,12 @@
 # 用脚本（内部: scp → /etc/iqfiles/ → 重启 3A server）
 scripts/iq-push.sh <board> /path/to/imx415_XXX_XXX.xml
 # 手动等价:
-rscp_to <board> imx415_XXX.xml /etc/iqfiles/
-rsh <board> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start; sleep 1; dmesg | grep -iE "iq|rkaiq" | tail -10'
+scp imx415_XXX.xml <board>:/etc/iqfiles/
+ssh <别名> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start; sleep 1; dmesg | grep -iE "iq|rkaiq" | tail -10'
 ```
 
 注意：
-- **文件名三段要和板上 DTS 一致**——推上去前先 `rsh <板> 'media-ctl -p | grep sensor'` 看实体名核对。
+- **文件名三段要和板上 DTS 一致**——推上去前先 `ssh <别名> 'media-ctl -p | grep sensor'` 看实体名核对。
 - bin 模式的板子上放 xml 未必被读（看 mk 配置）；保险做法是同名 xml+json 都放，rkaiq 按代际挑。
 - 全量刷机/重刷 rootfs 会覆盖手推文件——**最终要落回 SDK 源码树再出镜像**（Android 侧实测教训：`./build.sh -Ku` 不重打 vendor，必须 `-A`；Linux buildroot 侧同理别依赖手推）。
 

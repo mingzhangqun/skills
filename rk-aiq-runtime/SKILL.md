@@ -31,11 +31,10 @@ description: >-
 ## 1. 常用操作（scripts/rkaiq-ctl.sh 封装了以下全部）
 
 ```bash
-source /home/mingzq/w/skills/rk-cam-shared/lib.sh
-rsh <板> '/etc/init.d/S40rkaiq_3A start'    # 启动（start-stop-daemon 后台 + logger -t rkaiq_3A）
-rsh <板> 'killall rkaiq_3A_server'          # 停止
-rsh <板> 'pgrep -af rkaiq_3A_server'        # 状态
-rsh <板> 'dmesg | grep rkaiq | tail -30'    # 日志（stdout 全部进 syslog）
+ssh <别名> '/etc/init.d/S40rkaiq_3A start'    # 启动（start-stop-daemon 后台 + logger -t rkaiq_3A）
+ssh <别名> 'killall rkaiq_3A_server'          # 停止
+ssh <别名> 'pgrep -af rkaiq_3A_server'        # 状态
+ssh <别名> 'dmesg | grep rkaiq | tail -30'    # 日志（stdout 全部进 syslog）
 ```
 
 快捷：`scripts/rkaiq-ctl.sh <board> status|start|stop|iq|log [N行]`。
@@ -46,7 +45,7 @@ rsh <板> 'dmesg | grep rkaiq | tail -30'    # 日志（stdout 全部进 syslog�
 
 ```bash
 # Linux: persist_camera_engine_log（Android: persist.vendor.rkisp.log）
-rsh <板> 'export persist_camera_engine_log=0x4ff4 && /etc/init.d/S40rkaiq_3A start'
+ssh <别名> 'export persist_camera_engine_log=0x4ff4 && /etc/init.d/S40rkaiq_3A start'
 ```
 
 格式（与 Android 一致）：**低 4bit=级别**（4=DEBUG）、**中 8bit=子模块**、**高位=模块掩码**。

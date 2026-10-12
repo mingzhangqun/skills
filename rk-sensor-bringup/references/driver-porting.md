@@ -129,11 +129,11 @@ MODULE_DEVICE_TABLE(of, imx415_of_match);
 
 ```bash
 # 实时看 sensor ctrl（增益/曝光当前值——3A 生效的直观证据）
-rsh <板> 'v4l2-ctl -d /dev/v4l-subdevX -l'
+ssh <别名> 'v4l2-ctl -d /dev/v4l-subdevX -l'
 # 手动改（绕过 3A 测试 sensor 响应）
-rsh <板> 'v4l2-ctl -d /dev/v4l-subdevX -c analogue_gain=2048 -c exposure=1000'
+ssh <别名> 'v4l2-ctl -d /dev/v4l-subdevX -c analogue_gain=2048 -c exposure=1000'
 # 驱动 debug 日志开关
-rsh <板> 'echo 7 > /proc/sys/kernel/printk; dmesg | grep <sensor>'
+ssh <别名> 'echo 7 > /proc/sys/kernel/printk; dmesg | grep <sensor>'
 ```
 
 坑：**上游 VCM 驱动 probe 成功是静默的**（无 dmesg 日志），判绑定看 `/sys/bus/i2c/devices/<bus>-<addr>/driver` 符号链接是否存在。

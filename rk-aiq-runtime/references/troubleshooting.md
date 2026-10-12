@@ -85,11 +85,10 @@
 ## 2. 标准诊断序列
 
 ```bash
-source rk-cam-shared/lib.sh
-rsh <板> 'pgrep -af rkaiq; netstat -tlnp 2>/dev/null | grep 5543; ls -l /tmp/UNIX.domain*'
-rsh <板> 'dmesg | grep -iE "rkaiq|iqfile" | tail -40'
-rsh <板> 'ls /etc/iqfiles/ | head -20'
-rk_media_dump <板> | grep -E "sensor|mainpath|entity"      # 实体名 ↔ IQ 文件名核对
+ssh <别名> 'pgrep -af rkaiq; netstat -tlnp 2>/dev/null | grep 5543; ls -l /tmp/UNIX.domain*'
+ssh <别名> 'dmesg | grep -iE "rkaiq|iqfile" | tail -40'
+ssh <别名> 'ls /etc/iqfiles/ | head -20'
+ssh <别名> 'for m in /dev/media*; do media-ctl -d $m -p; done' | grep -E "sensor|mainpath|entity"   # 实体名 ↔ IQ 文件名核对
 ```
 
 健康基线：`pgrep` 有 rkaiq_3A_server；每个有效 media 各一条 "engine ... succeed"；实体名三段与 /etc/iqfiles 文件名能对上。

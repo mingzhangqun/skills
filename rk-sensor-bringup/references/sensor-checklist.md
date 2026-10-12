@@ -50,7 +50,7 @@
 
 ```bash
 # 总线扫描（总线号从 DTS &i2cN 节点来；rk3588 evb 相机常用 i2c3/i2c4/i2c6/i2c7）
-rsh <板> 'i2cdetect -y <bus>'
+ssh <别名> 'i2cdetect -y <bus>'
 ```
 
 结果解读：
@@ -63,9 +63,9 @@ rsh <板> 'i2cdetect -y <bus>'
 
 ```bash
 # 读 2 字节（常见 chip ID 寄存器 0x0000~0x000F，见 datasheet）
-rsh <板> 'i2ctransfer -y <bus> w1@<addr> 0x00 r2'
+ssh <别名> 'i2ctransfer -y <bus> w1@<addr> 0x00 r2'
 # 16-bit 寄存器地址（部分 sensor 用 16bit reg addr）
-rsh <板> 'i2ctransfer -y <bus> w2@<addr> 0x30 0x0a r1'
+ssh <别名> 'i2ctransfer -y <bus> w2@<addr> 0x30 0x0a r1'
 ```
 
 常见 chip ID 位置示例（以 datasheet 为准）：
@@ -81,7 +81,7 @@ rsh <板> 'i2ctransfer -y <bus> w2@<addr> 0x30 0x0a r1'
 **注意**：部分 sensor 进入 low-power/power-down 时 ID 读不出；MIPI 模组带 EEPROM（常见 0x50）时可先读 EEPROM 确认模组在线：
 
 ```bash
-rsh <板> 'i2cdetect -y <bus>'         # 0x50 有应答 = 模组供电/连接 OK，sensor 本体问题另行查
+ssh <别名> 'i2cdetect -y <bus>'         # 0x50 有应答 = 模组供电/连接 OK，sensor 本体问题另行查
 ```
 
 ## 无示波器时的软件旁证

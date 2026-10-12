@@ -174,5 +174,5 @@ make ARCH=arm64 CROSS_COMPILE=$TOOLCHAIN <板名>.dtb -j$(nproc)
 替换板上 dtb 的位置依板而定（/boot 下、或 dtbo overlay、或 boot.img 里——Seeed 系常用 /boot/dtbo/ overlay）。验证生效：
 
 ```bash
-rsh <板> 'cat /proc/device-tree/model; ls /sys/firmware/devicetree/base/i2c*/ | grep -i <sensor>'
+ssh <别名> 'cat /proc/device-tree/model; ls /sys/firmware/devicetree/base/i2c*/ | grep -i <sensor>'
 ```
