@@ -16,11 +16,11 @@ cd "$ROOT"
 # 1) 清空 release（保留 .git）
 find "$REL" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 # 2) 拷贝开发版（排除 pyc 缓存）
-for d in rk-sensor-bringup rk-aiq-runtime rk-isp-tune; do
+for d in rk-sensor-bringup rk-aiq-runtime rk-isp-tune webui; do
     cp -r "$ROOT/$d" "$REL/$d"
 done
 find "$REL" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
-rm -rf "$REL/rk-isp-tune/scripts/webui/js/node_modules"   # js 控制台 npm 依赖(含 sharp 原生二进制, 使用者自行 npm install)
+rm -rf "$REL/webui/js/node_modules"   # js 控制台 npm 依赖(含 sharp 原生二进制, 使用者自行 npm install)
 
 # 3) 文本脱敏（规则变更在这改）
 python3 - <<'EOF'
@@ -96,7 +96,7 @@ done
 ## 首次配置
 
 1. **配 ssh 别名**：`~/.ssh/config` 里给你的板加免密条目（`Host myboard` / `HostName <ip>` / `User root`…）——文档与脚本统一 `ssh <别名>`，无板卡注册表。
-2. **host 依赖**：node ≥18 + jq（web 控制台：`cd rk-isp-tune/scripts/webui/js && npm install`，依赖 ssh2/sharp）。
+2. **host 依赖**：node ≥18 + jq（web 控制台：`cd webui/js && npm install`，依赖 ssh2/sharp）。
 3. **板上依赖**：ssh 可达（sshd ≥6.7，unix 直连通道需要）；`media-ctl`/`v4l2-ctl`；调参默认 unix 直连 3A（`rkaiq_3A_server` 在跑即可，零额外部署），走 tool_server 5543 兜底时才需装它（两者单客户端互斥）。
 
 ## 快速上手
@@ -104,7 +104,7 @@ done
 ```bash
 ssh <别名> 'uname -r; ls /dev/media*'         # 连通 + camera 栈在位
 ssh <别名> 'pgrep -af rkaiq_3A_server; ls /tmp/UNIX.domain*'   # 3A 状态
-cd rk-isp-tune/scripts/webui/js && npm install        # 首次
+cd webui/js && npm install        # 首次
 node server.js                                # web 预览+调参 http://localhost:8092(面板连接)
 ```
 
@@ -137,7 +137,7 @@ echo "审计: 0 命中 ✅"
 
 # 6) 语法检查
 if command -v node >/dev/null; then   # js 控制台语法检查(node_modules 不需要)
-    for f in release/rk-isp-tune/scripts/webui/js/*.js; do
+    for f in release/webui/js/*.js; do
         node --check "$f" || { echo "!! js 语法失败: $f" >&2; exit 1; }
     done
 fi

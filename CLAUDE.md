@@ -9,8 +9,9 @@ Rockchip camera 技能集（Claude skills）的开发真身：三个 skill + 一
 ```
 rk-sensor-bringup/   skill①：sensor 点亮→出图（8 阶段流程 + references）
 rk-aiq-runtime/      skill②：rkaiq/3A server 运行与排障
-rk-isp-tune/         skill③：实时调参 + web 控制台（scripts/webui/js/，node 单运行时：
-                     server.js 预览+调参、aiq-client.js 协议客户端+CLI；python 版已退役删除）
+rk-isp-tune/         skill③：实时调参知识（IQ 参数地图/调参手册/协议文档）
+webui/               web 控制台（js/，node 单运行时，根目录独立产品——skill 共用工作台，
+                     后续以单文件 dist 发布）：server.js 预览+调参、aiq-client.js 协议客户端+CLI
 release/             发布版，独立 git 仓库（嵌套）；.gitignore 用锚定的 /release/ 排除
 mkrelease.sh         一键重建发布版
 diagram/             架构图（随发布拷入 release/diagram/）
@@ -32,7 +33,7 @@ node --check <脚本>.js
 # 板上验证（真实验证手段；板=ssh 别名, 连接真身在 ~/.ssh/config）
 ssh rk3588 'uname -r; ls /dev/media*; pgrep -af rkaiq_3A_server'
 ssh rk3588 'v4l2-ctl --list-devices'
-cd rk-isp-tune/scripts/webui/js && npm install   # 首次(sharp/ssh2)
+cd webui/js && npm install   # 首次(sharp/ssh2)
 node server.js                                    # web 预览+调参 http://localhost:8092(面板选板)
 node aiq-client.js --host rk3588 paths            # CLI 调参(ssh 别名直连)
 ```

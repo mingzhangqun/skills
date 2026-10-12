@@ -57,7 +57,7 @@ public/index.html   面板(连接/格式/档位/AE/AWB/NR/饱和度/快照/镜�
 ## 运行
 
 ```bash
-cd rk-isp-tune/scripts/webui/js
+cd webui/js
 npm install                       # sharp(原生二进制) + ssh2
 node server.js [--port 8092] [--aiq-transport auto|unix|tcp]   # 连接走面板(ssh 别名/手输 IP)
 # 浏览器 http://localhost:8092

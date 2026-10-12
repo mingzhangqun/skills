@@ -15,8 +15,8 @@ description: >-
 
 | 场景 | 工具 |
 |---|---|
-| 看图 + 手动曝光（随时） | **web 控制台** `scripts/webui/js/server.js`（node，8092） |
-| 快速改参数（立即生效） | `scripts/webui/js/aiq-client.js`（CLI）或控制台滑块 |
+| 看图 + 手动曝光（随时） | **web 控制台** `webui/js/server.js`（仓库根，node，8092） |
+| 快速改参数（立即生效） | `webui/js/aiq-client.js`（CLI）或控制台滑块 |
 | 固化画质 / 按 ISO 精调 | IQ 文件静态调参（references/iq-params-map.md §5 流程） |
 
 ⚠ 前置：host 需要 node + `npm install`（js/ 目录，依赖 ssh2/sharp）。
@@ -24,7 +24,7 @@ description: >-
 ## 1. Web 控制台（预览 + 调参一体，node）
 
 ```bash
-cd scripts/webui/js && npm install        # 首次
+cd webui/js && npm install        # 首次
 node server.js                             # 浏览器 http://localhost:8092(面板选板连接)
 ```
 
@@ -42,7 +42,7 @@ node server.js                             # 浏览器 http://localhost:8092(面
 ## 2. CLI 实时调参（脚本化/远程）
 
 ```bash
-cd scripts/webui/js
+cd webui/js
 node aiq-client.js --host rk3588 panel awb.mode manual
 node aiq-client.js --host rk3588 panel awb.gainB 300        # ×256 口径
 node aiq-client.js --host rk3588 panel ccm.saturation 128   # 128=中性
