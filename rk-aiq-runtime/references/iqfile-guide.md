@@ -30,11 +30,9 @@
 ## 4. 更新板上 IQ 文件的正确姿势
 
 ```bash
-# 用脚本（内部: scp → /etc/iqfiles/ → 重启 3A server）
-scripts/iq-push.sh <board> /path/to/imx415_XXX_XXX.xml
-# 手动等价:
-scp imx415_XXX.xml <board>:/etc/iqfiles/
-ssh <别名> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start; sleep 1; dmesg | grep -iE "iq|rkaiq" | tail -10'
+scp imx415_XXX.xml <别名>:/etc/iqfiles/
+ssh <别名> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start; sleep 1'   # systemd 镜像: systemctl restart rkaiq_3A
+ssh <别名> 'pgrep -af rkaiq_3A_server && dmesg | grep -iE "iq|rkaiq" | tail -10'   # 起来没+匹配日志一起看
 ```
 
 注意：

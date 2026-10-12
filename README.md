@@ -27,6 +27,6 @@ done
 
 ```bash
 ssh <别名> 'uname -r; ls /dev/media*'                # 连通 + camera 栈在位
-rk-aiq-runtime/scripts/rkaiq-ctl.sh <别名> status
+ssh <别名> 'pgrep -af rkaiq_3A_server; ls /tmp/UNIX.domain*'   # 3A 状态
 cd rk-isp-tune/scripts/webui/js && node server.js    # web 预览+调参 http://localhost:8092
 ```

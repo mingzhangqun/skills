@@ -123,7 +123,7 @@ class AiqClient {
                            () => openTcp5543(conn));
     } catch (e) {
       throw new Error(`${e.message}。检查: ① rkaiq_3A_server 在跑 ② rkaiq_tool_server `
-        + (unixPath ? '在跑(占用 unix 互斥, 但 5543 不通?)' : '在跑且监听 5543(rkaiq-ctl.sh status, 见 rk-aiq-runtime skill)'));
+        + (unixPath ? '在跑(占用 unix 互斥, 但 5543 不通?)' : '在跑且监听 5543(排障见 rk-aiq-runtime skill)'));
     }
   }
 

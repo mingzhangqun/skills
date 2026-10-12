@@ -82,7 +82,7 @@ RAW 图 OK（阶段 7 过），ISP 不出图
 media-ctl 手动使能全链 + v4l2-ctl 直抓。**成功 = 内核/DTS/供电/sensor 全部无辜，问题在用户态（rkaiq/HAL/应用）**；失败 = 问题在下面的层。
 
 **前置：停 3A server**（`S40rkaiq_3A` 开机自启，别默认它没跑）：
-`ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'`（或 rk-aiq-runtime 的 `rkaiq-ctl.sh stop`）。
+`ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'`。
 它跑着会抢手动 link/subdev 格式配置（sensor 模式切换必须重启 3A 即是实证），新 sensor 无 IQ 文件时还可能半配置挂死 pipeline，dmesg 亦被其噪声刷屏（§6 清单全是它打的）。tool server 单向依赖 3A（domain socket），顺手一起停。
 
 3A/tool server 全程开关时点（"何时该停、何时该起"总表）：

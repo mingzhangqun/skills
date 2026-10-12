@@ -69,7 +69,7 @@ ssh <别名> 'cat /proc/interrupts | grep -iE "cif|csi"'   # 记下基线
 **前置：先停 3A server**（`S40rkaiq_3A` 开机自启，别默认它没跑）——它持有 media pipeline，
 手动 link/格式配置会和它打架（sensor 模式切换必须重启 3A 即是实证），dmesg 也被其探测噪声刷屏：
 ```bash
-ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'   # 或 rk-aiq-runtime 的 rkaiq-ctl.sh stop
+ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'
 # 手动使能链路后直抓（判定性实验——绕过所有用户态）
 ssh <别名> 'media-ctl -d /dev/media0 --links "sensor:0->csi2:0[1],..."; \
   v4l2-ctl -d /dev/videoX --set-fmt-video=width=W,height=H,pixelformat=XXXX; \
@@ -85,7 +85,7 @@ ssh <别名> 'media-ctl -d /dev/media0 --links "sensor:0->csi2:0[1],..."; \
 ### 阶段 8 — ISP 出图（3A server + NV12）
 sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 - 确认 `/etc/iqfiles/` 有匹配 sensor 的 IQ 文件（无则先拷一个近似型号的顶上，详见 rk-aiq-runtime skill）
-- `ssh <别名> '/etc/init.d/S40rkaiq_3A start'`（或 rk-aiq-runtime skill 的 rkaiq-ctl.sh）
+- `ssh <别名> '/etc/init.d/S40rkaiq_3A start'`（systemd 镜像：`systemctl start rkaiq_3A`）
 - 从 rkisp mainpath 节点抓 NV12，或直接用 **rk-isp-tune skill 的 web 控制台**实时看图（推荐——阶段 7~8 之间反复用它确认图像质量）
 
 ## 2. 何时读哪个 reference

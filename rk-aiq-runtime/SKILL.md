@@ -28,16 +28,14 @@ description: >-
 - **tool server** = 独立进程：TCP 5543（PC 调参工具用）↔ UNIX domain `/tmp/UNIX.domain0`（转发给 3A server 里的 rkaiq core）。**先起 3A server 再起 tool server**（连不上 domain socket 只是打条日志，不退出）。
 - Android 上**没有** 3A server——rkaiq 全量编成 librkaiq.so 链进 camera HAL provider 进程（本 skill 不适用 Android，见 references/troubleshooting.md §Android 差异）。
 
-## 1. 常用操作（scripts/rkaiq-ctl.sh 封装了以下全部）
+## 1. 常用操作
 
 ```bash
-ssh <别名> '/etc/init.d/S40rkaiq_3A start'    # 启动（start-stop-daemon 后台 + logger -t rkaiq_3A）
-ssh <别名> 'killall rkaiq_3A_server'          # 停止
+ssh <别名> '/etc/init.d/S40rkaiq_3A start'    # 启动（buildroot 镜像；systemd 镜像用 systemctl start rkaiq_3A）
+ssh <别名> 'killall rkaiq_3A_server'          # 停止（systemd 镜像会自动拉起, 停服务用 systemctl stop rkaiq_3A）
 ssh <别名> 'pgrep -af rkaiq_3A_server'        # 状态
 ssh <别名> 'dmesg | grep rkaiq | tail -30'    # 日志（stdout 全部进 syslog）
 ```
-
-快捷：`scripts/rkaiq-ctl.sh <board> status|start|stop|iq|log [N行]`。
 
 **关键行为**：3A server 起来后**不会自己开流**——ISP 在应用打开 mainpath video 节点时才真正启动。所以"3A server 在跑但抓不到图"要先确认有人在开流（v4l2-ctl / rkisp_demo / web 控制台）。
 
@@ -64,7 +62,7 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 - `ispXX` 目录按芯片：RK3588=**isp3x**（ISP30），RK3576=**isp39**，RK356x=isp21，RV1126B=isp35。
 - **文件名三段必须与 DTS 四件套精确对应**（camera-module-name/lens-name 改了 DTS 就得改文件名）。
 - ISP 代际错配 = 崩溃级故障：**isp39 的 json 给 ISP30 的板 → rkaiq init 段 null → SIGSEGV**（tombstone 栈在 CacAlgoAdaptor::Config）。无匹配文件时 rkaiq 有兜底默认（Warning 日志可见）。
-- 更新板上 IQ：`scripts/iq-push.sh <board> <iq文件>`（scp 到 /etc/iqfiles/ + 重启 3A server）。
+- 更新板上 IQ：scp 到 /etc/iqfiles/ + 重启 3A（完整序列见 references/iqfile-guide.md §4）。
 - host 侧验证/转换 IQ 文件：`rkisp_parser_demo`（buildroot HOST_DIR/bin/rkisp_parser，源码 `rkaiq_tool_server/rkisp_parser_demo/`）。
 
 ## 4. 何时读哪个 reference

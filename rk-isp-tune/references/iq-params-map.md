@@ -54,5 +54,5 @@
 2. `scp <别名>:/etc/iqfiles/<file> .` 拉到本地
 3. 改段（模块/ISO 段/值）
 4. `rkisp_parser <file>` 校验
-5. `scripts/../../rk-aiq-runtime/scripts/iq-push.sh 板 <file>` 推回+重启
+5. 推回+重启（见 ../rk-aiq-runtime/references/iqfile-guide.md §4）
 6. web 控制台看效果（预览+快照量化：拉普拉斯均值=清晰度、亮度均值=曝光）
