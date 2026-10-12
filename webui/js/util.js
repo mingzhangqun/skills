@@ -4,7 +4,7 @@ const { Client } = require('ssh2');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, execFile } = require('child_process');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -64,4 +64,28 @@ function execOnce(conn, cmd, timeoutMs = 5000) {
   });
 }
 
-module.exports = { sleep, connectBoard, connectDirect, execOnce, resolveAlias };
+module.exports = { sleep, connectBoard, connectDirect, execOnce, resolveAlias, sshHosts, sshHostsAlive };
+
+// ---- ~/.ssh/config 主机清单(面板下拉数据源; 排除通配) ----
+// sshHostsAlive 只留实测可连的: BatchMode 无密码握手探活(与面板连接路径同为密钥认证
+// ——要密码的主机本来也连不上), 并行探测, 总耗时 ≈ 最慢死主机的 ConnectTimeout(~3s)。
+function sshHosts() {
+  const out = [];
+  try {
+    const txt = fs.readFileSync(path.join(os.homedir(), '.ssh', 'config'), 'utf8');
+    for (const ln of txt.split('\n')) {
+      const m = ln.match(/^\s*Host\s+(.+)$/i);
+      if (!m) continue;
+      for (const h of m[1].split(/\s+/))
+        if (!/[*?]/.test(h)) out.push(h);
+    }
+  } catch {}
+  return [...new Set(out)].sort();
+}
+function sshHostsAlive() {
+  const probe = (h) => new Promise(res => execFile('ssh',
+    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', h, 'true'],
+    { timeout: 6000 }, e => res(!e)));
+  const hosts = sshHosts();
+  return Promise.all(hosts.map(probe)).then(alive => hosts.filter((_, i) => alive[i]));
+}

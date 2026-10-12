@@ -115,15 +115,15 @@ class AiqClient {
       if (unixPath && tool)
         throw new Error('rkaiq_tool_server is running and holds the 3A unix socket (single-client mutex, '
           + 'direct writes would be silently dropped): systemctl stop rkaiq-tool (or disable --now), or use tcp transport');
-      throw new Error('板上没有 /tmp/UNIX.domain* —— rkaiq_3A_server 没跑? (rk-aiq-runtime skill)');
+      throw new Error('no /tmp/UNIX.domain* on board — rkaiq_3A_server not running? (see rk-isp-tune skill)');
     }
     try {   // auto 兜底 / 显式 tcp
       const chan = await openTcp5543(conn);
-      return new AiqClient(conn, 'tcp', 'tcp 5543 (经 rkaiq_tool_server)',
+      return new AiqClient(conn, 'tcp', 'tcp 5543 (via rkaiq_tool_server)',
                            () => openTcp5543(conn));
     } catch (e) {
-      throw new Error(`${e.message}。检查: ① rkaiq_3A_server 在跑 ② rkaiq_tool_server `
-        + (unixPath ? '在跑(占用 unix 互斥, 但 5543 不通?)' : '在跑且监听 5543(排障见 rk-aiq-runtime skill)'));
+      throw new Error(`${e.message}. Check: (1) rkaiq_3A_server running, (2) rkaiq_tool_server `
+        + (unixPath ? 'running (holds unix mutex, but 5543 unreachable?)' : 'running and listening on 5543 (see rk-isp-tune skill)'));
     }
   }
 
@@ -172,7 +172,7 @@ class AiqClient {
       try { await this._write(buf); return true; }
       catch (e) {
         if (this._chan) { try { this._chan.destroy(); } catch {} this._chan = null; }
-        if (i === 1) throw new Error(`写失败(${path}): ${e.message}`);
+        if (i === 1) throw new Error(`write failed (${path}): ${e.message}`);
       }
     }
   }
@@ -181,7 +181,7 @@ class AiqClient {
   _recvPacket(timeoutMs) {
     return new Promise((resolve, reject) => {
       let buf = this._buf || Buffer.alloc(0); this._buf = null;
-      const t = setTimeout(() => { cleanup(); reject(new Error('读超时')); }, timeoutMs);
+      const t = setTimeout(() => { cleanup(); reject(new Error('read timeout')); }, timeoutMs);
       const onData = (chunk) => {
         buf = Buffer.concat([buf, chunk]);
         const i = buf.indexOf(MAGIC);
@@ -196,7 +196,7 @@ class AiqClient {
         }
         if (buf.length > 4 << 20) buf = buf.subarray(-65536);  // 环形保险(python 同款)
       };
-      const onEnd = () => { cleanup(); reject(new Error('连接被关闭(3A/tool server 退出?)')); };
+      const onEnd = () => { cleanup(); reject(new Error('connection closed (3A/tool server exited?)')); };
       const cleanup = () => {
         clearTimeout(t);
         this._chan?.removeListener('data', onData);
@@ -213,8 +213,8 @@ class AiqClient {
   //   (2026-09-28, journalctl core-dump 时间点与读命令对齐), 默认拒绝。
   async get(path, { force = false, timeout = 3000 } = {}) {
     if (!force)
-      throw new Error('uapi READ 已禁用: 实测会把 rkaiq_3A_server 打成 SEGV; '
-        + '确要读用 force(会崩 3A server)');
+      throw new Error('uapi READ disabled: crashes rkaiq_3A_server (SEGV, verified on board); '
+        + 'use force if you really must (it WILL crash the 3A server)');
     if (!path.startsWith('/uapi/0/')) path = `/uapi/0/${path.replace(/^\//, '')}`;
     await this._ensureChan();
     const payload = JSON.stringify({ op: 'replace', path, value: '' });  // 读的 value 可空
@@ -227,15 +227,15 @@ class AiqClient {
   async panelSet(key, value) {
     const km = KEYMAP[key];
     if (!km)
-      throw new Error(`未知面板键 ${key}; 可用: ${Object.keys(KEYMAP).sort().join(', ')}\n`
-        + '直接 uapi: aiq-client.js set <path> \'<json>\'');
+      throw new Error(`unknown panel key ${key}; available: ${Object.keys(KEYMAP).sort().join(', ')}\n`
+        + 'direct uapi: aiq-client.js set <path> \'<json>\'');
     return this.set(km[0], km[1](value));
   }
 
   // 面板初值。⚠ READ 会 SEGV 3A server(红线①)——不读板, 回静态提示(python 同款)。
   getParams() {
-    return { 'awb.mode': 'auto(未读)',
-             note: '读已禁用(READ 会崩 3A server); 滑块为纯写模式' };
+    return { 'awb.mode': 'auto (not read)',
+             note: 'reads disabled (READ crashes the 3A server); sliders are write-only' };
   }
 }
 
@@ -252,7 +252,7 @@ async function main() {
   const transport = flag('--transport', 'auto');
   const [cmd, ...rest] = argv;
   if (!host || !cmd || !['set', 'panel', 'paths', 'get'].includes(cmd)) {
-    console.error('用法: node aiq-client.js --host <ssh别名> [--transport auto|unix|tcp]'
+    console.error('usage: node aiq-client.js --host <ssh-alias> [--transport auto|unix|tcp]'
       + ' set <path> \'<json>\' | panel <key> <value> | paths | get [--force] <path>');
     process.exit(2);
   }

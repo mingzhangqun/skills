@@ -133,6 +133,37 @@ async function sensorEntityOf(conn, media) {
   return ent.trim() || null;
 }
 
+// 全量 video 节点清单 + 实时占用: fourcc 懒探测(结果写回 fmtsCache 供下次直取),
+// fuser 只读查打开者。注意 rkaiq_3A_server 常驻打开多个节点属 prepare 常态
+// (open≠streaming, 可共存); 真正的 EBUSY 冲突 = 节点上有"别家的 v4l2-ctl"。
+async function enumNodes(conn, devs, fmtsCache) {
+  for (const s of devs) for (const d of s.nodes) {
+    if (fmtsCache[d]) continue;
+    try { fmtsCache[d] = fourccList(await execOnce(conn,
+      `v4l2-ctl -d ${d} --list-formats 2>/dev/null`, 15000)); }
+    catch { fmtsCache[d] = []; }
+  }
+  let busyOut = '';
+  try { busyOut = await execOnce(conn,
+    'for d in /dev/video*; do p=$(fuser $d 2>/dev/null); [ -n "$p" ] && echo "$d $p"; done; true', 15000); } catch {}
+  const holders = {};
+  for (const ln of busyOut.split('\n').map(x => x.trim()).filter(Boolean)) {
+    const [d, ...pids] = ln.split(/\s+/);
+    if (d && pids.length) holders[d] = pids;
+  }
+  const pids = [...new Set(Object.values(holders).flat())];
+  let psOut = '';
+  if (pids.length) { try { psOut = await execOnce(conn,
+    `ps -o pid=,comm= -p ${pids.join(',')} 2>/dev/null; true`); } catch {} }
+  const cmdOf = {};
+  for (const ln of psOut.split('\n').map(x => x.trim()).filter(Boolean)) {
+    const mm = ln.match(/^(\d+)\s+(.*)$/); if (mm) cmdOf[mm[1]] = mm[2];
+  }
+  return devs.flatMap(s => s.nodes.map(d => ({
+    dev: d, group: s.name, fourccs: fmtsCache[d] || [],
+    holders: (holders[d] || []).map(p => ({ pid: p, cmd: cmdOf[p] || '?' })) })));
+}
+
 // sensor/VCM subdev 控件枚举(v4l2-ctl -L, 含菜单项): 直控面板数据源。
 // 可写 int → 滑块; 可写 menu(如 test_pattern) → 下拉; bool → 勾选; 只读 → 底部行。
 // 范围段可选: flags=grabbed 的 bool 行(如 flip)没有 min/max/step。
@@ -159,4 +190,4 @@ async function enumSubdevCtrls(conn, dev) {
 }
 
 module.exports = { enumVideoDevs, fourccList, probeMedia, cifMedia, probeFormats,
-                   ensureUnpacked, probeModes, sensorEntityOf, enumSubdevCtrls };
+                   ensureUnpacked, probeModes, sensorEntityOf, enumSubdevCtrls, enumNodes };

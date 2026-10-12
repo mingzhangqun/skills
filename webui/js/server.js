@@ -9,12 +9,12 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { connectBoard, connectDirect, execOnce, sleep } = require('./util');
+const { connectBoard, connectDirect, execOnce, sleep, sshHostsAlive } = require('./util');
 const { rg10uHalf, nv12Half } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
-const { enumVideoDevs, fourccList, probeMedia, cifMedia, probeFormats,
-        ensureUnpacked, probeModes, sensorEntityOf, enumSubdevCtrls } = require('./media');
+const { enumVideoDevs, probeMedia, cifMedia, probeFormats,
+        ensureUnpacked, probeModes, sensorEntityOf, enumSubdevCtrls, enumNodes } = require('./media');
 const { AiqClient } = require('./aiq-client');
 const sharp = require('sharp');
 
@@ -22,6 +22,7 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);
 const AEC_SVC = arg('--aec-svc', 'rkaiq_3A');            // 3A systemd 服务名(手动曝光安全序列用)
 const AIQ_TRANSPORT = arg('--aiq-transport', 'auto');    // auto|unix|tcp, 语义见 aiq-client.js 头注
+const QUALITY = parseInt(arg('--quality', '70'));        // JPEG 质量(流循环外解析, 每帧 parseInt 无谓)
 
 class Hub {                       // 最新帧枢纽(对标 python StreamHub 的 latest 语义)
   constructor() { this.jpeg = null; this.stats = { fps: 0, frames: 0, t0: Date.now(), last: 0 }; }
@@ -101,6 +102,11 @@ async function preflight() {
       + ` — full-res streaming risks DDR panic; switch mode down first`);
   }
 }
+
+// 超在线统计安全档判定(DDR readback panic 红线): /api/modes 标记与 /api/mode 守卫
+// 必须同一来源——此前 risk 只在 /api/modes 响应里算, /api/mode 读 session.modes 原始项
+// 的 m.risk 恒 undefined → 守卫成死代码(2026-10-12 复查发现, 全幅档可无 force 直切)。
+const modeRisk = m => m.w > W || m.h > H;
 
 async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
   if (session.busy) throw Error('connect operation in progress');
@@ -196,7 +202,7 @@ function startStream() {
         }
       }
       session.hub.set(await sharp(out, { raw: { width: f.w >> 1, height: f.h >> 1, channels: 3 } })
-        .jpeg({ quality: parseInt(arg('--quality', '70')) }).toBuffer());
+        .jpeg({ quality: QUALITY }).toBuffer());
     }
   })().catch(e => slog(`[stream loop exit] ${e.message}`, 'err'));
 }
@@ -232,33 +238,6 @@ async function switchPhase(f) {
       slog(`[aiq] tuning channel ready: ${session.aiq.desc}`);
     } catch (e) { session.aiqErr = e.message; slog(`[aiq] tuning unavailable (preview unaffected): ${e.message}`, 'warn'); }
   }
-}
-
-// ~/.ssh/config 主机清单(供面板下拉; 排除通配), 只留实测可连的:
-// BatchMode 无密码握手探活(与面板连接路径同为密钥认证——要密码的主机本来也连不上),
-// 并行探测, 总耗时 ≈ 最慢死主机的 ConnectTimeout(~3s)。
-const { execFile } = require('child_process');
-async function sshHostsAlive() {
-  const probe = (h) => new Promise(res => execFile('ssh',
-    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', h, 'true'],
-    { timeout: 6000 }, e => res(!e)));
-  const hosts = sshHosts();
-  const alive = await Promise.all(hosts.map(probe));
-  return hosts.filter((_, i) => alive[i]);
-}
-// ~/.ssh/config 原始清单(sshHostsAlive 的探活前集合)
-function sshHosts() {
-  const out = [];
-  try {
-    const txt = fs.readFileSync(path.join(os.homedir(), '.ssh', 'config'), 'utf8');
-    for (const ln of txt.split('\n')) {
-      const m = ln.match(/^\s*Host\s+(.+)$/i);
-      if (!m) continue;
-      for (const h of m[1].split(/\s+/))
-        if (!/[*?]/.test(h)) out.push(h);
-    }
-  } catch {}
-  return [...new Set(out)].sort();
 }
 
 // ---- HTTP ----
@@ -305,7 +284,7 @@ const srv = http.createServer((req, res) => {
   if (u.pathname === '/api/modes') {
     if (!session.conn) return json({ error: 'not connected' }, 503);
     return json({ sensor: session.sensorEntity,
-                  modes: session.modes.map(m => ({ ...m, risk: m.w > W || m.h > H })),  // 超安全档=DDR readback panic 红线
+                  modes: session.modes.map(m => ({ ...m, risk: modeRisk(m) })),
                   formats: session.formats });
   }
   // 全量 video 节点清单 + 实时占用(holder): fourcc 懒探测缓存(首查 ~2s), fuser 只读查打开者。
@@ -314,33 +293,8 @@ const srv = http.createServer((req, res) => {
   if (u.pathname === '/api/nodes') {
     if (!session.conn) return json({ error: 'not connected' }, 503);
     return (async () => {
-      if (!session.nodeFmts) {
-        session.nodeFmts = {};
-        for (const s of session.devs) for (const d of s.nodes) {
-          try { session.nodeFmts[d] = fourccList(await execOnce(session.conn,
-            `v4l2-ctl -d ${d} --list-formats 2>/dev/null`, 15000)); }
-          catch { session.nodeFmts[d] = []; }
-        }
-      }
-      let busyOut = '';
-      try { busyOut = await execOnce(session.conn,
-        'for d in /dev/video*; do p=$(fuser $d 2>/dev/null); [ -n "$p" ] && echo "$d $p"; done; true', 15000); } catch {}
-      const holders = {};
-      for (const ln of busyOut.split('\n').map(s => s.trim()).filter(Boolean)) {
-        const [d, ...pids] = ln.split(/\s+/);
-        if (d && pids.length) holders[d] = pids;
-      }
-      const pids = [...new Set(Object.values(holders).flat())];
-      let psOut = '';
-      if (pids.length) { try { psOut = await execOnce(session.conn,
-        `ps -o pid=,comm= -p ${pids.join(',')} 2>/dev/null; true`); } catch {} }
-      const cmdOf = {};
-      for (const ln of psOut.split('\n').map(s => s.trim()).filter(Boolean)) {
-        const m = ln.match(/^(\d+)\s+(.*)$/); if (m) cmdOf[m[1]] = m[2];
-      }
-      return json({ nodes: session.devs.flatMap(s => s.nodes.map(d => ({
-        dev: d, group: s.name, fourccs: session.nodeFmts[d] || [],
-        holders: (holders[d] || []).map(p => ({ pid: p, cmd: cmdOf[p] || '?' })) }))) });
+      session.nodeFmts = session.nodeFmts || {};          // fourcc 懒探测缓存(会话级)
+      return json({ nodes: await enumNodes(session.conn, session.devs, session.nodeFmts) });
     })();
   }
   // 阶段切换: raw=bringup(3A 停+sensor 直控) / isp=tuning(3A 起+aiq 通道)。
@@ -372,7 +326,7 @@ const srv = http.createServer((req, res) => {
         if (!session.conn || !session.sensorEntity) return json({ error: 'not connected' }, 503);
         if (!m) return json({ error: `unknown mode ${req2.size}` }, 400);
         if (m.size === session.modeSize) return json({ ok: true, note: 'already current mode' });
-        if (m.risk && !req2.force)
+        if (modeRisk(m) && !req2.force)
           return json({ error: `${m.size} exceeds online-stats safe mode — DDR readback panic red line`
             + ` (same risk as python console --full-res, force required)` }, 403);
         session.notice = '';
