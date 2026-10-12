@@ -6,14 +6,17 @@
 ## 1. 链路
 
 ```
-PC/aiq_client.py ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.domain0──> 3A server 内 ipc_server
-                              （MessageForward: 原样转发，不解析不重封！）
+PC 客户端 ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.domain0──> 3A server 内 ipc_server
+          （MessageForward: 原样转发，不解析不重封！）
+
+PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A server 内 ipc_server   （§9 直连通道）
 ```
 
 关键结论（都在源码里钉死）：
 - **tool server 对调参 JSON 是纯透传**：`HandlerTCPMessage` 的 else 分支 → `MessageForward` → `g_domainTcpClient.Send(buffer, size)` 原字节转发。
 - `DoChangeAppMode()` 顶部 `return 0`（模式切换是死代码）——不存在"切 tuning 模式"前置动作。
 - **写（cmd_id=0）无回包**（`rkaiq_params_tuning` 的 WRITE 分支不 send）；**读（cmd_id=1）回一个同格式包**（`rkaiq_ipc_send`）。
+- **两条路线上 3A 看到的字节完全一致**（直连= 透传的上游），帧格式/雷区无差别。
 
 ## 2. TCP 包（PC → 5543，一次 send 一个包）
 
@@ -44,14 +47,15 @@ PC/aiq_client.py ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.do
 - 枚举值用**名字字符串**（`"OP_MANUAL"`、`"RK_AIQ_OP_MODE_MANUAL"`）；整数值（OP_MANUAL=1, RK_AIQ_OP_MODE_MANUAL=2）也常见，不生效就换。
 - 部分字段替换可用（JSON-PATCH 语义）；保险做法是 **get 全量 → 改字段 → set 回去**。
 
-## 4. uapi 路径表（94 条，`rk_aiq_user_api2_helper.cpp` 的 `__RKAIQUAPI_DESC_DEF`）
+## 4. uapi 路径表（`rk_aiq_user_api2_helper.cpp` 的 `__RKAIQUAPI_DESC_DEF`；linux6.1 树 94 条、linux6.12 树 121 条，以板子 SDK 现场提取为准）
 
 高频核心：
 
 | 路径 | 用途 | 关键字段（已核对） |
 |---|---|---|
-| `/uapi/0/ae_uapi/expsw_attr` | AE 总开关/模式/手动曝光增益 | `Enable`、`AecOpType`(RK_AIQ_OP_MODE_MANUAL=2)、`stManual.LinearAE.{ManualTimeEn,ManualGainEn,TimeValue(秒,f32),GainValue(倍数,1~4096),IspDGainValue}` |
-| `/uapi/0/ae_uapi/expinfo` / `queryExpInfo` | 当前曝光实况（读） | — |
+| `/uapi/0/ae_uapi/expsw_attr` | AE 总开关/模式/手动曝光增益 ⚠本板 SEGV 雷(§8) | `Enable`、`AecOpType`(RK_AIQ_OP_MODE_MANUAL=2)、`stManual.LinearAE.{ManualTimeEn,ManualGainEn,TimeValue(秒,f32),GainValue(倍数,1~4096),IspDGainValue}` |
+| `/uapi/0/ae_uapi/opmode` | AE 自动/手动模式切换 ⚠同上,协议层"可控"≠本板可写 | `opMode`(OP_AUTO/OP_MANUAL) |
+| `/uapi/0/ae_uapi/expinfo` / `queryExpInfo` | 当前曝光实况（读）⚠读=uapi READ 包,本板禁(见 SKILL 红线①) | — |
 | `/uapi/0/awb_uapi/mode` | AWB 模式 | `mode`("OP_AUTO"/"OP_MANUAL"/"OP_SEMI_AUTO") |
 | `/uapi/0/awb_uapi/wbgain` | 手动 WB 增益 | `rgain/grgain/gbgain/bgain` (f32, 0~8) |
 | `/uapi/0/cp_uapi/attr` | 色彩处理（饱和/对比/色相） | `stMan.sta.hw_cpT_{sat,contrast...}_adjStrg`（128=中性） |
@@ -62,8 +66,11 @@ PC/aiq_client.py ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.do
 | `/uapi/0/agamma_uapi/stManual` | Gamma 手动曲线 | — |
 | `/uapi/0/adrc_uapi/stManual`、`/uapi/0/adehaze_uapi/stManual` | DRC/去雾 | — |
 | `/uapi/0/af_uapi/attr` | AF | — |
+| `/uapi/0/system/work_mode` | 工作模式 NORMAL↔HDR（另有 `system/crop`、`system/scene`） | — |
+| `/uapi/0/module_ctl_uapi/info` | 各 ISP 算法模块**总开关表**（关 3DNR/锐化…的正规入口） | — |
+| `/uapi/0/measure_info/ae_hwstats` | 读硬件 AE 统计 | 读路径,按 uapi READ 风险对待 |
 
-其余模块路径模式统一：`/uapi/0/<模块>_uapi/{attr,info,mode,manual,stManual,Info}`——全表 94 条可用 `grep '__RKAIQUAPI_DESC_DEF' rkaiq/uAPI2/rk_aiq_user_api2_helper.cpp` 现场提取（不同 SDK 版本略有差异，以板子对应 SDK 为准）。
+其余模块路径模式统一：`/uapi/0/<模块>_uapi/{attr,info,mode,manual,stManual,Info}`——全表可用 `grep '__RKAIQUAPI_DESC_DEF' rkaiq/uAPI2/rk_aiq_user_api2_helper.cpp` 现场提取（不同 SDK 版本略有差异，以板子对应 SDK 为准）。
 
 ## 5. 单位换算（三个口径别搞混）
 
@@ -75,9 +82,14 @@ PC/aiq_client.py ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.do
 
 ## 6. 客户端实现注意
 
-- 板在 office LAN 后 → 用 ssh 隧道（`ssh -N -L 45543:127.0.0.1:5543 <板连接>`）后连本地口；`aiq_client.py` 已内置。
+- 板在 office LAN 后 → 两条路都经 ssh：tcp 通道用 forwardOut 到板 127.0.0.1:5543（等价 `ssh -N -L 45543:127.0.0.1:5543`），unix 通道用 ssh2 `openssh_forwardOutStreamLocal`（等价 `ssh -N -L 45543:/tmp/UNIX.domain0`，sshd≥6.7）；`aiq-client.js` 已内置。
 - 写后验证靠 get（写无回包）。读超时 3s 合理（3A server 没跑时 tool server 转发失败直接关连接 → 连接错误）。
-- 抓 raw / 传文件等命令走 `TAG_*` RKID 分支（`ISP_ON` 在线抓图、`SendFile`、`I2CFUNC` i2c 读写等）——协议在 `rkaiq_online_protocol.cpp`（4.8k 行），v1 客户端未实现，需要时按同一方法逆向。
+- TCP 入站按帧头 8B `RKID` 字段路由（`HandlerTCPMessage`, rkaiq_protocol.cpp:1681）：
+  `"ISP_ON"`(TAG_OL_PC_TO_DEVICE, online_protocol.h:12) → **在线协议通道**（HandlerOnLineMessage 大 switch, online_protocol.cpp ~4640：`CMD_TYPE_JSON_WRITE/READ`(0x10/0x11)、`CAPTURE`(0x02) 在线抓 YUV/RAW、`STATUS`(0x80) 状态/RTSP 起停）；`"ISP_OFF"`(TAG_PC_TO_DEVICE) → RAW 抓图通道；`SendFile`(IQ 落盘 /etc/iqfiles/)/`OffRAW`(离线回灌)/`GetAWBp`/`J2SFUNC`/`I2CFUNC`/`IGNORE` → 各专用 handler；**其余（含本协议 R,0xAA,0xFF,K 调参帧）→ MessageForward 纯转发给 3A**。v1 客户端未实现这些通道，需要时按同一方法逆向。
+  ⚠ 名字陷阱：`ISP_ON`/`ISP_OFF`（rkaiq_common.h:55/56）不是"开关 ISP"的命令——`ISP_ON` 有双重身份：入站=在线协议通道路由标签，出站=DoAnswer 应答帧头部魔数（`strncpy` 填入）。
+- 二进制透传 `CMD_TYPE_UAPI_SET/GET`（0x00/0x01）**已废弃**：执行体 `rkaiq_manager->IoCtrl()` 被 `#if 0` 注掉（online_protocol.cpp:497/521），收完参数直接丢弃。5543 上实际可用 = JSON 通道(0x10/0x11) + CAPTURE(0x02) + STATUS(0x80) + RKID 附加命令。
+- **"停 3A 引擎"没有 5543 命令**：引擎事件驱动被动跟随（应用 STREAMON → 驱动广播 STREAM_START → 3A 才跑）。想停 3A 算法只能停流或停/杀 3A server——server.js 的 /api/aec_mode 安全序列即此（停流→0.8s→systemctl 停 3A，绝不能流开着动 3A）。
+- 多相机时 tool_server 启动交互选 camIndex，被控对象是 `/tmp/UNIX.domainN` 对应的那路引擎（调参不生效先确认没调错相机）。
 - Android 上 domain socket 路径是 `/dev/socket/camera_tool%d`，且实测常年 Permission denied（噪声）。
 
 ## 7. 官方文档对照（Rockchip IQ Tools Guide v3.0.2，ISP33/39）
@@ -144,7 +156,41 @@ SET 请求 → 先内部 GET（arg_get 读当前参数 → j2s_struct_to_json du
 5. 新版源码（USE_NEWSTRUCT）有 algo_handle 判空等修补，**readback-then-set 设计未变**——
    升级 AIQ 版本不消除该风险面。
 
+**2026-10-12 devkit3588 实锤（不只理论）**：无 ISP 流的板子上 uapi SET 必崩——
+awb wbgain（108B 包）与 cp attr（135B 包）两次写均 `SocketServer::Recvieve` 收包后
+1-3s 内 `status=11/SEGV` core-dump；tcp（经 tool_server）与 unix（直连）两通道一致，
+rkcif RAW 流跑着也救不了（引擎等的是 ISP 图 media1 的 stream 事件，rkcif 直采不算）。
+机理即上文的 readback：ISP 流从未 STREAMON → algo ctx 未初始化 → GET 路径 NULL deref。
+systemd 2-3s 自动拉起，RAW 预览不受影响。**推论：uapi 调参只在 ISP 出图正常
+（mainpath/rkipc 真流）的板子上用；mainpath 零输出缺陷板（troubleshooting §6）
+的实时调参只剩 sensor 直写一条路。**
+
 源码位置备忘：`linux6.12-sdk/external/camera_engine_rkaiq/rkaiq/`——
 uAPI2/rk_aiq_user_api2_helper.{cpp,h}（分发/j2s）、uAPI2/rk_aiq_user_api2_ae.cpp（AE 入口，
 set 带 CHECK_USER_API_ENABLE/get 不带）、aiq_core/algo_handlers/RkAiqAeHandle.cpp（waitSignal/
 readback 深层）、ipc_server/command_process.cpp（旧二进制 RPC 路径，5543 JSON 不走它）。
+
+## 9. 直连 unix 通道（2026-10-12 增补，js/aiq-client.js 默认）
+
+跳过 tool_server，ssh 直达 3A 的 ipc socket。**帧格式与 5543 完全一致**（§1 透传结论），
+只是传输端点不同。板上实测一次通过（sshd `direct-streamlocal@openssh.com`）。
+
+**通道对比**：
+
+| | unix 直连 `/tmp/UNIX.domainN` | tcp 经 tool_server(5543) |
+|---|---|---|
+| 板上部署 | **零**（3A server 是引擎本体必然在跑） | 需部署/拉起 tool_server |
+| 3A 重启后 | 直接重连（新进程重建 socket 文件） | tool_server 只在启动时连一次 unix 且无重连逻辑（`rkaiq_tool_server.cpp` Setup 无重试）→ **僵尸转发**，写"成功"实丢，必须重启 tool_server |
+| 独家能力 | 无 | CAPTURE 在线抓 YUV/RAW、SendFile 推 IQ、OffRAW 回灌、GetAWBp、I2CFUNC、STATUS/RTSP（§6 在线协议通道）；官方 IQ Tools/redmine FAE 支持基线 |
+| 多相机 | 自选 socket 文件（N=camid，非 sensor 序号） | 启动交互选 index |
+
+**互斥（源码钉死）**：3A 侧 `SocketServer::Accepted()`（socket_server.cpp:378-401）是
+`accept → Recvieve() 阻塞服务 → close` 的**单客户端串行**模型（listen backlog 5）。
+tool_server 连着时直连会挂进 backlog"假成功"——connect 正常、写不报错、**全部静默丢**。
+直连前必须 pgrep 确认 tool_server 没跑（aiq-client.js 已内置；注意 pgrep -f 的
+`[r]kaiq_tool_server` 括号技巧防自匹配）。反向同理：直连连着时 tool_server 连不上。
+
+socket 命名版本兼容（tool_server.cpp:542-555 同款逻辑）：`/tmp/UNIX.domain`（老）→
+`/tmp/UNIX.domain0`（单摄）→ `/tmp/UNIX.domainN`（多摄取最小 N）；Android 是
+`/dev/socket/camera_toolN` 且实测常年 Permission denied。`tool_mode_set` 只是
+accept/close 翻的 flag（socket_server.cpp:390/398），无行为门控，两路等价。

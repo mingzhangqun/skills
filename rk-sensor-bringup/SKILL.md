@@ -67,7 +67,10 @@ rsh <板> 'cat /proc/interrupts | grep -iE "cif|csi"'   # 记下基线
 → 排障树、常见报错速查、噪声日志清单读 `references/pipeline-debug.md`
 
 ### 阶段 7 — RAW 出图（验证 sensor 真在出数据）
+**前置：先停 3A server**（`S40rkaiq_3A` 开机自启，别默认它没跑）——它持有 media pipeline，
+手动 link/格式配置会和它打架（sensor 模式切换必须重启 3A 即是实证），dmesg 也被其探测噪声刷屏：
 ```bash
+rsh <板> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'   # 或 rk-aiq-runtime 的 rkaiq-ctl.sh stop
 # 手动使能链路后直抓（判定性实验——绕过所有用户态）
 rsh <板> 'media-ctl -d /dev/media0 --links "sensor:0->csi2:0[1],..."; \
   v4l2-ctl -d /dev/videoX --set-fmt-video=width=W,height=H,pixelformat=XXXX; \
@@ -76,6 +79,8 @@ rscp_from <板> /tmp/cap.raw /tmp/cap.raw
 scripts/raw2png.sh /tmp/cap.raw W H <bayer 序列> 10    # host 侧转 png 人眼确认
 ```
 帧中断计数应随抓取上涨；RAW 图有真实场景梯度 = sensor/MIPI/驱动全通。
+停 3A 后无 AE，sensor 曝光是驱动默认值——RAW 全黑/全白不一定是故障，手动直写再抓
+（sensor 直写是安全红线内唯一手动曝光路径）：`rsh <板> 'v4l2-ctl -d /dev/v4l-subdevX -c exposure=1000,analogue_gain=4096'`
 
 ### 阶段 8 — ISP 出图（3A server + NV12）
 sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：

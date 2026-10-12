@@ -2,13 +2,14 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>RK ISP 预览 (JS)</title>
+<title>RK Camera</title>
 <style>
   body { margin: 0; background: #14161a; color: #d7dce3;
          font: 14px/1.5 "Segoe UI", "Noto Sans CJK SC", sans-serif;
-         display: flex; min-height: 100vh; }
-  #panel { width: 240px; background: #1b1e24; border-right: 1px solid #2e333d;
-           padding: 14px; flex-shrink: 0; }
+         display: flex; height: 100vh; overflow: hidden; }  /* 钉死一屏, 页面级滚动条不出现 */
+  #panel { width: 300px; background: #1b1e24; border-right: 1px solid #2e333d;
+           padding: 14px; flex-shrink: 0;
+           height: 100vh; box-sizing: border-box; overflow-y: auto; }  /* 内容超高→面板内滚 */
   #panel h2 { font-size: 15px; margin: 4px 0 10px; color: #e6e9ee; }
   #panel select, #panel input { width: 100%; background: #14161a; color: #d7dce3;
            border: 1px solid #2e333d; border-radius: 4px; padding: 5px 6px;
@@ -24,35 +25,148 @@
   #devinfo { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
              font: 12px/1.7 "JetBrains Mono", monospace; color: #8b93a0; display: none; }
   #devinfo .t { color: #e6e9ee; font-size: 12.5px; }
-  #fmtbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
-            display: none; }
-  #fmtbox select { margin-bottom: 6px; }
+  #connbox { padding: 8px; border: 1px solid #2e333d; border-radius: 6px; }  /* 首框, 无 margin-top */
+  #fmtbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px; }
+           /* 常驻可见: 未连接禁用态, 不再等连接完才弹出 */
+  #fmtRadios { display: flex; gap: 10px; align-items: center; flex: 1; min-width: 0; }
+  #fmtbox label.radio { display: flex; align-items: center; gap: 4px; font-size: 13px;
+                        cursor: pointer; color: #d7dce3; margin-bottom: 0; }
+  #fmtbox input[type=radio] { width: auto; margin-bottom: 0; accent-color: #2a4a75; }
+  #fmtbox .chkrow { gap: 4px; }             /* 两个勾选项同行平分 */
   #fmtcur { font: 11px/1.5 "JetBrains Mono", monospace; color: #8b93a0; }
-  #preview { flex: 1; padding: 16px; display: flex; flex-direction: column; align-items: center; }
-  img { max-width: 100%; max-height: calc(100vh - 64px);
-        border: 1px solid #2e333d; border-radius: 6px; background: #000; }
-  img.off { opacity: .25; }
+  /* ---- 调参面板 ---- */
+  #tunebox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
+             display: none; }
+  #tunebox h4 { font-size: 12px; margin: 10px 0 4px; color: #9fb0c8;
+                text-transform: uppercase; letter-spacing: .5px; }
+  #tunebox h4#sensTitle { text-transform: none; letter-spacing: 0; }  /* 含 dev 路径, 不强制大写 */
+  #focusbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
+              display: none; }                       /* 对焦马达独立框(VCM 有才显示) */
+  #aiqstate { font-size: 11.5px; color: #8b93a0; word-break: break-all; }
+  #aiqstate .ok { color: #6ecf7e; } #aiqstate .bad { color: #e07070; }
+  #connbox .row { display: flex; gap: 6px; }
+  #connbox .row select { flex: 1; min-width: 0; margin-bottom: 0; }
+  #connbox .row button { width: auto; flex: 0 0 auto; margin-top: 0; }  /* 连接按钮: 内容宽 */
+  #fmtbox .row, #tunebox .row { display: flex; gap: 6px; margin-top: 8px; }
+  #tunebox .row button { width: auto; flex: 1; margin-top: 0; }
+  #fmtbox .row button { width: auto; flex: 0 0 auto; margin-top: 0; }   /* 快照: 内容宽 */
+  #tunebox button.warn { background: #75402a; } #tunebox button.warn:hover { background: #93513a; }
+  .ctl { margin: 7px 0; }
+  #sensCtrls .subgroup { margin: 4px 0 8px 12px; padding-left: 8px;
+                         border-left: 2px solid #2e333d; }   /* Test Pattern 的 Solid Color 子组 */
+  .ctl label { display: flex; justify-content: space-between; font-size: 12px; color: #aab3bf; }
+  .ctl label .v { color: #6fb3ff; font-family: "JetBrains Mono", monospace; }
+  #tunebox input[type=range], #focusbox input[type=range] { border: 0; padding: 0; margin-bottom: 0;
+                               background: none; accent-color: #2a4a75; }  /* 抵消 #panel input 的 padding/border, 否则 100%+14px 溢出 */
+  .ctl input[type=range] { width: 100%; }
+  .ctl input[type=range]:disabled { opacity: .4; }
+  #fmtbox input[type=checkbox], #tunebox input[type=checkbox], #focusbox input[type=checkbox] { width: auto; margin-bottom: 0; }
+  #tunebar { font-size: 11px; color: #8b93a0; min-height: 14px; word-break: break-all;
+                     margin: 3px 0; }
+  #fmtbox .note, #tunebox .note, #focusbox .note { font-size: 10.5px; color: #64748b; margin: 4px 0 0; }
+  #fmtbox label.chk, #tunebox label.chk, #focusbox label.chk { display: flex; align-items: center; gap: 5px; font-size: 12px;
+                       color: #aab3bf; cursor: pointer; margin-top: 5px; }
+  #img.mirror { transform: scaleX(-1); }
+  #img.flip { transform: scaleY(-1); }
+  #img.mirror.flip { transform: scale(-1, -1); }
+  #preview { flex: 1; height: 100vh; box-sizing: border-box; padding: 16px;
+             display: flex; flex-direction: column;
+             align-items: center; min-width: 0; }
+  #imgbox { position: relative; background: #000; border: 1px solid #2e333d; border-radius: 6px;
+            aspect-ratio: 16/9; width: min(960px, 100%); flex-shrink: 0;
+            max-height: calc(100vh - 220px); overflow: hidden; }
+  #imgbox img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #imgbox.off img { visibility: hidden; }              /* 无图: 黑框占位, 保持画幅 */
+  #imgbox.off::after { content: '未连接'; position: absolute; inset: 0;
+            display: flex; align-items: center; justify-content: center;
+            color: #2e333d; font-size: 20px; letter-spacing: 4px; }
+  #logbar { width: 96%; display: flex; justify-content: flex-end; margin-top: 10px; }
+  #logbar button { width: auto; margin: 0; padding: 2px 10px; font-size: 11px; opacity: .75; }
+  #logbox { flex: 1; width: 96%; min-height: 0; margin-top: 3px;
+            background: #101216; border: 1px solid #2e333d; border-radius: 6px;
+            overflow-y: auto; padding: 6px 10px;
+            font: 11px/1.6 "JetBrains Mono", monospace; color: #8b93a0;
+            white-space: pre-wrap; word-break: break-all; }
+  #logbox .err { color: #e07070; }
+  #logbox .warn { color: #fbbf24; }
 </style>
 </head>
 <body>
 <div id="panel">
-  <h2>Connection</h2>
-  <select id="hostSel" onchange="selChanged()"></select>
-  <div id="manual">
-    <input id="mHost" placeholder="IP / 主机名">
-    <input id="mUser" placeholder="用户名 (root)">
-    <input id="mPass" type="password" placeholder="密码">
+  <div id="connbox">
+    <h2>Connection</h2>
+    <div class="row">
+      <select id="hostSel" onchange="selChanged()"></select>
+      <button id="btnConn" onclick="toggleConn()">连接</button>
+    </div>
+    <div id="manual">
+      <input id="mHost" placeholder="IP / 主机名">
+      <input id="mUser" placeholder="用户名 (root)">
+      <input id="mPass" type="password" placeholder="密码">
+    </div>
+    <div id="connmsg"></div>
+    <div id="devinfo"></div>
   </div>
-  <button id="btnConn" onclick="toggleConn()">连接</button>
-  <div id="connmsg"></div>
-  <div id="devinfo"></div>
   <div id="fmtbox">
-    <select id="fmtSel" onchange="setFmt()" disabled></select>
+    <h2>Preview</h2>
+    <div class="row">
+      <div id="fmtRadios"></div>
+      <button id="btnSnap" onclick="snapshot()" disabled>📷 快照</button>
+    </div>
     <div id="fmtcur">—</div>
+    <div class="row chkrow">
+      <label class="chk"><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ 水平镜像</label>
+      <label class="chk"><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ 垂直翻转</label>
+    </div>
+    <div class="note">镜像/翻转仅显示层；快照保存原始方向。</div>
+  </div>
+  <div id="tunebox">
+    <div id="sensorbox" style="display:none">
+      <h4 id="sensTitle">Sensor</h4>
+      <div id="sensCtrls"><div class="note">Loading controls…</div></div>
+    </div>
+    <div id="ispbox" style="display:none">
+      <div id="aiqstate">调参通道: …</div>
+    <h4>AWB 白平衡</h4>
+    <div class="row">
+      <button onclick="setP('awb.mode','auto')">Auto</button>
+      <button onclick="setP('awb.mode','manual')">Manual</button>
+    </div>
+    <div class="ctl"><label>R 增益<span class="v" id="v-awb-gainR">1.00</span></label>
+      <input type="range" id="r-awb-gainR" min="100" max="800" value="256"
+             oninput="thset('awb.gainR', this.value, v=>(v/256).toFixed(2))"></div>
+    <div class="ctl"><label>B 增益<span class="v" id="v-awb-gainB">1.00</span></label>
+      <input type="range" id="r-awb-gainB" min="100" max="800" value="256"
+             oninput="thset('awb.gainB', this.value, v=>(v/256).toFixed(2))"></div>
+    <h4>NR / 锐化 / 饱和度</h4>
+    <div class="ctl" title="v1: 仅切手动模式, 值暂不生效(结构体字段随 ISP 版本变)"><label>2D 降噪<span class="v" id="v-nr-strength2d">50</span></label>
+      <input type="range" id="r-nr-strength2d" min="0" max="100" value="50"
+             oninput="thset('nr.strength2d', this.value)"></div>
+    <div class="ctl" title="v1: 仅切手动模式, 值暂不生效"><label>3D 降噪<span class="v" id="v-nr-strength3d">50</span></label>
+      <input type="range" id="r-nr-strength3d" min="0" max="100" value="50"
+             oninput="thset('nr.strength3d', this.value)"></div>
+    <div class="ctl" title="v1: 仅切手动模式, 值暂不生效"><label>锐化<span class="v" id="v-sharp-strength">50</span></label>
+      <input type="range" id="r-sharp-strength" min="0" max="100" value="50"
+             oninput="thset('sharp.strength', this.value)"></div>
+    <div class="ctl" title="128=中性"><label>饱和度<span class="v" id="v-ccm-saturation">128</span></label>
+      <input type="range" id="r-ccm-saturation" min="0" max="200" value="128"
+             oninput="thset('ccm.saturation', this.value)"></div>
+    <div id="tunebar"></div>
+    <div class="note">AEC 由 3A 自动（手动曝光在 raw 阶段）；滑块为纯写模式（uapi 读已禁——READ 会崩
+      3A server），键→uapi 映射见 tool-server-protocol.md。</div>
+    </div>
+  </div>
+  <div id="focusbox">                        <!-- 对焦马达独立框(有 VCM 才显示) -->
+    <h2 id="focTitle">Focus</h2>
+    <div id="focCtrls"></div>
   </div>
 </div>
 <div id="preview">
-  <img id="img" class="off" src="/stream" alt="camera preview">
+  <div id="imgbox" class="off">
+    <img id="img" src="/stream" alt="camera preview">
+  </div>
+  <div id="logbar"><button onclick="clearLog()">✕ 清除</button></div>
+  <div id="logbox"></div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
@@ -61,19 +175,62 @@ const rc = () => img.src = '/stream?r=' + Date.now();
 for (const ev of ['error', 'load']) img.addEventListener(ev, () => setTimeout(rc, 500));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) rc(); });
 
-(async () => {                       // 主机下拉: ~/.ssh/config + 手动项
-  const hosts = await (await fetch('/api/ssh-hosts')).json();
+// ---- 主机下拉: localStorage 缓存即时填充; focus(去展开下拉)时后台探活刷新 ----
+function fillHosts(hosts) {
   const sel = $('hostSel');
+  const prev = sel.value;             // 刷新期间不打断当前选择
+  sel.innerHTML = '';
   for (const h of hosts) {
     const o = document.createElement('option'); o.value = h; o.textContent = h; sel.appendChild(o);
   }
   const o = document.createElement('option'); o.value = '__manual__'; o.textContent = '✎ 手动输入 IP/密码';
   sel.appendChild(o);
+  try {                               // 选择优先级: 当前项仍在清单 > 上次存储(rkHost) > 首项
+    const last = localStorage.getItem('rkHost');
+    const want = (prev && [...sel.options].some(x => x.value === prev)) ? prev : last;
+    if (want && [...sel.options].some(x => x.value === want)) sel.value = want;
+  } catch {}
   selChanged();
+}
+let hostProbe = 0;
+async function refreshHosts() {       // 探活(~3s); 并发去重, 后到覆盖
+  const my = ++hostProbe;
+  try {
+    const hosts = await (await fetch('/api/ssh-hosts')).json();
+    if (my !== hostProbe || !Array.isArray(hosts) || !hosts.length) return;
+    try { localStorage.setItem('rkHosts', JSON.stringify(hosts)); } catch {}
+    fillHosts(hosts);
+  } catch {}
+}
+(async () => {
+  let cached = [];
+  try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
+  fillHosts(Array.isArray(cached) ? cached : []);
+  $('hostSel').addEventListener('focus', refreshHosts);   // 展开下拉 → 刷新
+  if (!cached.length) refreshHosts();                     // 首次无缓存: 直接探活一次
   refresh();
 })();
-function selChanged() { $('manual').style.display = $('hostSel').value === '__manual__' ? 'block' : 'none'; }
+function selChanged() {
+  const v = $('hostSel').value;
+  $('manual').style.display = v === '__manual__' ? 'block' : 'none';
+  try { localStorage.setItem('rkHost', v); } catch {}
+}
 
+// 重连后恢复上次阶段: 连接恒落 raw, localStorage 记到 isp 则自动补走 →isp 序列(~5s)
+async function restorePhase() {
+  let want = null;
+  try { want = localStorage.getItem('rkPhase'); } catch {}
+  if (want !== 'isp') return;
+  try {
+    const r = await (await fetch('/api/formats')).json();
+    const f = (r.formats || []).find(x => x.kind !== 'raw');
+    if (f && r.current !== f.id) {
+      $('connmsg').textContent = `恢复上次阶段 ${f.label}…(~5s)`;
+      await fetch('/api/format', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: f.id }) });
+    }
+  } catch {}
+}
 async function toggleConn() {
   const btn = $('btnConn'), msg = $('connmsg');
   if (btn.classList.contains('on')) {                    // 断开
@@ -95,56 +252,325 @@ async function toggleConn() {
     const r = await (await fetch('/api/connect', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
     msg.textContent = r.ok ? '' : (r.error || '连接失败');
+    if (r.ok) restorePhase();
   } catch (e) { msg.textContent = `连接失败: ${e}`; }
   btn.disabled = false; refresh();
 }
 
-// ---- 格式框: 读板枚举(/api/formats), 切换(/api/format) ----
+// ---- 格式框: Raw/ISP 单选(读板枚举 /api/formats), 切换(/api/format) ----
+function buildFmtRadios(formats, current) {
+  const box = $('fmtRadios');
+  box.innerHTML = '';
+  for (const f of formats || []) {
+    const lb = document.createElement('label');
+    lb.className = 'radio';
+    const cb = document.createElement('input');
+    cb.type = 'radio'; cb.name = 'fmt'; cb.value = f.id;
+    cb.dataset.kind = f.kind;
+    if (f.id === current) cb.checked = true;
+    cb.onchange = () => setFmt();
+    lb.appendChild(cb);
+    lb.appendChild(document.createTextNode(' ' + f.label));
+    box.appendChild(lb);
+  }
+}
+// 连接后拉取板上真实格式表(缓存进 localStorage 供下次打开即时渲染)
 async function loadFormats() {
   try {
     const r = await (await fetch('/api/formats')).json();
-    const sel = $('fmtSel');
-    sel.innerHTML = '';
-    for (const f of r.formats || []) {
-      const o = document.createElement('option');
-      o.value = f.id; o.textContent = f.label; sel.appendChild(o);
-    }
-    sel.value = r.current;
+    buildFmtRadios(r.formats || [], r.current);
+    try { localStorage.setItem('rkFormats',
+      JSON.stringify({ formats: r.formats || [], current: r.current })); } catch {}
   } catch {}
 }
-async function setFmt() {
-  const sel = $('fmtSel');
-  sel.disabled = true; $('connmsg').textContent = `切换 ${sel.value} 中…(~3s 重建流)`;
-  try {
-    const r = await (await fetch('/api/format', { method: 'POST',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: sel.value }) })).json();
-    $('connmsg').textContent = r.ok ? '' : (r.error || '切换失败');
-  } catch (e) { $('connmsg').textContent = `切换失败: ${e}`; }
-  refresh();
+// 首帧即时渲染: 用上次会话的格式缓存(未连接禁用态, 连接后 loadFormats 校正)
+try {
+  const c = JSON.parse(localStorage.getItem('rkFormats') || 'null');
+  if (c) buildFmtRadios(c.formats, c.current);
+} catch {}
+const fmtRadios = () => document.querySelectorAll('#fmtRadios input');
+let fmtBusy = false;   // 阶段切换进行中: refresh 不抢同步单选(服务端 fmt 仍是旧值, 会闪跳回)
+function setFmt() {
+  const rb = document.querySelector('#fmtRadios input:checked');
+  if (!rb || fmtBusy) return;
+  const kind = rb.dataset.kind;
+  const msg2 = kind === 'raw'
+    ? 'raw 阶段切换中…(停流→停 3A→固定曝光重启 ~8s)'
+    : 'isp 阶段切换中…(停流→起 3A→mainpath 重启 ~8s)';
+  fmtBusy = true;
+  for (const x of fmtRadios()) x.disabled = true;
+  $('connmsg').textContent = msg2;
+  (async () => {
+    try {
+      const r = await (await fetch('/api/format', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: rb.value }) })).json();
+      $('connmsg').textContent = r.ok ? '' : (r.error || '切换失败');
+      if (r.ok && kind) { try { localStorage.setItem('rkPhase', kind); } catch {} }  // 阶段持久化
+    } catch (e) { $('connmsg').textContent = `切换失败: ${e}`; }
+    fmtBusy = false;      // 切换已落地(或已失败), 恢复与服务端同步
+    refresh();
+  })();
 }
+
+// ---- 调参: isp 阶段滑块纯写(/api/set → aiq 通道); raw 阶段 sensor 直控(subdev 枚举+直写) ----
+const thTimers = {}, sensTimers = {};
+function setP(key, value) {
+  fetch('/api/set', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ key, value }) })
+    .then(r => r.json())
+    .then(s => { $('tunebar').textContent = s.ok ? `已设置 ${key} = ${value}` : (s.error || '设置失败'); });
+}
+function thset(key, value, fmt) {
+  const vid = 'v-' + key.replace(/\./g, '-');
+  if ($(vid)) $(vid).textContent = fmt ? fmt(+value) : value;
+  clearTimeout(thTimers[key]);
+  thTimers[key] = setTimeout(() => setP(key, parseInt(value)), 250);
+}
+// raw 阶段面板: /api/subdev-ctrls 动态枚举 → 滑块; 写经 /api/subdev-set(白名单+读回校验)
+const GAINX = v => (v / 1024).toFixed(1) + 'x';   // analogue_gain ×1024 口径
+async function loadSensCtrls() {
+  try {
+    const r = await (await fetch('/api/subdev-ctrls')).json();
+    if (r.subdev) $('sensTitle').textContent = `Sensor (${r.subdev})`;
+    renderSensCtrls(r.ctrls || [], $('sensCtrls'), false);
+    const fb = $('focusbox');                        // 对焦马达框(有 VCM 才显示)
+    if (r.vcm && (r.vcm.ctrls || []).length) {
+      $('focTitle').textContent = `Focus (${r.vcm.node})`;
+      renderSensCtrls(r.vcm.ctrls, $('focCtrls'), true);
+      fb.dataset.has = '1';
+    } else { $('focCtrls').innerHTML = ''; fb.dataset.has = ''; }
+  } catch (e) { $('sensCtrls').innerHTML = `<div class="note">Failed to load controls: ${e}</div>`; }
+}
+// 排序优先级: 常用控件在前(rank 小), 未列出的 = 50, flip/测试图案垫底(诊断用)
+const CTRL_RANK = { exposure: 0, analogue_gain: 1, digital_gain: 2,
+                    vertical_blanking: 3, horizontal_flip: 90, vertical_flip: 91, test_pattern: 99 };
+const ctrlRank = n => (n in CTRL_RANK) ? CTRL_RANK[n] : 50;
+// 只读诊断值: 不出滑杆/下拉, 收进底部按信号链排序逐行显示(Link Freq→Pixel Rate→Hblank)
+const RO_FOOT = new Set(['horizontal_blanking', 'pixel_rate', 'link_frequency']);
+const RO_FOOT_ORDER = ['link_frequency', 'pixel_rate', 'horizontal_blanking'];
+// 大范围控件(比值>100, 如 vblank 40..8387616)线性滑杆一格格跳数万 → 对数映射:
+// 滑杆 0..1000 按指数映射到 min..max, 低区细/高区粗, 每格分辨率 ≈0.7%
+const LOGR = 100;
+const toLog = (v, lo, hi) => Math.max(0, Math.min(1000,
+  Math.round(1000 * Math.log(Math.max(v, lo) / lo) / Math.log(hi / lo))));
+const fromLog = (t, lo, hi) => Math.round(lo * Math.pow(hi / lo, t / 1000));
+function renderSensCtrls(ctrls, box, isVcm) {    // box=目标容器(sensor/focus 共用渲染)
+  box.innerHTML = '';
+  box._flipRow = null;                            // 重绘后旧 flip 行已脱离 DOM, 必须清引用
+  const foot = [];
+  // Solid Color 分量(R/Gr/B/Gb, V4L2_CID_TEST_PATTERN_*=0x009e0904~07): 只有 test_pattern
+  // 在 Solid Color 档才生效——从平铺列表抽出, 挂到 Test Pattern 下拉下做子组, 选该档才展开
+  const SOLID_LBL = { red_pixel_value: 'R', green_red_pixel_value: 'Gr',
+                      blue_pixel_value: 'B', green_blue_pixel_value: 'Gb' };
+  const solid4 = ctrls.filter(c => c.name in SOLID_LBL)
+    .sort((a, b) => Object.keys(SOLID_LBL).indexOf(a.name) - Object.keys(SOLID_LBL).indexOf(b.name));
+  const tp = ctrls.find(c => c.name === 'test_pattern');
+  const solidIdx = tp && tp.items && (tp.items.find(it => /solid/i.test(it.s)) || {}).i;
+  const hasNest = !!tp && solid4.length === 4 && solidIdx !== undefined;
+  const list = [...ctrls].filter(c => !(hasNest && c.name in SOLID_LBL))
+    .sort((a, b) => ctrlRank(a.name) - ctrlRank(b.name));
+  for (const c of list) {
+    const noItems = c.type === 'menu' && !(c.items && c.items.length);
+    const disabled = c.ro || noItems;              // 只读 → 禁用态展示(值可见, 不可调)
+    const lbl = ({ exposure: 'Exposure', analogue_gain: 'Analogue Gain', digital_gain: 'Digital Gain',
+                   vertical_blanking: 'Vblank', horizontal_blanking: 'Hblank',
+                   link_frequency: 'Link Freq', pixel_rate: 'Pixel Rate',
+                   test_pattern: 'Test Pattern' })[c.name] || c.name;
+    // 只读诊断值(Link Freq/Hblank/Pixel Rate) → 底部逐行; 菜单型取项文字而非索引
+    if (disabled && RO_FOOT.has(c.name)) {
+      const iv = (c.items || []).find(x => x.i === c.value);
+      foot.push({ name: c.name, text: `${lbl} ${iv ? iv.s : c.value}` });
+      continue;
+    }
+    if (c.type === 'bool') {                       // bool → 勾选(flip 对同行并排)
+      const blbl = ({ horizontal_flip: 'Horizontal Flip', vertical_flip: 'Vertical Flip' })[c.name] || c.name;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = !!c.value; cb.disabled = disabled;
+      cb.onchange = () => sensSet(c.name, cb.checked ? 1 : 0, false, isVcm);
+      const lb = document.createElement('label');
+      lb.className = 'chk';
+      lb.appendChild(cb); lb.appendChild(document.createTextNode(' ' + blbl));
+      if (c.name === 'horizontal_flip' || c.name === 'vertical_flip') {
+        if (!box._flipRow) {
+          const row = document.createElement('div');
+          row.className = 'row';
+          row.style.marginTop = '0'; row.style.gap = '4px';
+          box.appendChild(row);
+          box._flipRow = row;
+        }
+        box._flipRow.appendChild(lb);
+      } else {
+        const div = document.createElement('div');
+        div.className = 'ctl';
+        div.appendChild(lb);
+        box.appendChild(div);
+      }
+      continue;
+    }
+    if (c.items && c.items.length) {               // 可写菜单(如 test_pattern) → 下拉
+      const div = document.createElement('div');
+      div.className = 'ctl';
+      const selEl = document.createElement('select');
+      for (const it of c.items) {
+        const o = document.createElement('option');
+        o.value = it.i; o.textContent = it.s; selEl.appendChild(o);
+      }
+      selEl.value = c.value;
+      selEl.disabled = disabled;
+      selEl.onchange = () => sensSet(c.name, +selEl.value, false, isVcm);
+      div.innerHTML = `<label>${lbl}</label>`;
+      div.appendChild(selEl);
+      box.appendChild(div);
+      if (c.name === 'test_pattern' && hasNest) {     // 四分量子组: 随 Solid Color 档展开/收起
+        const grp = document.createElement('div');
+        grp.className = 'subgroup';
+        for (const sc of solid4) {
+          const d2 = document.createElement('div');
+          d2.className = 'ctl';
+          d2.innerHTML = `<label>${SOLID_LBL[sc.name]}<span class="v" id="sv-${sc.name}">${sc.value}</span></label>`
+            + `<input type="range" id="sr-${sc.name}" min="${sc.min}" max="${sc.max}" step="${sc.step || 1}" value="${sc.value}">`;
+          d2.querySelector('input').oninput = e => sensSet(sc.name, +e.target.value, false, isVcm);
+          grp.appendChild(d2);
+        }
+        const sync = () => { grp.style.display = +selEl.value === solidIdx ? 'block' : 'none'; };
+        selEl.addEventListener('change', sync); // 选档即时展开(重绘由 sensSet 的回包接管)
+        sync();
+        box.appendChild(grp);
+      }
+      continue;
+    }
+    const isGain = c.name === 'analogue_gain';
+    const useLog = !disabled && c.min >= 1 && c.max > c.min * LOGR;    // 对数滑杆(只读的没必要)
+    const attrs = useLog ? 'min="0" max="1000" step="1"'
+                         : `min="${c.min}" max="${c.max}" step="${c.step || 1}"`;
+    const sval = useLog ? toLog(c.value, c.min, c.max) : c.value;
+    const div = document.createElement('div');
+    div.className = 'ctl';
+    div.innerHTML = `<label>${lbl}<span class="v" id="sv-${c.name}">${isGain ? GAINX(c.value) : c.value}</span></label>`
+      + `<input type="range" id="sr-${c.name}" ${attrs} value="${sval}"${disabled ? ' disabled' : ''}>`;
+    if (!disabled)
+      div.querySelector('input').oninput = e => {
+        const v = useLog ? fromLog(+e.target.value, c.min, c.max) : +e.target.value;
+        sensSet(c.name, v, isGain, isVcm);
+      };
+    box.appendChild(div);
+  }
+  if (foot.length) {                               // 只读诊断: 按信号链排序逐行
+    foot.sort((a, b) => RO_FOOT_ORDER.indexOf(a.name) - RO_FOOT_ORDER.indexOf(b.name));
+    for (const f of foot) {
+      const d = document.createElement('div');
+      d.className = 'note';
+      d.textContent = f.text;
+      box.appendChild(d);
+    }
+  }
+}
+function sensSet(name, value, isGain, vcm) {
+  const lab = $('sv-' + name);
+  if (lab) lab.textContent = isGain ? GAINX(value) : value;
+  clearTimeout(sensTimers[name]);
+  sensTimers[name] = setTimeout(async () => {
+    try {
+      const r = await (await fetch('/api/subdev-set', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, value, vcm: !!vcm }) })).json();
+      if (r.ctrls) renderSensCtrls(r.ctrls, $('sensCtrls'), false);   // vblank → 曝光上限变化, 重绘 sensor 滑块
+    } catch {}                                  // 失败/成功均已由服务端 slog 进 log 窗
+  }, 300);
+}
+function snapshot() {                    // 结果由服务端 slog 进 log 窗(raw 阶段面板提示不可见)
+  fetch('/api/snapshot').catch(() => {});
+}
+function applyOrient() {          // 镜像/翻转纯显示层, 偏好存 localStorage
+  img.classList.toggle('mirror', $('cbMirror').checked);
+  img.classList.toggle('flip', $('cbFlip').checked);
+  try { localStorage.setItem('rkOrient',
+    JSON.stringify({ m: $('cbMirror').checked, f: $('cbFlip').checked })); } catch {}
+}
+(function restoreOrient() {
+  try {
+    const o = JSON.parse(localStorage.getItem('rkOrient') || '{}');
+    $('cbMirror').checked = !!o.m; $('cbFlip').checked = !!o.f; applyOrient();
+  } catch {}
+})();
 
 setInterval(refresh, 1000);
 async function refresh() {
   let s; try { s = await (await fetch('/api/status')).json(); } catch { return; }
-  const btn = $('btnConn'), di = $('devinfo'), fb = $('fmtbox');
+  const btn = $('btnConn'), di = $('devinfo'), fb = $('fmtbox'), ib = $('imgbox');
   btn.classList.toggle('on', !!s.connected);
   btn.textContent = s.connected ? '断开' : '连接';
-  img.classList.toggle('off', !s.connected);
+  ib.classList.toggle('off', !s.connected);            // 无图: 黑框占位
   $('hostSel').disabled = !!s.connected;                  // 已连接: 目标不可改
   for (const id of ['mHost', 'mUser', 'mPass']) $(id).disabled = !!s.connected;
-  const sel = $('fmtSel');
   if (s.connected) {
-    if (fb.style.display !== 'block') { fb.style.display = 'block'; loadFormats(); }
-    if (sel.options.length && s.fmt && sel.value !== s.fmt.id && !sel.disabled) sel.value = s.fmt.id;
-    sel.disabled = false;
+    fb.style.display = 'block';
+    if (!fb.dataset.loaded) { fb.dataset.loaded = '1'; loadFormats(); }
+    if (!fmtBusy) {                           // 切换中不抢同步(服务端 fmt 尚为旧值)
+      for (const rb of fmtRadios()) {
+        if (s.fmt && rb.value === s.fmt.id) rb.checked = true;
+        rb.disabled = false;
+      }
+    }
     $('fmtcur').textContent = s.fmtline || '—';
-  } else { fb.style.display = 'none'; sel.disabled = true; }
+    $('btnSnap').disabled = false;
+  } else {                                    // 未连接: 隐藏(重连后由缓存即时渲染)
+    delete fb.dataset.loaded;
+    fb.style.display = 'none';
+    for (const rb of fmtRadios()) rb.disabled = true;
+    $('fmtcur').textContent = '—';
+    $('btnSnap').disabled = true;
+  }
+  const tb = $('tunebox');
+  if (s.connected) {
+    if (tb.style.display !== 'block') tb.style.display = 'block';
+    const raw = !!(s.fmt && s.fmt.kind === 'raw');       // 阶段 = Raw/ISP 单选
+    const sb = $('sensorbox'), ib2 = $('ispbox');
+    if (sb.style.display !== (raw ? 'block' : 'none')) {
+      sb.style.display = raw ? 'block' : 'none';
+      if (raw) loadSensCtrls();                          // 进 raw 阶段: 枚举 sensor/VCM 控件
+    }
+    const fcb = $('focusbox');
+    fcb.style.display = (raw && fcb.dataset.has) ? 'block' : 'none';   // VCM 框(有才显示)
+    ib2.style.display = raw ? 'none' : 'block';
+    if (!raw) {
+      const a = $('aiqstate');
+      a.innerHTML = s.aiq && s.aiq.ok
+        ? `调参通道: <span class="ok">${s.aiq.desc}</span>`
+        : `调参通道: <span class="bad">${(s.aiq && s.aiq.err) || '—'}</span>`;
+    }
+  } else { tb.style.display = 'none'; $('focusbox').style.display = 'none'; }
+  if (s.notice) $('connmsg').textContent = s.notice;    // 服务端通告(零输出自动回退等)
   if (s.connected) {
     di.style.display = 'block';
-    di.innerHTML = `<div class="t">${s.host}</div>`
-      + `⏱ ${s.time || '--'}<br>CPU ${s.cpu || '?'}<br>RAM ${s.ram || '?'}`;
+    di.innerHTML = `<div class="t">${s.hostname || s.host}</div>`
+      + `⏱ ${s.time || '--'}<br>CPU ${s.cpu || '?'}<br>RAM ${s.ram || '?'}<br>`
+      + `NET ${s.net || '--'}<br>FPS ${s.fps ? s.fps.toFixed(1) : '--'}`;
   } else { di.style.display = 'none'; }
 }
+
+// ---- log 窗: /api/log?since= 增量拉取, 1s 轮询, 贴底自动滚 ----
+let logNext = 0;
+function clearLog() {                    // 真清: 本地显示+服务端环(刷新不回放); logSeq 单调, 增量流不受扰
+  $('logbox').innerHTML = '';
+  fetch('/api/log/clear', { method: 'POST' }).catch(() => {});
+}
+setInterval(async () => {
+  let r; try { r = await (await fetch(`/api/log?since=${logNext}`)).json(); } catch { return; }
+  logNext = r.next || logNext;
+  if (!r.lines || !r.lines.length) return;
+  const box = $('logbox');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 20;   // 贴底才自动滚
+  for (const l of r.lines) {
+    const div = document.createElement('div');
+    if (/零输出|失败|退出|⚠/.test(l.s)) div.className = 'err';
+    else if (/AEC解锁|告警/.test(l.s)) div.className = 'warn';
+    div.textContent = `${l.t} ${l.s}`;
+    box.appendChild(div);
+  }
+  while (box.childNodes.length > 500) box.removeChild(box.firstChild);
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}, 1000);
 </script>
 </body>
 </html>

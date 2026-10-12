@@ -3,7 +3,7 @@
   "boards": [
     {
       "name": "devkit3588",
-      "desc": "Seeed reComputer rk3588 Devkit（ssh 别名 rk3588, seeed 用户, sudo 需密码）。2026-09-24 后系统带完整 rkaiq（rkaiq_3A.service + /etc/iqfiles/imx708_rpi-camera-v3 + rkaiq-tool.service(我装,5543)）。预览走 ISP mainpath=/dev/video11 NV12；AEC 冷死锁需 sensor 直写解锁(console 内置看门狗)；uapi READ 会 SEGV 3A(已禁读)",
+      "desc": "Seeed reComputer rk3588 Devkit（ssh 别名 rk3588, seeed 用户, sudo 需密码）。系统带完整 rkaiq（rkaiq_3A.service + /etc/iqfiles/imx708_rpi-camera-v3 + rkaiq-tool.service(我装,5543; 2026-10-12 起停用——调参走 unix 直连 /tmp/UNIX.domain0, 与 tool_server 单客户端互斥)）。mainpath NV12 全零输出(板级缺陷, troubleshooting §6)——预览唯一通路 RAW 直解 /dev/video0 RG10U；AEC 冷死锁需 sensor 直写(console 内置看门狗)；uapi 读写都 SEGV 3A(READ 禁用; SET 内含 readback 且本板无 ISP 流, 2026-10-12 实锤)——实时调参仅剩 sensor 直写",
       "chip": "rk3588",
       "isp_gen": "ISP30",
       "iq_dir": "isp3x",

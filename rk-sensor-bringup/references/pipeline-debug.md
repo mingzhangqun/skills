@@ -60,6 +60,8 @@ RAW 图 OK（阶段 7 过），ISP 不出图
 3. **CFA 排列以 sensor pad 的 mbus code 为准**（media-ctl -p 里 sensor 实体的 fmt，驱动默认值），
    video 节点的 fourcc 是我们 set-fmt 给的只能参考；crop Left/Top 若为奇数会平移 bayer 相位。
    验证方法：四排列纯 demosaic 对比（灰度版干净=解包对；某排列颜色像实景=CFA 对）。
+   ⚠ 例外：驱动不做 flip→mbus 同步时（imx708 实证，见 driver-porting 红线 HFLIP 条），flip 后
+   mbus 不可信，按 hflip=左移1像素/vflip=上移1行 人工换算。
 4. **线性 raw 直出必暗**：无 gamma 的 10bit 线性映射中位亮度只有 ~25%。判颜色用纯 demosaic，
    看效果挂 tone 链（灰世界 AWB → 0.5/99.5 限幅 → γ2.2），rk-isp-tune 的 console.py 已内置。
 5. **RAW 存储格式三态可切（官方 sysfs，仅调试用）**：rkcif 的 compact/非 compact、低/高对齐
@@ -79,6 +81,23 @@ RAW 图 OK（阶段 7 过），ISP 不出图
 ## 3. 判定性实验：驱动层直抓（绕过所有用户态）
 
 media-ctl 手动使能全链 + v4l2-ctl 直抓。**成功 = 内核/DTS/供电/sensor 全部无辜，问题在用户态（rkaiq/HAL/应用）**；失败 = 问题在下面的层。
+
+**前置：停 3A server**（`S40rkaiq_3A` 开机自启，别默认它没跑）：
+`rsh <板> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'`（或 rk-aiq-runtime 的 `rkaiq-ctl.sh stop`）。
+它跑着会抢手动 link/subdev 格式配置（sensor 模式切换必须重启 3A 即是实证），新 sensor 无 IQ 文件时还可能半配置挂死 pipeline，dmesg 亦被其噪声刷屏（§6 清单全是它打的）。tool server 单向依赖 3A（domain socket），顺手一起停。
+
+3A/tool server 全程开关时点（"何时该停、何时该起"总表）：
+
+| 阶段 | 3A server | 理由 |
+|---|---|---|
+| 1~5 硬件/I2C/驱动/DTS/编译 | 无所谓（停了日志更干净） | 不碰 pipeline |
+| 6 拓扑验证 | 停 | dmesg diff 判读要干净 |
+| 7 RAW 判定性实验 | **必须停** | 手动配链 + 绕用户态的实验纯净性 |
+| 8 ISP 出图 | 起（阶段 8 本身） | — |
+| 8 之后调参/预览（console mode A） | 保持跑 | rkcif bypass(video0) 与 ISP 通路设计上共存，3A 活着才有人管曝光 |
+
+停 3A 的副作用：无 AE，sensor 曝光是驱动默认值——RAW 全黑/全白不一定是故障，手动直写再抓
+（sensor 直写是安全红线内唯一手动曝光路径）：`v4l2-ctl -d /dev/v4l-subdevX -c exposure=1000,analogue_gain=4096`。
 
 ```bash
 rsh <板> '

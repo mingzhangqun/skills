@@ -88,7 +88,7 @@ static long imx415_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg) {
 - **曝光公式链**（camera_engine 按此算曝光，ctrl 报错值会让 AE 全盘算错）：
   `line_time = HTS/PIXEL_RATE`；`PIXEL_RATE = HTS×VTS×FPS`（MIPI 等价式 `pixel_rate = link_freq × 2 × lanes / bits_per_sample`）；`HTS = width_out + HBLANK`，`VTS = height_out + VBLANK`
 - **V4L2_CID_ANALOGUE_GAIN 是 total gain**（analog×digital，单位寄存器值）——RK 惯例把 dgain 混进 again 下发，驱动内分解成两段寄存器。
-- **HFLIP/VFLIP**：ISP **不带镜像功能**，镜像需求必须用 sensor 自身镜像机制实现（web 预览的 mirror/flip 只能算显示层方案）。
+- **HFLIP/VFLIP**：ISP **不带镜像功能**，镜像需求必须用 sensor 自身镜像机制实现（web 预览的 mirror/flip 只能算显示层方案）。且 flip 改的是**读出顺序**、滤色阵列不动 → bayer 相位必然平移：hflip 左移 1 像素（RGGB→GRBG）、vflip 上移 1 行（→BGGR）、双开 180°（→GBRG）。**驱动必须在 flip 时同步改报 mbus code**（`modify-layout` 的语义）——imx708 SDK 驱动只翻读出不改申报（2026-10-12 devkit3588 实证：`horizontal_flip=1` 读回生效，mbus 恒 SRGGB10_1X10），后果是 ISP demosaic 相位错一位出伪彩、host 端 RAW 分析的 CFA 排列要按上表人工换算（pipeline-debug §2.5 坑 3 的 mbus 依据在此场景失效）。
 - **HDR 曝光首帧**：`PREISP_CMD_SET_HDRAE_EXP` 要能缓存参数，start_stream 写完 init 表后把初始曝光重新写进 sensor 覆盖默认值；init 表里**不能**含开流寄存器——否则第一帧亮度与曝光不匹配，AE 收敛变慢。
 - **黑白 sensor**：get_fmt/enum_mbus_code 返回 `MEDIA_BUS_FMT_Y8/Y10/Y12_1X*`；应用层要 Y8 输出只能走 SP path。
 

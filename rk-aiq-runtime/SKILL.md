@@ -21,7 +21,7 @@ description: >-
 │ │    TCP 5543 ←──────────┐                             │
 │ └────────────────────────┘                             │
 └────────────────────────┼───────────────────────────────┘
-                 PC IQ Tool（闭源，redmine 下载） / rk-isp-tune 的 aiq_client.py
+                 PC IQ Tool（闭源，redmine 下载） / rk-isp-tune 的 aiq-client.js
 ```
 
 - **3A server** = rkaiq 宿主进程：枚举每个 `/dev/mediaX`，找齐 `rkisp-isp-subdev` + `rkisp-input-params` + `rkisp-statistics` + `rkisp_mainpath` 四个实体才算有效链，按绑定的 sensor 实体名从 `/etc/iqfiles/` 配 IQ，`sysctl_init→prepare→start`。
@@ -81,4 +81,4 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 ## 5. 交接
 
 - sensor/media 拓扑层问题 → **rk-sensor-bringup**
-- 参数调节、web 实时预览/调参控制台 → **rk-isp-tune**（它的 aiq_client.py 走的也是 tool server 的 5543 通道）
+- 参数调节、web 实时预览/调参控制台 → **rk-isp-tune**（它的 aiq-client.js 默认 unix 直连 /tmp/UNIX.domain0，兜底才走 tool server 5543，与 tool server 单客户端互斥）

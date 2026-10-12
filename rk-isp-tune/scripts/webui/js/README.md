@@ -1,56 +1,70 @@
-# console.py JS 可行性原型(非生产)
+# JS 控制台（预览 + 调参，webui 唯一实现）
 
-回答"console.py 用 JS 实现是否更合理"的实测原型。已长成**纯预览控制台**(ssh2 拉流 +
-RAW 解码 + sharp JPEG + MJPEG + 面板连接/格式切换 + AEC 解锁看门狗)；调参通路
-(5543/滑块/aec 安全序列)按约定不进, 留在 python 版。
+python 版（console.py/aiq_client.py，8090/8091）已于 2026-10-12 退役删除——安全语义
+（AEC 看门狗/EBUSY 纪律/切档安全序列/panic 红线）已全部平移进本目录并带实证注释，
+双轨漂移风险反而更大。node 单运行时，前端同构。
 
-## ⚠ 板级限制(2026-10-10 定论, 见 rk-aiq-runtime/references/troubleshooting.md 第 6 条)
+```
+server.js           HTTP 服务 + 会话(连接/格式/切档/拉流/调参通道) + 安全语义
+aiq-client.js       rkaiq 调参协议客户端(模块) + CLI(skill agent 的调参入口)
+ssh-source.js       ssh2 拉流源(帧组装/死流看门狗/pause-resume/退避)
+decode.js           RG10U 非紧凑/NV12 → half-res RGB
+util.js             ssh2 连接(ssh -G 桥接别名)/exec 复用
+board-info.js       板端时间/CPU/RAM 轮询
+public/index.html   面板(连接/格式/档位/AE/AWB/NR/饱和度/快照/镜像)
+```
 
-**devkit3588 的 mainpath(video11) NV12 全零输出是板级常态**(跨重启复现, 板上从未跑通过;
-fbcpath 有 FBC 压缩数据)。格式框里的 NV12 选项在这块板上会是黑屏——预览唯一可用通路
-是 RAW 直解(video0, RG10U)。ISP 出图修复需向 Seeed/Rockchip 提 redmine。
+## 调参通道（aiq-client.js，2026-10-12 板上实测）
 
-## 实测数字(devkit3588 / imx708 / RG10U 1920x1080 / 同一 rkcif 节点)
+| 通道 | 路径 | 条件 |
+|---|---|---|
+| **unix（首选）** | ssh2 `direct-streamlocal@openssh.com` → 板 `/tmp/UNIX.domain0` 直连 3A ipc | 零板上部署；3A 重启后可重连。**与 rkaiq_tool_server 单客户端互斥**（3A 侧串行 accept），tool 服务在跑时连前 pgrep 检查并报错 |
+| tcp（兜底） | ssh2 forwardOut → 板 127.0.0.1:5543 → rkaiq_tool_server | 需板上部署 tool server；独家提供 CAPTURE/SendFile/OffRAW 在线命令；3A 重启后 tool_server 变僵尸转发需重启 |
+| auto（默认） | unix socket 在且 tool_server 没跑 → unix；否则 tcp | devkit3588 停掉 rkaiq-tool 服务即走 unix |
 
-| 项 | Python(console.py) | JS(本原型) | 结论 |
+协议（24B 头+JSON，写无回包）→ `../../references/tool-server-protocol.md`。
+
+## 红线（devkit3588 实测，改代码前必读；证据链 troubleshooting.md + 协议文档）
+
+1. **uapi READ（cmd_id=1）SEGV 3A**——`get()` 默认拒绝。
+2. **uapi SET 同样会 SEGV（2026-10-12 实锤）**：SET 内部隐含 readback（协议 §8），
+   本板 mainpath 零输出缺陷（§6）导致 ISP 流从未真正跑起、algo ctx 未初始化 →
+   awb/cp 写实锤 SEGV（tcp/unix 两通道、流跑没跑都崩；systemd 2-3s 自动拉起，
+   RAW 预览不受影响）。**本板真正可用的实时调参 = 手动曝光 sensor 直写**
+   （`/api/aec_mode` 安全序列 + `/api/exp` 直写+读回校验）。uapi 滑块留给
+   ISP 出图正常的板子。KEYMAP 无 `ae.*` 键是故意的（手动 AE uapi 写 = 内核 Oops）。
+3. AEC 解锁看门狗（阈值 25/2帧/30s 冷却）在 `server.js startStream()` 内联，别删；
+   手动冻结模式（aecManual）下不许抢写。
+4. 停/起 3A 必须走安全序列（停流→0.8s→停 3A / 起 3A→1.5s→恢复流），
+   流开着动 3A = ISP 中断读已释放 DDR 统计区 = 内核 panic。
+
+## 实测数字（devkit3588 / imx708 / RG10U 1920x1080 / 同一 rkcif 节点）
+
+| 项 | python（已退役） | JS | 结论 |
 |---|---|---|---|
-| RAW10U+half 解码 | 0.91 ms/帧 (numpy) | 1.02 ms/帧 (typed array) | 平手 |
-| JPEG 960x540 q70 | ~5-8 ms/帧 (PIL, 量级) | 2.54 ms/帧 (sharp) | JS 略胜 |
-| 拉流吞吐(全管线) | **19.6 fps ≈ 81 MB/s** | **27.5 fps ≈ 114 MB/s** | **JS +40%** |
-| 连接复用 | ControlMaster/ControlPath hack | ssh2 channel 原生 | JS 完胜 |
-| 帧组装/追新 | select+非阻塞 drain 手工体操 | stream 背压原生 | JS 简单 |
+| 拉流吞吐（全管线） | 19.6 fps ≈ 81 MB/s | **27.5+ fps ≈ 114 MB/s** | JS +40%（千兆线速） |
+| JPEG 960x540 q70 | ~5-8 ms/帧（PIL） | 2.54 ms/帧（sharp） | JS 胜 |
+| RAW10U+half 解码 | 0.91 ms/帧（numpy） | 1.02 ms/帧（typed array） | 平手 |
+| 连接复用 | ControlMaster hack | ssh2 channel 原生 | JS 完胜 |
 
-27.5fps ≈ 千兆线速 ⇒ **python 版 19.6fps 的瓶颈大概率在自身字节搬运**
-(per-chunk `bytes` concat 的重复拷贝), 不在 ssh 链路——这是本次原型最有价值的发现。
+## 板级限制（2026-10-10 定论，troubleshooting.md 第 6 条）
+
+**devkit3588 的 mainpath(video11) NV12 全零输出是板级常态**（跨重启复现，板上从未
+跑通；fbcpath 有 FBC 压缩数据）。格式框里的 NV12 选项会黑屏 ~2s 后被零输出检测
+自动切回 RAW。预览唯一可用通路是 RAW 直解（video0, RG10U）——这也是上面红线 2
+的根因（ISP 流从未跑起 → uapi SET readback 必崩）。
 
 ## 运行
 
 ```bash
 cd rk-isp-tune/scripts/webui/js
-npm install
-node demo.js --bench          # 解码/JPEG 基准(不碰板)
-node demo.js --live --sec 6   # 真板: board_info×3 + 6s RG10U 拉流(加 --jpeg 含编码)
-node server.js                # 真板预览服务(需板空闲; 默认 8092, 避开 python console 8090/8091)
+npm install                       # sharp(原生二进制) + ssh2
+node server.js [--port 8092] [--board devkit3588] [--aiq-transport auto|unix|tcp]
+# 浏览器 http://localhost:8092
+
+# CLI 调参（skill agent 入口）
+node aiq-client.js --board devkit3588 panel awb.gainB 300        # ×256 口径
+node aiq-client.js --board devkit3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2}'
+node aiq-client.js --board devkit3588 paths
+node demo.js --bench                                              # 解码/JPEG 基准(不碰板)
 ```
-
-server.js = 纯预览控制台(/, /stream MJPEG, /api/status 含流停 fps 归零, /api/modes
-模式表, /api/nodes 全量节点+实时占用), 按"先不管调参"裁剪: 无 5543/无滑块/无 aec
-安全序列。启动做只读安全前置检查:
-sensor 不在在线统计安全档就拒绝拉流(降档动作留给 python console, 3A 生命周期
-操作不进 JS 原型)。⚠ 两个控制台不可同时拉同一 video 节点(EBUSY)。
-
-## 分层判决
-
-- **传输层换 JS(ssh2): 合理** — 连接复用原生、吞吐 +40%、流控代码减半
-- **解码层: 平手但 python 可维护性胜** — numpy 是声明式数组运算; JS 达到同性能
-  靠手写循环+输出 buffer 复用+GC 纪律, 格式一多(NV12/YUYV/紧凑/tone 链)代码量翻几倍
-- **整体重写: 不合理** — 安全逻辑重验证成本 >> 收益; 且 ssh2 不读 ~/.ssh/config
-  (本原型用 `ssh -G` 桥接解析别名, 复杂跳板场景仍是 OpenSSH 子进程的天下)
-
-## 建议路径(优先级)
-
-1. **python 主体不动**, 吸收吞吐发现: 把 `SshRawSource.frames()` 的 `raw += chunk`
-   换成预分配 `bytearray`+`memoryview`(消除逐 chunk 拷贝), 有望拿回大半 40%;
-   连接复用可用 asyncssh 替代 ControlMaster hack——JS 能拿的, python 库也有
-2. 两进程混合(JS 流网关 + python 调参/安全层): 可行但复杂度不划算, 不推荐
-3. 全迁 JS: 仅当产品化(单运行时分发/前端同构)再议

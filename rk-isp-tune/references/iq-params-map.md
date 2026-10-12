@@ -5,7 +5,7 @@
 | | 实时（uapi/5543） | 静态（IQ 文件） |
 |---|---|---|
 | 生效 | 立即 | 重启 3A server 后 |
-| 工具 | `aiq_client.py` / web 控制台 | 编辑 xml/json + `rkisp_parser` 校验 |
+| 工具 | `js/aiq-client.js` / web 控制台 | 编辑 xml/json + `rkisp_parser` 校验 |
 | 范围 | uapi 路径表（94 条） | IQ 文件全树（更细：按 ISO 段的曲线表） |
 | 适合 | 调试、找手感 | 固化结果、按 ISO 分段精调 |
 | 典型流 | 实时调到满意 → 记下参数 → 落到 IQ 文件 → 推板重启 | |

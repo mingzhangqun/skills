@@ -8,7 +8,7 @@ Rockchip sensor 开发 + ISP 调试技能集（Claude Code skills）。面向 RK
 |---|---|---|
 | `rk-sensor-bringup/` | sensor 点亮→出图 | 硬件/I2C 检查、驱动移植、camera DTS、media 拓扑验证、RAW 抓图解码 |
 | `rk-aiq-runtime/` | rkaiq / 3A server 运行 | 启停/日志/IQ 文件链路/重编部署/排障 |
-| `rk-isp-tune/` | ISP 调参 + web 预览 | rkaiq_tool_server 5543 协议实时调参（逆向文档+客户端）、MJPEG web 控制台、IQ 静态调参 |
+| `rk-isp-tune/` | ISP 调参 + web 预览 | rkaiq 调参协议实时调参（unix 直连 3A 优先 / tool_server 5543 兜底，逆向文档+node 客户端）、MJPEG web 控制台、IQ 静态调参 |
 | `rk-cam-shared/` | （共享层，非 skill） | 板卡档案 boards.json + rsh/rscp 函数库 |
 
 ## 安装
@@ -26,8 +26,8 @@ done
 ## 首次配置
 
 1. **填板卡档案**：`rk-cam-shared/boards.json` 里把 `example-rk3588` 改成你的板（连接命令/芯片/SDK 绝对路径）——字段说明见 `rk-cam-shared/README.md`。
-2. **host 依赖**：python3 + numpy/PIL + jq。python 缺 numpy 时脚本会自动改用 `~/.venvs/rk-cam`（`python3 -m venv ~/.venvs/rk-cam && ~/.venvs/rk-cam/bin/pip install numpy pillow`）。
-3. **板上依赖**：ssh 可达；`media-ctl`/`v4l2-ctl`（调参还需要 `rkaiq_3A_server` + `rkaiq_tool_server`，随 SDK rootfs 提供）。
+2. **host 依赖**：node ≥18 + jq（web 控制台：`cd rk-isp-tune/scripts/webui/js && npm install`，依赖 ssh2/sharp）；raw2png.sh 另需 python numpy（缺时自动用 `~/.venvs/rk-cam`）。
+3. **板上依赖**：ssh 可达（sshd ≥6.7，unix 直连通道需要）；`media-ctl`/`v4l2-ctl`；调参默认 unix 直连 3A（`rkaiq_3A_server` 在跑即可，零额外部署），走 tool_server 5543 兜底时才需装它（两者单客户端互斥）。
 
 ## 快速上手
 
@@ -35,12 +35,13 @@ done
 source ~/.claude/skills/rk-cam-shared/lib.sh
 rk_boards                                   # 列板卡
 rk-aiq-runtime/scripts/rkaiq-ctl.sh <板名> status
-rk-isp-tune/scripts/webui/console.py --board <板名>   # web 预览+调参 http://localhost:8090
+cd rk-isp-tune/scripts/webui/js && npm install        # 首次
+node server.js --board <板名>                # web 预览+调参 http://localhost:8092
 ```
 
 ## 核心技术点
 
-- **5543 调参协议**：`rk-isp-tune/references/tool-server-protocol.md` 是从 rkaiq 源码逆向的完整协议文档（TCP 分帧 + JSON uapi 命令表 94 条 + 单位换算），配 Python 客户端 `aiq_client.py`，可脱离闭源 PC IQ Tool 做实时调参。
+- **调参协议**：`rk-isp-tune/references/tool-server-protocol.md` 是从 rkaiq 源码逆向的完整协议文档（帧格式 + JSON uapi 命令表 + 单位换算 + unix 直连通道），配 node 客户端 `aiq-client.js`（默认 ssh 直连 3A 的 /tmp/UNIX.domain0，免装 tool_server），可脱离闭源 PC IQ Tool 做实时调参。
 - **RAW 解码坑**：rkcif compact RAW10 的 stride 是 256 字节对齐（`raw2png.sh` 已处理，`bytesused/height` 一除便知）。
 - **bring-up 方法论**：8 阶段分层验证 + 排障树 + 噪声日志清单（`rk-sensor-bringup/references/`）。
 

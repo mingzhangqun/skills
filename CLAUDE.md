@@ -9,7 +9,8 @@ Rockchip camera 技能集（Claude skills）的开发真身：三个 skill + 一
 ```
 rk-sensor-bringup/   skill①：sensor 点亮→出图（8 阶段流程 + references）
 rk-aiq-runtime/      skill②：rkaiq/3A server 运行与排障
-rk-isp-tune/         skill③：5543 实时调参 + web 控制台（scripts/webui/console.py + aiq_client.py）
+rk-isp-tune/         skill③：实时调参 + web 控制台（scripts/webui/js/，node 单运行时：
+                     server.js 预览+调参、aiq-client.js 协议客户端+CLI；python 版已退役删除）
 rk-cam-shared/       共享层，无 SKILL.md（不会被子代理识别为 skill）：
                      boards.json（板卡档案=唯一事实源：连接命令/SDK路径/芯片→ISP→iq_dir→官方文档包映射）
                      lib.sh（rsh/rscp/rk_board_*）、isp-docs-map.md（官方文档地图）、dl/（redmine 下载器）
@@ -30,17 +31,19 @@ diagram/             架构图（随发布拷入 release/diagram/）
 
 # 语法/静态检查（无构建系统，这就是"测试"）
 bash -n <脚本>.sh
-python3 -m py_compile <脚本>.py
+node --check <脚本>.js
 python3 -m json.tool rk-cam-shared/boards.json
 
 # 板上验证（真实验证手段；板卡在 boards.json）
 source rk-cam-shared/lib.sh
 rk_check_board devkit3588
 rsh devkit3588 'v4l2-ctl --list-devices'
-rk-isp-tune/scripts/webui/console.py --board devkit3588   # web 预览 http://localhost:8090
+cd rk-isp-tune/scripts/webui/js && npm install   # 首次(sharp/ssh2)
+node server.js --board devkit3588                 # web 预览+调参 http://localhost:8092
+node aiq-client.js --board devkit3588 paths       # CLI 调参
 ```
 
-git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq@local>`）。host python 依赖 numpy/PIL 走 `~/.venvs/rk-cam`（系统 python3 PEP668 且无 numpy）。
+git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq@local>`）。webui 走 node（js/ 目录 `npm install`）；仅 rk-sensor-bringup 的 raw2png.sh 还用 python numpy（`~/.venvs/rk-cam`，系统 python3 PEP668 且无 numpy）。
 
 ## 发布体系（mkrelease.sh 的不变式）
 
@@ -48,14 +51,15 @@ git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq
 - 三个文件走模板覆盖（release README、rk-cam-shared README、boards.json 占位版，在 tools/release/ 维护）；其余从开发版拷贝后文本替换。
 - `.gitignore` 的 `/release/` 必须保持**锚定**（曾因无锚定把 tools/release/ 模板一并忽略，模板丢过一次）。
 
-## 板上安全红线（改 aiq_client.py / console.py 前必读）
+## 板上安全红线（改 aiq-client.js / server.js 前必读）
 
 devkit3588（seeed rkaiq 镜像）实测出的致命操作，已封禁，勿"修复"回去：
 
-1. **uapi READ 包（cmd_id=1）会把 rkaiq_3A_server 打成 SEGV**——`AiqClient.get()` 默认拒绝，`get_all()` 返回静态提示，不要恢复。
-2. **手动 AE 的 uapi 写会打死 rkaiq 进程**，且进程退出清理 subdev fd 时触发内核 `subdev_close` NULL Oops（第三次 kernel panic 根因）——KEYMAP 无 ae.* 键是故意的；手动曝光唯一安全路径 = sensor 直写 `v4l2-ctl -d <subdev> -c exposure=…,analogue_gain=…`。
-3. AEC 冷启动死锁（引擎清零曝光→stats 全黑→死循环）的解锁看门狗在 console.py `aec_unlock_watchdog()`，别删。
-4. 板子 DVFS 已钉 performance（dvfs-pin.service）——防 rk860 供电 I2C 风暴 panic；测性能/功耗前别动它。
+1. **uapi READ 包（cmd_id=1）会把 rkaiq_3A_server 打成 SEGV**——`AiqClient.get()` 默认拒绝，`getParams()` 返回静态提示，不要恢复。
+2. **uapi SET 同样会 SEGV（2026-10-12 实锤）**：SET 内部隐含 readback（协议 §8），本板 mainpath 零输出缺陷（troubleshooting §6）下 ISP 流从未跑起 → awb/cp 写必崩（systemd 秒级拉起，RAW 预览不受影响）。uapi 调参只在 ISP 出图正常的板子上用；本板实时调参 = 手动曝光 sensor 直写。
+3. **手动 AE 的 uapi 写会打死 rkaiq 进程**，且进程退出清理 subdev fd 时触发内核 `subdev_close` NULL Oops（第三次 kernel panic 根因）——KEYMAP 无 ae.* 键是故意的；手动曝光唯一安全路径 = sensor 直写 `v4l2-ctl -d <subdev> -c exposure=…,analogue_gain=…`。
+4. AEC 冷启动死锁（引擎清零曝光→stats 全黑→死循环）的解锁看门狗在 server.js `startStream()` 内联（阈值 25/2帧/30s 冷却，手动冻结模式下不抢写），别删。
+5. 板子 DVFS 已钉 performance（dvfs-pin.service）——防 rk860 供电 I2C 风暴 panic；测性能/功耗前别动它。
 
 细节与证据链：`rk-aiq-runtime/references/troubleshooting.md`、`rk-isp-tune/references/tool-server-protocol.md`。
 
