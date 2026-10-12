@@ -112,11 +112,13 @@ v4l2-ctl -d /dev/video0 --set-fmt-video=width=3840,height=2160,pixelformat=RG10
 # 4. 抓 1 帧
 v4l2-ctl -d /dev/video0 --stream-mmap=3 --stream-count=1 --stream-to=/tmp/cap.raw
 cat /proc/interrupts | grep rkcifhw'
-rscp_from <板> /tmp/cap.raw /tmp/cap.raw
-scripts/raw2png.sh /tmp/cap.raw 3840 2160 rggb 10
+# 人眼确认: rk-isp-tune web 控制台连板(raw 阶段即此链路, 快照落 /tmp/rkcam_*.jpg)
 ```
 
-RAW10 是 MIPI packed（4 像素 5 字节），脚本会先解包再转 png。**看图要点**：有真实场景梯度 = sensor 真出数据；全黑=无数据；均匀灰=读到的 dummy；条纹=lane 相位错。
+v4l2 直抓的 RAW10 是 MIPI packed（4 像素 5 字节）；rkcif 直采还有 **256 字节对齐 stride** 的坑
+（2304 宽 packed 本应 2880 B/行实际 3072——`bytesused/height` 一除便知）。web 控制台走
+compact_test 强制非紧凑避开两者；离线 dump 转换脚本已退役（git 历史找 raw2png.sh，两坑都处理过）。
+**看图要点**：有真实场景梯度 = sensor 真出数据；全黑=无数据；均匀灰=读到的 dummy；条纹=lane 相位错。
 
 ## 4. 报错速查表（含实测踩过的坑）
 

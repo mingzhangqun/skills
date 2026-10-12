@@ -240,28 +240,24 @@ class AiqClient {
 }
 
 // ---- CLI(对标 python 版: skill agent 的调参入口) ----
-//   node aiq-client.js --board devkit3588 [--transport auto|unix|tcp] \
+//   node aiq-client.js --host rk3588 [--transport auto|unix|tcp] \
 //        set /uapi/0/awb_uapi/mode '{"mode":"OP_MANUAL"}'
-//   node aiq-client.js --board devkit3588 panel awb.gainB 300
-//   node aiq-client.js --board devkit3588 paths
-//   node aiq-client.js --board devkit3588 get --force /uapi/0/awb_uapi/mode  # 会崩 3A!
+//   node aiq-client.js --host rk3588 panel awb.gainB 300
+//   node aiq-client.js --host rk3588 paths
+//   node aiq-client.js --host rk3588 get --force /uapi/0/awb_uapi/mode  # 会崩 3A!
 async function main() {
   const argv = process.argv.slice(2);
   const flag = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv.splice(i, 2)[1] : d; };
-  const board = flag('--board', null);
+  const host = flag('--host', null);          // ~/.ssh/config 别名(面板同源, 免 boards.json 解析)
   const transport = flag('--transport', 'auto');
   const [cmd, ...rest] = argv;
-  if (!board || !cmd || !['set', 'panel', 'paths', 'get'].includes(cmd)) {
-    console.error('用法: node aiq-client.js --board <boards.json名> [--transport auto|unix|tcp]'
+  if (!host || !cmd || !['set', 'panel', 'paths', 'get'].includes(cmd)) {
+    console.error('用法: node aiq-client.js --host <ssh别名> [--transport auto|unix|tcp]'
       + ' set <path> \'<json>\' | panel <key> <value> | paths | get [--force] <path>');
     process.exit(2);
   }
   const { connectBoard } = require('./util');
-  const BOARDS = require('../../../../rk-cam-shared/boards.json').boards;   // 相对解析(symlink 兼容)
-  const b = BOARDS.find(x => x.name === board);
-  if (!b) throw new Error(`板 '${board}' 不在 boards.json`);
-  const alias = b.connect.split(/\s+/).pop();
-  const conn = await connectBoard(alias);
+  const conn = await connectBoard(host);
   try {
     const c = await AiqClient.open(conn, { transport });
     console.error(`[aiq] 通道: ${c.desc}`);     // 通道信息走 stderr, stdout 只留结果

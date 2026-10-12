@@ -25,7 +25,7 @@ description: >-
 
 ```bash
 cd scripts/webui/js && npm install        # 首次
-node server.js --board devkit3588         # 浏览器 http://localhost:8092
+node server.js                             # 浏览器 http://localhost:8092(面板选板连接)
 ```
 
 - **预览通路（默认 RAW 直解）**：host ←ssh2← 板 `v4l2-ctl --stream-to=-`（rkcif RG10U
@@ -43,12 +43,12 @@ node server.js --board devkit3588         # 浏览器 http://localhost:8092
 
 ```bash
 cd scripts/webui/js
-node aiq-client.js --board devkit3588 panel awb.mode manual
-node aiq-client.js --board devkit3588 panel awb.gainB 300        # ×256 口径
-node aiq-client.js --board devkit3588 panel ccm.saturation 128   # 128=中性
-node aiq-client.js --board devkit3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2,"bgain":1.8}'
-node aiq-client.js --board devkit3588 --transport unix panel awb.gainR 300   # 强制 unix 直连
-node aiq-client.js --board devkit3588 paths                       # 常用路径速查
+node aiq-client.js --host rk3588 panel awb.mode manual
+node aiq-client.js --host rk3588 panel awb.gainB 300        # ×256 口径
+node aiq-client.js --host rk3588 panel ccm.saturation 128   # 128=中性
+node aiq-client.js --host rk3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2,"bgain":1.8}'
+node aiq-client.js --host rk3588 --transport unix panel awb.gainR 300   # 强制 unix 直连
+node aiq-client.js --host rk3588 paths                       # 常用路径速查
 ```
 
 - 协议细节（封包/命令表/单位换算三口径/通道互斥）→ `references/tool-server-protocol.md`。

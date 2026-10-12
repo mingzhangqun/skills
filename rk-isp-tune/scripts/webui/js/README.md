@@ -59,11 +59,11 @@ public/index.html   面板(连接/格式/档位/AE/AWB/NR/饱和度/快照/镜�
 ```bash
 cd rk-isp-tune/scripts/webui/js
 npm install                       # sharp(原生二进制) + ssh2
-node server.js [--port 8092] [--board devkit3588] [--aiq-transport auto|unix|tcp]
+node server.js [--port 8092] [--aiq-transport auto|unix|tcp]   # 连接走面板(ssh 别名/手输 IP)
 # 浏览器 http://localhost:8092
 
 # CLI 调参（skill agent 入口）
-node aiq-client.js --board devkit3588 panel awb.gainB 300        # ×256 口径
-node aiq-client.js --board devkit3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2}'
-node aiq-client.js --board devkit3588 paths
+node aiq-client.js --host rk3588 panel awb.gainB 300        # ×256 口径
+node aiq-client.js --host rk3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2}'
+node aiq-client.js --host rk3588 paths
 ```

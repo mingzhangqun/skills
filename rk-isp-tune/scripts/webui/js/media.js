@@ -5,7 +5,7 @@
 //   enumVideoDevs  --list-devices 解析
 //   probeFormats   Sensor(RAW 直解)/ISP(NV12) 两条预览通路枚举
 //   probeModes     sensor 模式表(最近邻梯子, v4l2-ctl framesizes 在 vendor 内核上是废的)
-//   sensorEntityOf sensor 实体名(boards.json 优先, 图发现兜底)
+//   sensorEntityOf sensor 实体名(图发现优先, 拓扑扫描兜底)
 //   ensureUnpacked rkcif 非紧凑布局 sysfs 设置
 //   enumSubdevCtrls sensor/VCM subdev 控件枚举(v4l2-ctl -L 含菜单项)
 // server.js 持有会话与安全策略; 这里只做"给连接问板子要事实"。
@@ -126,10 +126,8 @@ async function probeModes(conn, media, entity) {
   return [...seen.values()].sort((a, b) => a.w * a.h - b.w * b.h);
 }
 
-// sensor 实体名: boards.json 的 sensor 串优先; 陌生板从 media 拓扑抓第一个 sensor 实体
-async function sensorEntityOf(conn, media, boardSensor) {
-  const m = (boardSensor || '').match(/(m\d{2}_[fb]_\S+ \d+-[0-9a-f]+)/);
-  if (m) return m[1];
+// sensor 实体名: media 拓扑扫描兜底(图发现 cif.sensor 之外时的第二来源)
+async function sensorEntityOf(conn, media) {
   const ent = await execOnce(conn,
     `media-ctl -d ${cifMedia(media)} -p 2>/dev/null | grep -oE 'm[0-9]{2}_f_[a-zA-Z0-9_]+ [0-9]+-[0-9a-f]+' | head -1`);
   return ent.trim() || null;

@@ -75,8 +75,9 @@ rsh <板> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'   # 或 rk-aiq
 rsh <板> 'media-ctl -d /dev/media0 --links "sensor:0->csi2:0[1],..."; \
   v4l2-ctl -d /dev/videoX --set-fmt-video=width=W,height=H,pixelformat=XXXX; \
   v4l2-ctl -d /dev/videoX --stream-mmap=3 --stream-count=1 --stream-to=/tmp/cap.raw'
-rscp_from <板> /tmp/cap.raw /tmp/cap.raw
-scripts/raw2png.sh /tmp/cap.raw W H <bayer 序列> 10    # host 侧转 png 人眼确认
+# 人眼确认: rk-isp-tune web 控制台连板即此链路(raw 阶段, 快照落 /tmp/rkcam_*.jpg)
+# 离线 dump 转换脚本已随 python 全线退役——需要时翻 git 历史找 raw2png.sh
+# (packed RAW10/12、rkcif 256 对齐 stride 都处理过)
 ```
 帧中断计数应随抓取上涨；RAW 图有真实场景梯度 = sensor/MIPI/驱动全通。
 停 3A 后无 AE，sensor 曝光是驱动默认值——RAW 全黑/全白不一定是故障，手动直写再抓

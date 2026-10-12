@@ -13,9 +13,8 @@ rk-isp-tune/         skill③：实时调参 + web 控制台（scripts/webui/js/
                      server.js 预览+调参、aiq-client.js 协议客户端+CLI；python 版已退役删除）
 rk-cam-shared/       共享层，无 SKILL.md（不会被子代理识别为 skill）：
                      boards.json（板卡档案=唯一事实源：连接命令/SDK路径/芯片→ISP→iq_dir→官方文档包映射）
-                     lib.sh（rsh/rscp/rk_board_*）、isp-docs-map.md（官方文档地图）、dl/（redmine 下载器）
+                     lib.sh（rsh/rscp/rk_board_*）、isp-docs-map.md（官方文档地图）
 release/             发布版，独立 git 仓库（嵌套）；.gitignore 用锚定的 /release/ 排除
-tools/release/       发布模板（README/boards.json 占位版等，整文件覆盖进 release）
 mkrelease.sh         一键重建发布版
 diagram/             架构图（随发布拷入 release/diagram/）
 ```
@@ -39,17 +38,17 @@ source rk-cam-shared/lib.sh
 rk_check_board devkit3588
 rsh devkit3588 'v4l2-ctl --list-devices'
 cd rk-isp-tune/scripts/webui/js && npm install   # 首次(sharp/ssh2)
-node server.js --board devkit3588                 # web 预览+调参 http://localhost:8092
-node aiq-client.js --board devkit3588 paths       # CLI 调参
+node server.js                                    # web 预览+调参 http://localhost:8092(面板选板)
+node aiq-client.js --host rk3588 paths            # CLI 调参(ssh 别名直连)
 ```
 
-git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq@local>`）。webui 走 node（js/ 目录 `npm install`）；仅 rk-sensor-bringup 的 raw2png.sh 还用 python numpy（`~/.venvs/rk-cam`，系统 python3 PEP668 且无 numpy）。
+git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq@local>`）。仓库无 python 依赖（webui 走 node，js/ 目录 `npm install`）。
 
 ## 发布体系（mkrelease.sh 的不变式）
 
 - release/ 是**给外人用的独立仓库**：开发版的私有信息（`mingzq|srv78|devkit3588|industrial|192.168.1.77|w/notes|recomputer|-J pve|~/mnt/srv78/rk/sdk/isp`）由 python 脱敏块与审计 grep 双重拦截——**任何命中直接中止**。新增引用本机路径/板名时，同步在 mkrelease.sh 脱敏规则里加替换。
-- 三个文件走模板覆盖（release README、rk-cam-shared README、boards.json 占位版，在 tools/release/ 维护）；其余从开发版拷贝后文本替换。
-- `.gitignore` 的 `/release/` 必须保持**锚定**（曾因无锚定把 tools/release/ 模板一并忽略，模板丢过一次）。
+- 四个文件走模板覆盖（release README、rk-cam-shared README、boards.json 占位版、release/.gitignore）——模板以 heredoc 内嵌在 mkrelease.sh 第 4 步（2026-10-12 从 tools/release/ 收编，目录已删）；其余从开发版拷贝后文本替换。
+- `.gitignore` 的 `/release/` 必须保持**锚定**——不锚定的 glob 会误伤仓库其它同名目录（历史教训：曾把模板目录一并忽略，模板丢过一次）。
 
 ## 板上安全红线（改 aiq-client.js / server.js 前必读）
 

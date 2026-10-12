@@ -4,7 +4,6 @@
 // 面板驱动: ~/.ssh/config 主机或手动 ip/密码连接; 格式框枚举板上 video 节点
 // 支持的格式(RAW 直解=rkcif / NV12=ISP mainpath)可切换。
 // 用法: node server.js [--port 8092] [--size 1920x1080] [--quality 70]
-//                    [--board <boards.json 名>](启动即连)
 //                    [--aiq-transport auto|unix|tcp] [--aec-svc rkaiq_3A]
 const http = require('http');
 const fs = require('fs');
@@ -20,7 +19,6 @@ const { AiqClient } = require('./aiq-client');
 const sharp = require('sharp');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const BOARDS = require('../../../../rk-cam-shared/boards.json').boards;   // 相对解析(symlink 安装走 realpath)
 const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);
 const AEC_SVC = arg('--aec-svc', 'rkaiq_3A');            // 3A systemd 服务名(手动曝光安全序列用)
 const AIQ_TRANSPORT = arg('--aiq-transport', 'auto');    // auto|unix|tcp, 语义见 aiq-client.js 头注
@@ -89,35 +87,19 @@ function slog(s, lvl = 'info') {      // lvl: ok(绿)/info(默认灰)/warn(黄)/
   console.log(`[${line.t}] ${line.s}`);
 }
 
-// 安全前置(只读): boards.json 认识的主机 → 严格档位检查, 不在安全档拒绝;
-// 陌生主机 → best-effort 探测 sensor 实体, 超大分辨率仅告警(用户主动指板的选择)。
-async function preflight(conn, alias) {
-  const b = BOARDS.find(x => x.connect.split(/\s+/).pop() === alias);
-  if (b) {
-    const m = (b.sensor || '').match(/(m\d{2}_[fb]_\S+ \d+-[0-9a-f]+)/);
-    if (m) {
-      const cur = await execOnce(conn,
-        `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${m[1]}":0[fmt]' 2>/dev/null`);
-      const sz = cur.match(/fmt:\S+\/(\d+)x(\d+)/);
-      if (sz && (+sz[1] > W || +sz[2] > H)) {       // 只拦超大档(DDR readback panic 红线)
-        throw Error(`sensor at ${sz[1]}x${sz[2]} > ${W}x${H} (online-stats safe mode)`
-          + ` — full-res streaming risks DDR panic; switch mode down first`);
-      }
-      return;
-    }
+// 安全前置(只读, 全员强制): 图发现拿 sensor 实体 → 查当前档位, 超在线统计安全档
+// 一律拒绝。DDR readback panic 是内核级风险, 不分注册板/陌生板(旧版陌生板只告警
+// 是 python 时代遗留, 2026-10-12 收紧)。图里没 sensor 实体时无从探测, 跳过。
+async function preflight() {
+  const entity = session.media.cif && session.media.cif.sensor;
+  if (!entity) return;
+  const cur = await execOnce(session.conn,
+    `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
+  const sz = cur.match(/fmt:\S+\/(\d+)x(\d+)/);
+  if (sz && (+sz[1] > W || +sz[2] > H)) {           // 只拦超大档(DDR readback panic 红线)
+    throw Error(`sensor at ${sz[1]}x${sz[2]} > ${W}x${H} (online-stats safe mode)`
+      + ` — full-res streaming risks DDR panic; switch mode down first`);
   }
-  try {
-    const ent = await execOnce(conn,
-      `media-ctl -d ${cifMedia(session.media)} -p 2>/dev/null | grep -oE 'm[0-9]{2}_f_[a-zA-Z0-9_]+ [0-9]+-[0-9a-f]+' | head -1`);
-    const e = ent.trim();
-    if (e) {
-      const cur = await execOnce(conn,
-        `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${e}":0[fmt]' 2>/dev/null`);
-      const m = cur.match(/(\d+)x(\d+)/);
-      if (m && +m[1] > W) console.error(`[safety warn] unknown-host sensor ${e} at ${m[0]},`
-        + ` above ${W}x${H} safe mode — streaming risks panic, continuing is user's choice`);
-    }
-  } catch { /* 探测失败不拦 */ }
 }
 
 async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
@@ -132,14 +114,12 @@ async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
     session.conn = conn;
     session.host = opts.alias || opts.host;
     session.connectOpts = opts;      // 模式切换等操作另开独立连接时复用连接参数
-    // 看门狗直写/直控面板用的 sensor subdev: 图发现(实体→节点)优先, boards.json/静态默认兜底
-    const b = BOARDS.find(x => x.connect.split(/\s+/).pop() === opts.alias);
     session.media = await probeMedia(conn);          // rkaiq 同款: 图发现先行, 供 cifMedia(session.media)/mainpath 用
-    session.subdev = (session.media.cif && session.media.cif.sensorNode)
-        || ((b || {}).sensor || '').match(/subdev=([^\s)]+)/)?.[1] || '/dev/v4l-subdev2';
+    // 看门狗直写/直控面板用的 sensor subdev: 图发现(实体→节点)优先, 静态默认兜底
+    session.subdev = (session.media.cif && session.media.cif.sensorNode) || '/dev/v4l-subdev2';
     session.vcmNode = (session.media.vcm && session.media.vcm.node) || null;   // 对焦马达(图发现)
     vcmHold(true);   // raw 阶段持握 VCM 节点(否则 v4l2-ctl 短命写 → close 即断电弹回, 白写)
-    await preflight(conn, opts.alias);
+    await preflight();
     session.devs = await enumVideoDevs(conn);
     session.formats = await probeFormats(conn, session.devs,
                                          session.media.isp && session.media.isp.mainpath,
@@ -147,9 +127,9 @@ async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
     if (!session.formats.length) throw Error('no usable formats on board (neither rkcif RAW nor mainpath NV12)');
     session.fmt = session.formats.find(f => f.kind === 'raw') || session.formats[0];  // 默认 RAW
     if (session.fmt.kind === 'raw') await ensureUnpacked(conn);
-    // sensor 实体: 图发现优先(rkaiq 同款拓扑反查), boards.json/实体名扫描兜底
+    // sensor 实体: 图发现优先(rkaiq 同款拓扑反查), 拓扑扫描兜底
     session.sensorEntity = (session.media.cif && session.media.cif.sensor)
-        || await sensorEntityOf(conn, session.media, (b || {}).sensor || '');
+        || await sensorEntityOf(conn, session.media);
     session.modes = session.sensorEntity ? await probeModes(conn, session.media, session.sensorEntity) : [];
     if (session.sensorEntity) {                     // 当前档位(供模式框高亮 + 尺寸跟随)
       const cur = await execOnce(conn,
@@ -562,10 +542,4 @@ const srv = http.createServer((req, res) => {
 const port = parseInt(arg('--port', '8092'));
 srv.listen(port, '0.0.0.0', async () => {
   console.log(`\n  ==> JS 控制台(预览+调参): http://localhost:${port} — 左侧面板选板连接\n`);
-  const name = arg('--board', null);           // 启动即连(可选)
-  if (name) {
-    const alias = (BOARDS.find(x => x.name === name) || {}).connect?.split(/\s+/).pop() || name;
-    try { const r = await sessionConnect({ alias }); console.log(`[session] connected ${r.host} → ${r.fmt}`); }
-    catch (e) { console.error(`[会话] 连接 ${name} 失败: ${e.message}`); }
-  }
 });
