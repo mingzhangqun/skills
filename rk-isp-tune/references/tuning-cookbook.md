@@ -90,8 +90,8 @@
 
 1. web 控制台/aiq-client 实时参数记录下来（AE target 类实时参数不一定能直接落 IQ——uapi 改的是运行态）
 2. 对应改 IQ 文件段（iq-params-map.md §2 的映射）+ `rkisp_parser` 校验
-3. 推板重启验证（命令序列见 ../rk-aiq-runtime/references/iqfile-guide.md §4）
-4. 长期固化: 文件放回 SDK 源码树 `rkaiq/iqfiles/<ispXX>/` 再出镜像（防全刷回退——实测教训见 rk-aiq-runtime/iqfile-guide.md §4）
+3. 推板重启验证（命令序列见同目录 iqfile-guide.md §4）
+4. 长期固化: 文件放回 SDK 源码树 `rkaiq/iqfiles/<ispXX>/` 再出镜像（防全刷回退——实测教训见同目录 iqfile-guide.md §4）
 
 ## 7. 上游文档（深入）
 

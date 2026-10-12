@@ -16,7 +16,7 @@ cd "$ROOT"
 # 1) 清空 release（保留 .git）
 find "$REL" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 # 2) 拷贝开发版（排除 pyc 缓存）
-for d in rk-sensor-bringup rk-aiq-runtime rk-isp-tune webui; do
+for d in rk-sensor-bringup rk-isp-tune webui; do
     cp -r "$ROOT/$d" "$REL/$d"
 done
 find "$REL" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
@@ -40,13 +40,13 @@ edit("rk-sensor-bringup/SKILL.md", [
     ("- SDK 根：RK3588=`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk`，RK3576=`/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK`。",
      "- SDK 根：文档统一用 `$SDK` 指代你的 Rockchip Linux SDK 根（如 `~/rk/rk3588/linux6.1-sdk`）。"),
 ])
-edit("rk-aiq-runtime/references/aiq-architecture.md", [
+edit("rk-isp-tune/references/aiq-architecture.md", [
     ("- RK3588: `$SDK/external/camera_engine_rkaiq/`（`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk/external/camera_engine_rkaiq`）",
      "- RK3588: `$SDK/external/camera_engine_rkaiq/`（如 `~/rk/rk3588/linux6.1-sdk/external/camera_engine_rkaiq`）"),
     ("- RK3576: 同上 + 独立调参树 `/home/mingzq/mnt/srv78/rk/rk3576/camera_engine_rkaiq`（branch `linux-6.1-stan-rkr6`，已有 build_test/ 配 ISP39/rk3576）",
      "- RK3576: 同上；若你有单独 clone 的 rkaiq 调参工作树也可直接用（配 `-DRKAIQ_TARGET_SOC=rk3576 -DISP_HW_V39`）"),
 ])
-edit("rk-aiq-runtime/references/rebuild.md", [
+edit("rk-isp-tune/references/rebuild.md", [
     ("独立树 `/home/mingzq/mnt/srv78/rk/rk3576/camera_engine_rkaiq`（remote 指 192.168.1.77 内网 gerrit，branch `linux-6.1-stan-rkr6`）：",
      "独立树（自行 clone 的 camera_engine_rkaiq，用于脱离 SDK 快速改 rkaiq）："),
     ("cd /home/mingzq/mnt/srv78/rk/rk3576/camera_engine_rkaiq", "cd <你的独立树路径>"),
@@ -78,7 +78,6 @@ Rockchip sensor 开发 + ISP 调试技能集（Claude Code skills）。面向 RK
 | 目录 | skill | 覆盖 |
 |---|---|---|
 | `rk-sensor-bringup/` | sensor 点亮→出图 | 硬件/I2C 检查、驱动移植、camera DTS、media 拓扑验证、RAW 抓图解码 |
-| `rk-aiq-runtime/` | rkaiq / 3A server 运行 | 启停/日志/IQ 文件链路/重编部署/排障 |
 | `rk-isp-tune/` | ISP 调参 + web 预览 | rkaiq 调参协议实时调参（unix 直连 3A 优先 / tool_server 5543 兜底，逆向文档+node 客户端）、MJPEG web 控制台、IQ 静态调参 |
 
 ## 安装
@@ -86,7 +85,7 @@ Rockchip sensor 开发 + ISP 调试技能集（Claude Code skills）。面向 RK
 ```bash
 git clone <repo> ~/rk-camera-skills
 # 三个目录都链接进 Claude skills 目录
-for s in rk-sensor-bringup rk-aiq-runtime rk-isp-tune; do
+for s in rk-sensor-bringup rk-isp-tune; do
   ln -sfn ~/rk-camera-skills/$s ~/.claude/skills/$s
 done
 ```

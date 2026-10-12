@@ -62,10 +62,10 @@
 - **CIS 驱动**：ISP2.0 ~ ISP3.2lite 之间互相兼容；ISP1.X 之间互相兼容
 - **ISP 效果参数（IQ 文件）**：ISP1.X 之间互相兼容；**ISP2.0 ~ ISP3.9 互不兼容**
 
-实战印证（devkit3588 上踩过）：isp39 的 IQ 文件给 ISP30 的板 → rkaiq init 段空指针 SIGSEGV（见 rk-aiq-runtime/troubleshooting.md §1.5）。**移植 IQ 前先对照本表核代际**。
+实战印证（devkit3588 上踩过）：isp39 的 IQ 文件给 ISP30 的板 → rkaiq init 段空指针 SIGSEGV（见 rk-isp-tune/references/troubleshooting.md §1.5）。**移植 IQ 前先对照本表核代际**。
 
 ## 与其他 reference 的关系
 
 - 代际定了 → 移植驱动选参考型号看 `driver-porting.md`（驱动兼容表 + SDK 里找现成驱动）
 - 接口定了 → DTS 链路模板看 `dts-reference.md`（DPHY 版本影响 data-lanes/带宽预算）
-- 芯片→ISP→iqfiles 目录映射见 `../../rk-aiq-runtime/references/iqfile-guide.md`
+- 芯片→ISP→iqfiles 目录映射见 `../../rk-isp-tune/references/iqfile-guide.md`

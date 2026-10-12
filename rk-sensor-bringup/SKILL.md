@@ -5,7 +5,7 @@ description: >-
   v4l2/media-ctl 抓 RAW 图。适用于"sensor 不出图/黑屏/花屏/无 /dev/media 节点/i2c 不通/
   camera probe 失败/点亮摄像头/bring-up/新 sensor 移植/MIPI 链路/帧中断为 0"等场景。
   支持 RK3588 (ISP30) / RK3576 (ISP39) Linux SDK。点到 ISP 调参/3A server 运行/实时预览时
-  转到 rk-aiq-runtime 与 rk-isp-tune。
+  转到 rk-isp-tune。
 ---
 
 # RK Sensor Bring-up（点亮 → 出图）
@@ -84,7 +84,7 @@ ssh <别名> 'media-ctl -d /dev/media0 --links "sensor:0->csi2:0[1],..."; \
 
 ### 阶段 8 — ISP 出图（3A server + NV12）
 sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
-- 确认 `/etc/iqfiles/` 有匹配 sensor 的 IQ 文件（无则先拷一个近似型号的顶上，详见 rk-aiq-runtime skill）
+- 确认 `/etc/iqfiles/` 有匹配 sensor 的 IQ 文件（无则先拷一个近似型号的顶上，详见 rk-isp-tune skill）
 - `ssh <别名> '/etc/init.d/S40rkaiq_3A start'`（systemd 镜像：`systemctl start rkaiq_3A`）
 - 从 rkisp mainpath 节点抓 NV12，或直接用 **rk-isp-tune skill 的 web 控制台**实时看图（推荐——阶段 7~8 之间反复用它确认图像质量）
 
@@ -101,5 +101,5 @@ sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 
 ## 3. 交接
 
-- 3A server 起不来、IQ 文件匹配、rkaiq 重编 → **rk-aiq-runtime**
+- 3A server 起不来、IQ 文件匹配、rkaiq 重编 → **rk-isp-tune**（§3 运行时）
 - 图像质量问题（偏色/噪点/曝光）、实时调参、web 预览 → **rk-isp-tune**

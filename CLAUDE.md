@@ -8,7 +8,6 @@ Rockchip camera 技能集（Claude skills）的开发真身：三个 skill + 一
 
 ```
 rk-sensor-bringup/   skill①：sensor 点亮→出图（8 阶段流程 + references）
-rk-aiq-runtime/      skill②：rkaiq/3A server 运行与排障
 rk-isp-tune/         skill③：实时调参知识（IQ 参数地图/调参手册/协议文档）
 webui/               web 控制台（js/，node 单运行时，根目录独立产品——skill 共用工作台，
                      后续以单文件 dist 发布）：server.js 预览+调参、aiq-client.js 协议客户端+CLI
@@ -56,7 +55,7 @@ devkit3588（seeed rkaiq 镜像）实测出的致命操作，已封禁，勿"修
 4. AEC 冷启动死锁（引擎清零曝光→stats 全黑→死循环）的解锁看门狗在 server.js `startStream()` 内联（阈值 25/2帧/30s 冷却，手动冻结模式下不抢写），别删。
 5. 板子 DVFS 已钉 performance（dvfs-pin.service）——防 rk860 供电 I2C 风暴 panic；测性能/功耗前别动它。
 
-细节与证据链：`rk-aiq-runtime/references/troubleshooting.md`、`rk-isp-tune/references/tool-server-protocol.md`。
+细节与证据链：`rk-isp-tune/references/troubleshooting.md`、`rk-isp-tune/references/tool-server-protocol.md`。
 
 ## 官方文档引用纪律
 

@@ -37,7 +37,7 @@
 - 结构（ISP30 xml）: 顶层按 `Version`/` SensorInfo` + 各模块段；每段常见三部分:
   `..._ctrl`（使能/模式）+ `normal`（正常光，可按 ISO 分段 `..._ratio`）+ `hdr`（HDR 分支）。
 - **按 ISO 分段**是 IQ 文件的核心威力（实时 uapi 只有当前 ISO 档）: NR/Sharp 的强度表 `iso` 数组 + 参数数组一一对应。
-- ISP39 json 是同构的 json 版（段名 `scene_isp39` 一代一个键——代际错配即崩，见 rk-aiq-runtime/iqfile-guide.md）。
+- ISP39 json 是同构的 json 版（段名 `scene_isp39` 一代一个键——代际错配即崩，见同目录 iqfile-guide.md）。
 - 改完必过 `rkisp_parser`（HOST_DIR/bin）校验再推板。
 
 ## 4. 单位与常见坑
@@ -54,5 +54,5 @@
 2. `scp <别名>:/etc/iqfiles/<file> .` 拉到本地
 3. 改段（模块/ISO 段/值）
 4. `rkisp_parser <file>` 校验
-5. 推回+重启（见 ../rk-aiq-runtime/references/iqfile-guide.md §4）
+5. 推回+重启（见同目录 iqfile-guide.md §4）
 6. web 控制台看效果（预览+快照量化：拉普拉斯均值=清晰度、亮度均值=曝光）

@@ -44,7 +44,7 @@ sensor 实体在，但 link 段缺失/无 ENABLED
      · 花屏/绿屏 → bayer 序列与实际不符（SRGGB10 vs SBGGR10）
      · 图错位/撕裂 → stride/位宽（RAW10 packed vs unpacked）
 RAW 图 OK（阶段 7 过），ISP 不出图
- └→ 转 rk-aiq-runtime：3A server 起没起、IQ 文件匹配、
+ └→ 转 rk-isp-tune：3A server 起没起、IQ 文件匹配、
     TX 节点 open 失败（见 §4 报错表）
 ```
 
