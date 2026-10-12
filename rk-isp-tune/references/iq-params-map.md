@@ -50,7 +50,7 @@
 
 ## 5. 静态调参工作流（推荐顺序）
 
-1. `ssh 别名 'dmesg | grep -i iq'` 确认当前加载的 IQ 文件名
+1. `ssh <别名> 'dmesg | grep -i iq'` 确认当前加载的 IQ 文件名
 2. `scp <别名>:/etc/iqfiles/<file> .` 拉到本地
 3. 改段（模块/ISO 段/值）
 4. `rkisp_parser <file>` 校验

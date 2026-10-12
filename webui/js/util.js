@@ -64,7 +64,7 @@ function execOnce(conn, cmd, timeoutMs = 5000) {
   });
 }
 
-module.exports = { sleep, connectBoard, connectDirect, execOnce, resolveAlias, sshHosts, sshHostsAlive };
+module.exports = { sleep, connectBoard, connectDirect, execOnce, sshHosts, sshHostsAlive };
 
 // ---- ~/.ssh/config 主机清单(面板下拉数据源; 排除通配) ----
 // sshHostsAlive 只留实测可连的: BatchMode 无密码握手探活(与面板连接路径同为密钥认证

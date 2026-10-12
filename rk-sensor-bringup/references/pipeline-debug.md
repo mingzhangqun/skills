@@ -48,7 +48,7 @@ RAW 图 OK（阶段 7 过），ISP 不出图
     TX 节点 open 失败（见 §4 报错表）
 ```
 
-## 2.5 RAW 直读三坑（2026-09 实战沉淀，devkit3588/imx708）
+## 2.5 RAW 直读坑（2026-09~10 实战沉淀，devkit3588/imx708，增至 6 条）
 
 1. **rkcif 缩放流不能用于看颜色**：set-fmt 到小于 sensor 原生的尺寸时 rkcif 做行混合缩放，
    bayer 结构被破坏——四种子像素排列怎么 demosaic 都是伪彩（且四排列的色度统计完全相同，
@@ -93,7 +93,7 @@ media-ctl 手动使能全链 + v4l2-ctl 直抓。**成功 = 内核/DTS/供电/se
 | 6 拓扑验证 | 停 | dmesg diff 判读要干净 |
 | 7 RAW 判定性实验 | **必须停** | 手动配链 + 绕用户态的实验纯净性 |
 | 8 ISP 出图 | 起（阶段 8 本身） | — |
-| 8 之后调参/预览（console mode A） | 保持跑 | rkcif bypass(video0) 与 ISP 通路设计上共存，3A 活着才有人管曝光 |
+| 8 之后调参/预览（webui 控制台） | 保持跑 | rkcif bypass(video0) 与 ISP 通路设计上共存，3A 活着才有人管曝光 |
 
 停 3A 的副作用：无 AE，sensor 曝光是驱动默认值——RAW 全黑/全白不一定是故障，手动直写再抓
 （sensor 直写是安全红线内唯一手动曝光路径）：`v4l2-ctl -d /dev/v4l-subdevX -c exposure=1000,analogue_gain=4096`。

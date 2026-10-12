@@ -189,5 +189,5 @@ async function enumSubdevCtrls(conn, dev) {
   return ctrls;
 }
 
-module.exports = { enumVideoDevs, fourccList, probeMedia, cifMedia, probeFormats,
+module.exports = { enumVideoDevs, probeMedia, cifMedia, probeFormats,
                    ensureUnpacked, probeModes, sensorEntityOf, enumSubdevCtrls, enumNodes };

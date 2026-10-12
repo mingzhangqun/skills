@@ -20,7 +20,7 @@ description: >-
 | 快速改参数（立即生效） | `webui/js/aiq-client.js`（CLI）或控制台滑块 |
 | 固化画质 / 按 ISO 精调 | IQ 文件静态调参（references/iq-params-map.md §5 流程） |
 
-⚠ 前置：host 需要 node + `npm install`（js/ 目录，依赖 ssh2/sharp）。
+⚠ 前置：§1/§2 的 webui 工具需要 node + `npm install`（webui/js，依赖 ssh2/sharp）；§3 运行时操作只需 ssh。
 
 ## 1. Web 控制台（预览 + 调参一体，node）
 

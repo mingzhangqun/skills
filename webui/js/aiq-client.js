@@ -127,8 +127,6 @@ class AiqClient {
     }
   }
 
-  connected() { return !!this.conn; }
-
   close() {
     if (this._chan) { try { this._chan.close(); } catch {} this._chan = null; }
   }

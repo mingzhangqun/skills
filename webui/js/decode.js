@@ -44,16 +44,4 @@ function nv12Half(src, w, h, out) {
 }
 
 // 同输入基准测试(与 python _decode 同参数对比用)
-function bench(w = 1920, h = 1080, n = 100) {
-  const stride = Math.ceil((w * 2) / 256) * 256;
-  const src = Buffer.alloc(stride * h);
-  for (let i = 0; i < src.length; i += 2) src.writeUInt16LE((i * 37) & 0x3ff, i); // 伪像素
-  const out = Buffer.allocUnsafe((w >> 1) * (h >> 1) * 3);
-  for (let i = 0; i < 10; i++) rg10uHalf(src, w, h, stride, out);   // 预热 JIT
-  const t0 = process.hrtime.bigint();
-  for (let i = 0; i < n; i++) rg10uHalf(src, w, h, stride, out);
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6 / n;
-  return { msPerFrame: ms, stride, frameBytes: stride * h };
-}
-
-module.exports = { rg10uHalf, nv12Half, bench };
+module.exports = { rg10uHalf, nv12Half };

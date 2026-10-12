@@ -16,11 +16,11 @@ description: >-
 
 ```bash
 # <别名> = ~/.ssh/config 里你的板(免密); 连接选项(跳板/端口/密钥)都写 ssh config, 无注册表
-ssh rk3588 'uname -r; ls /dev/media*; pgrep -af rkaiq_3A_server'   # 连通 + camera 栈在位检查
+ssh <别名> 'uname -r; ls /dev/media*; pgrep -af rkaiq_3A_server'   # 连通 + camera 栈在位检查
 ```
 
-- 板卡连接走 `~/.ssh/config` 别名（文档统一 `ssh <别名>`）；SDK 路径统一 `$SDK` 指代，别硬编码。
-- SDK 根：RK3588=`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk`，RK3576=`/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK`。
+- 板卡连接走 `~/.ssh/config` 别名（文档统一 `ssh <别名>`）；SDK 路径统一 `$SDK` 指代。
+- SDK 根（本机事实源，发布版自动替换为 `$SDK` 示例）：RK3588=`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk`，RK3576=`/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK`。
 - sensor 驱动目录：`$SDK/kernel/drivers/media/i2c/`（RK3588 有 201 个现成驱动——**先查有没有现成的**，别急着移植）。
 
 ## 1. 八阶段主流程
@@ -66,21 +66,16 @@ ssh <别名> 'cat /proc/interrupts | grep -iE "cif|csi"'   # 记下基线
 → 排障树、常见报错速查、噪声日志清单读 `references/pipeline-debug.md`
 
 ### 阶段 7 — RAW 出图（验证 sensor 真在出数据）
-**前置：先停 3A server**（`S40rkaiq_3A` 开机自启，别默认它没跑）——它持有 media pipeline，
-手动 link/格式配置会和它打架（sensor 模式切换必须重启 3A 即是实证），dmesg 也被其探测噪声刷屏：
+**前置：先停 3A server**（它持有 media pipeline，手动配置会和它打架）：
+`ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'`
 ```bash
-ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'
-# 手动使能链路后直抓（判定性实验——绕过所有用户态）
 ssh <别名> 'media-ctl -d /dev/media0 --links "sensor:0->csi2:0[1],..."; \
   v4l2-ctl -d /dev/videoX --set-fmt-video=width=W,height=H,pixelformat=XXXX; \
   v4l2-ctl -d /dev/videoX --stream-mmap=3 --stream-count=1 --stream-to=/tmp/cap.raw'
-# 人眼确认: rk-isp-tune web 控制台连板即此链路(raw 阶段, 快照落 /tmp/rkcam_*.jpg)
-# 离线 dump 转换脚本已随 python 全线退役——需要时翻 git 历史找 raw2png.sh
-# (packed RAW10/12、rkcif 256 对齐 stride 都处理过)
 ```
 帧中断计数应随抓取上涨；RAW 图有真实场景梯度 = sensor/MIPI/驱动全通。
-停 3A 后无 AE，sensor 曝光是驱动默认值——RAW 全黑/全白不一定是故障，手动直写再抓
-（sensor 直写是安全红线内唯一手动曝光路径）：`ssh <别名> 'v4l2-ctl -d /dev/v4l-subdevX -c exposure=1000,analogue_gain=4096'`
+人眼确认（webui 控制台 raw 阶段即此链路）、停 3A 后全黑需先直写曝光、packed/stride 坑、
+3A 开关时点总表 → **完整版在 `references/pipeline-debug.md` §2.5/§3**（本节只留骨架防跳步）。
 
 ### 阶段 8 — ISP 出图（3A server + NV12）
 sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：

@@ -37,7 +37,7 @@ def edit(rel, pairs):
     p.write_text(s)
 
 edit("rk-sensor-bringup/SKILL.md", [
-    ("- SDK 根：RK3588=`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk`，RK3576=`/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK`。",
+    ("- SDK 根（本机事实源，发布版自动替换为 `$SDK` 示例）：RK3588=`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk`，RK3576=`/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK`。",
      "- SDK 根：文档统一用 `$SDK` 指代你的 Rockchip Linux SDK 根（如 `~/rk/rk3588/linux6.1-sdk`）。"),
 ])
 edit("rk-isp-tune/references/aiq-architecture.md", [

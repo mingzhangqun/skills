@@ -136,7 +136,6 @@ async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
     // sensor 实体: 图发现优先(rkaiq 同款拓扑反查), 拓扑扫描兜底
     session.sensorEntity = (session.media.cif && session.media.cif.sensor)
         || await sensorEntityOf(conn, session.media);
-    session.modes = session.sensorEntity ? await probeModes(conn, session.media, session.sensorEntity) : [];
     if (session.sensorEntity) {                     // 当前档位(供模式框高亮 + 尺寸跟随)
       const cur = await execOnce(conn,
         `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${session.sensorEntity}":0[fmt]' 2>/dev/null`);
@@ -281,11 +280,18 @@ const srv = http.createServer((req, res) => {
     return json({ formats: session.formats, current: session.fmt && session.fmt.id });
   }
   // sensor 支持的分辨率档位(modes)与各节点像素格式(formats.fourccs), 连接时探测缓存
+  // 模式表懒探测: 前端 modebox 已删, 连接期预跑 11 档梯子(~22 条命令)是纯成本——
+  // 首次 /api/modes 或 /api/mode 时才探测并缓存(脚本/agent 入口)。
+  async function ensureModes() {
+    if (session.modes.length || !session.sensorEntity) return;
+    session.modes = await probeModes(session.conn, session.media, session.sensorEntity);
+  }
   if (u.pathname === '/api/modes') {
     if (!session.conn) return json({ error: 'not connected' }, 503);
-    return json({ sensor: session.sensorEntity,
+    return (async () => { await ensureModes();
+      return json({ sensor: session.sensorEntity,
                   modes: session.modes.map(m => ({ ...m, risk: modeRisk(m) })),
-                  formats: session.formats });
+                  formats: session.formats }); })();
   }
   // 全量 video 节点清单 + 实时占用(holder): fourcc 懒探测缓存(首查 ~2s), fuser 只读查打开者。
   // 注意 rkaiq_3A_server 常驻打开多个节点属 prepare 常态(open≠streaming, 可共存);
@@ -322,6 +328,7 @@ const srv = http.createServer((req, res) => {
     return (async () => {
       try {
         const req2 = JSON.parse((await body()) || '{}');
+        await ensureModes();
         const m = session.modes.find(x => x.size === req2.size);
         if (!session.conn || !session.sensorEntity) return json({ error: 'not connected' }, 503);
         if (!m) return json({ error: `unknown mode ${req2.size}` }, 400);
