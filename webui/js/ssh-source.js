@@ -13,7 +13,7 @@ class SshRawSource {
     if (!stride) throw new Error('stride required (probeBpl measured BpL)');
     this.stride = stride; this.frameBytes = stride * h;
     this.paused = false; this.stopped = false; this._backoff = 1.5; this._chan = null;
-    this.frames = 0;
+    this.frameCount = 0;
   }
 
   pause() { this.paused = true; this._closeChan(); }   // 主动停流(subdev 写的安全窗口), 不自动重启
@@ -31,7 +31,7 @@ class SshRawSource {
       if (this.stopped) return;
       // 死流重连必须留痕(2026-10-13 实证: fps=0 时 fuser 空 log 空, 全靠板上手测);
       // pause 窗口是主动停流不记。
-      if (!this.paused) log(`[src] stream ended (${this.frames} frames so far), retry in ${this._backoff}s`);
+      if (!this.paused) log(`[src] stream ended (${this.frameCount} frames so far), retry in ${this._backoff}s`);
       await sleep(this._backoff * 1000);            // 首退避 1.5s: 给板上 v4l2-ctl 自然退出
       this._backoff = Math.min(this._backoff * 2, 10);
     }
@@ -54,7 +54,7 @@ class SshRawSource {
           const n = Math.floor(pending.length / this.frameBytes);
           if (n > 1) pending = pending.subarray((n - 1) * this.frameBytes);  // 丢旧留新
           this._backoff = 1.5;                        // 健康帧: 退避复位
-          this.frames++;
+          this.frameCount++;
           yield pending.subarray(0, this.frameBytes);  // 零拷贝视图
           pending = pending.subarray(this.frameBytes);
         }

@@ -174,8 +174,8 @@ async function sessionConnect(opts) {
     session.fmt.bpl = pr.bpl;
     if (!pr.bpl)
       throw Error('BpL unreadable: get-fmt output missing "Bytes per Line"');
-    if (pr.bpl !== dims0.w * 2)
-      throw Error(`layout mismatch: BpL ${pr.bpl} ≠ unpacked ${dims0.w * 2}`
+    if (pr.bpl !== session.fmt.w * 2)
+      throw Error(`layout mismatch: BpL ${pr.bpl} ≠ unpacked ${session.fmt.w * 2}`
         + ` (compact_test sysfs write failed — stream would be garbled)`);
     boardInfoPoll(conn, session.state, 1).catch(() => {});
     await stop3A(conn);
