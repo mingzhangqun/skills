@@ -1,9 +1,9 @@
 'use strict';
 // media.js — 板端 media/视频节点/subdev 探测层(无状态, 全部显式传参):
-//   probeMedia     media 图发现(rkaiq_3A_server.cpp 枚举法): sensor/ISP/VCM 三元
+//   probeMedia     media 图发现(rkaiq_3A_server.cpp 枚举法): sensor/VCM
 //   cifMedia       cif 图的 media 设备(缺省回落 /dev/media0)
 //   enumVideoDevs  --list-devices 解析
-//   probeFormats   Sensor(RAW 直解)/ISP(NV12) 两条预览通路枚举
+//   probeFormats   Sensor(RAW 直解)通路枚举(raw-only)
 //   probeModes     sensor 模式表(最近邻梯子, v4l2-ctl framesizes 在 vendor 内核上是废的)
 //   sensorEntityOf sensor 实体名(图发现优先, 拓扑扫描兜底)
 //   ensureUnpacked rkcif 非紧凑布局 sysfs 设置
@@ -25,7 +25,8 @@ async function enumVideoDevs(conn) {
   return sec.filter(s => s.nodes.length);
 }
 
-const fourccList = s => (s.match(/'([A-Z0-9]{4})'/g) || []).map(x => x.slice(1, -1));  // 节点全量 fourcc
+// 节点全量 fourcc(probeFormats/enumNodes 内部用, 无外部消费者不导出)
+const fourccList = s => (s.match(/'([A-Z0-9]{4})'/g) || []).map(x => x.slice(1, -1));
 
 // ---- media 图发现(参照 rkaiq_3A_server.cpp 枚举法, 不硬编码 /dev/mediaN) ----
 // rkaiq 原生: 遍历 /dev/media0..15, 图内找齐 rkisp 实体集(mainpath/params/stats/isp-subdev)
@@ -48,7 +49,7 @@ async function probeMedia(conn) {
     const n = ln.match(/^device node name (\/dev\/(?:video|v4l-subdev)\d+)$/);
     if (n && cur.last) cur.nodes[cur.last] = n[1];
   }
-  const res = { cif: null, isp: null, vcm: null };
+  const res = { cif: null, vcm: null };
   for (const g of Object.values(graphs)) {
     const sensor = g.entities.find(x => /^m\d{2}_[fb]_/.test(x) && g.pads[x] >= 1);
     if (sensor && g.entities.some(x => /^rkcif/.test(x)) && !res.cif) {
@@ -57,41 +58,20 @@ async function probeMedia(conn) {
       const vcmEnt = g.entities.find(x => /^m\d{2}_f_/.test(x) && x !== sensor && g.nodes[x]);
       if (vcmEnt) res.vcm = { entity: vcmEnt, node: g.nodes[vcmEnt] };  // 对焦马达(独立 subdev)
     }
-    if (g.nodes['rkisp_mainpath'] && !res.isp)
-      res.isp = { media: Object.keys(graphs).find(k => graphs[k] === g),
-                  mainpath: g.nodes['rkisp_mainpath'] };
   }
   return res;
 }
 const cifMedia = media => (media && media.cif && media.cif.media) || '/dev/media0';
 
-// 枚举可选格式(读板判断, 不硬编码):
-//   RAW 直解: rkcif 首节点, 驱动报 RG10/BA10/... (拉流用非紧凑 RG10U)
-//   ISP 出图: rkisp_mainpath 首节点, 驱动报 NV12
-async function probeFormats(conn, devs, mainpathDev, size) {
-  const out = [];
-  const find = async (re) => {
-    const s = devs.find(x => re.test(x.name) && x.nodes.length);
-    if (!s) return null;
-    const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
-    return { dev: s.nodes[0], fmts };
-  };
-  const cif = await find(/rkcif/);
-  if (cif) {
-    const fourcc = (cif.fmts.match(/'((?:RG|BA|GB|BG)10)'/) || [])[1];  // 首个 bayer fourcc
-    if (fourcc) out.push({ id: `${fourcc}U`, kind: 'raw', dev: cif.dev,
-                           w: size.w, h: size.h, label: 'Sensor', fourccs: fourccList(cif.fmts) });
-  }
-  // mainpath: 图发现(rkaiq 枚举法)优先, 回落 --list-devices 首节点
-  const mpDev = mainpathDev || ((devs.find(x => /mainpath/.test(x.name) && x.nodes.length) || {}).nodes || [])[0];
-  if (mpDev) {
-    const fmts = await execOnce(conn, `v4l2-ctl -d ${mpDev} --list-formats`);
-    if (/'NV12'/.test(fmts)) {
-      out.push({ id: 'NV12', kind: 'nv12', dev: mpDev,
-                 w: size.w, h: size.h, label: 'ISP', fourccs: fourccList(fmts) });
-    }
-  }
-  return out;
+// 枚举预览通路(raw-only): rkcif 首节点, 驱动报 RG10/BA10/... bayer(拉流用非紧凑 RG10U)
+async function probeFormats(conn, devs, size) {
+  const s = devs.find(x => /rkcif/.test(x.name) && x.nodes.length);
+  if (!s) return [];
+  const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
+  const fourcc = (fmts.match(/'((?:RG|BA|GB|BG)10)'/) || [])[1];   // 首个 bayer fourcc
+  if (!fourcc) return [];
+  return [{ id: `${fourcc}U`, kind: 'raw', dev: s.nodes[0],
+            w: size.w, h: size.h, label: 'Sensor', fourccs: fourccList(fmts) }];
 }
 
 // RAW 非紧凑布局: rkcif 调试用 sysfs(幂等; 重启后需重设, 否则解出来是 compact 错位流)

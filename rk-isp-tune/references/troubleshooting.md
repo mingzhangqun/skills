@@ -21,10 +21,10 @@
    `AEC:E:InputExp == 0` 死循环（journalctl -u rkaiq_3A 可见），sensor 永远不出亮图。
    **解锁：直写 sensor 一次曝光即可** `v4l2-ctl -d /dev/v4l-subdev2 -c exposure=1000,analogue_gain=4096`
    （给 AEC 一点亮它立刻自愈接管，之后 exposure/gain 会被自动调到合理值）。
-   web 控制台（js/server.js startStream 内联看门狗）已内置自动检测→直写。
+   ~~web 控制台内置看门狗~~ 已随 raw-only 退役（3A 连接即停, 无死锁面）；手动解锁即上面这条命令。
 2. **uapi READ 包会把 rkaiq_3A_server 打成 SEGV**：tool server(5543) 转发读命令 → 3A 段错误
    core-dump → systemd 反复重启（NRestarts 涨）→ 每次重启换 /tmp/UNIX.domain0 → tool server 连接悬空。
-   aiq-client 的 get() 已默认禁读（force 才发）。
+   （当时）aiq-client 的 get() 默认禁读（force 才发）——客户端已退役，禁令不变。
    **源码级机理（linux6.12-sdk 源码分析，2026-09-29）——"写安全"是表象**：
    - uapi 框架 `__rkaiq_uapi_common_call`（uAPI2/rk_aiq_user_api2_helper.cpp）的 **SET 分支第一步是
      内部 GET readback**（拿旧参数 JSON → cJSON patch → j2s 反序列化 → arg_set）——
@@ -42,8 +42,8 @@
    - 新版（USE_NEWSTRUCT）加了 algo_handle 判空，**readback-then-set 设计未变**——升级 AIQ 不消除风险。
    修复方向：换 value:"{}" 试读/给 Seeed 提 issue（redmine）。手动曝光唯一安全路径仍是 sensor 直写。
 3. **3A 服务重启会甩掉 tool server**：tool server 的 domain 连接绑老进程。3A 意外重启后需
-   `systemctl restart rkaiq-tool` 重连。**unix 直连通道（js/aiq-client.js 默认，协议文档 §9）
-   免疫此问题**——客户端重连即到新 3A 进程。
+   `systemctl restart rkaiq-tool` 重连。unix 直连通道（协议文档 §9）免疫此问题——
+   客户端重连即到新 3A 进程（webui 客户端已随 raw-only 退役）。
 
 4. **kernel panic（两次实锤，2026-09-28）**: 调参/预览高负载期，`ondemand` 调频高频切换 → rk860 CPU 供电芯片
    (i2c fd880000, 0x42/0x43) I2C 写密集 → rk3x-i2c 竞态失联风暴 → DVFS 调压 -110 → printk 路径 Oops → panic。

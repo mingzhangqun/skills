@@ -9,8 +9,8 @@ Rockchip camera 技能集（Claude skills）的开发真身：两个 skill（bri
 ```
 rk-sensor-bringup/   skill①：sensor 点亮→出图（8 阶段流程 + references）
 rk-isp-tune/         skill③：实时调参知识（IQ 参数地图/调参手册/协议文档）
-webui/               web 控制台（js/，node 单运行时，根目录独立产品——skill 共用工作台，
-                     后续以单文件 dist 发布）：server.js 预览+调参、aiq-client.js 协议客户端+CLI
+webui/               raw-only 控制台（js/，node 单运行时，根目录独立产品，单文件 dist 发布）：
+                     server.js raw 预览+sensor 直控；isp 调参层已裁剪(git 历史捡回)
 mkrelease.sh         发布版生成器（自举：release/ 平时不占位，需要时一键重建独立 git 仓库；
                      .gitignore 的锚定 /release/ 规则保留，重建后仍生效）
 diagram/             架构图（随发布拷入 release/diagram/）
@@ -33,8 +33,7 @@ node --check <脚本>.js
 ssh rk3588 'uname -r; ls /dev/media*; pgrep -af rkaiq_3A_server'
 ssh rk3588 'v4l2-ctl --list-devices'
 cd webui/js && npm install   # 首次(sharp/ssh2)
-node server.js                                    # web 预览+调参 http://localhost:8092(面板选板)
-node aiq-client.js --host rk3588 paths            # CLI 调参(ssh 别名直连)
+node server.js                                    # web raw 预览+sensor 直控 http://localhost:8092(面板选板)
 ```
 
 git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq@local>`）。仓库无 python 依赖（webui 走 node，js/ 目录 `npm install`）。
@@ -45,12 +44,12 @@ git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq
 - 两个文件走模板覆盖（release README、release/.gitignore）——模板以 heredoc 内嵌在 mkrelease.sh 第 4 步（2026-10-12 从 tools/release/ 收编，目录已删）；其余从开发版拷贝后文本替换。
 - `.gitignore` 的 `/release/` 必须保持**锚定**——不锚定的 glob 会误伤仓库其它同名目录（历史教训：曾把模板目录一并忽略，模板丢过一次）。
 
-## 板上安全红线（改 aiq-client.js / server.js 前必读）
+## 板上安全红线（改 webui/js 前必读）
 
 devkit3588（seeed rkaiq 镜像）实测出的致命操作，已封禁，勿"修复"回去：
 
-1. **uapi READ 包（cmd_id=1）会把 rkaiq_3A_server 打成 SEGV**——`AiqClient.get()` 默认拒绝，`getParams()` 返回静态提示，不要恢复。
-2. **uapi SET 同样会 SEGV（2026-10-12 实锤）**：SET 内部隐含 readback（协议 §8），本板 mainpath 零输出缺陷（troubleshooting §6）下 ISP 流从未跑起 → awb/cp 写必崩（systemd 秒级拉起，RAW 预览不受影响）。uapi 调参只在 ISP 出图正常的板子上用；本板实时调参 = raw 阶段 sensor 直控面板。
+1. **uapi 读写都会把 rkaiq_3A_server 打成 SEGV**（READ 直接崩；SET 内含 readback 且本板 ISP 流从未跑起）——uapi 客户端已随 webui raw-only 退役（2026-10-13，git 历史 aiq-client.js），禁令不变，捡回时照旧。
+2. **本板实时调参 = webui raw-only 的 sensor 直控面板**（`/api/subdev-ctrls` → `/api/subdev-set` 白名单直写+读回校验）；3A 连接即停（无流窗口安全），手动 AE 的 uapi 写仍是内核 Oops 级红线。
 3. **手动 AE 的 uapi 写会打死 rkaiq 进程**，且进程退出清理 subdev fd 时触发内核 `subdev_close` NULL Oops（第三次 kernel panic 根因）——KEYMAP 无 ae.* 键是故意的；手动曝光唯一安全路径 = sensor 直写 `v4l2-ctl -d <subdev> -c exposure=…,analogue_gain=…`。
 4. AEC 冷启动死锁（引擎清零曝光→stats 全黑→死循环）的解锁看门狗在 server.js `startStream()` 内联（阈值 25/2帧/30s 冷却，raw 阶段 aecManual 下不抢写），别删。
 5. 板子 DVFS 已钉 performance（dvfs-pin.service）——防 rk860 供电 I2C 风暴 panic；测性能/功耗前别动它。

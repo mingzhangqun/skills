@@ -16,48 +16,36 @@ description: >-
 
 | 场景 | 工具 |
 |---|---|
-| 看图 + sensor 直控（随时） | **web 控制台** `webui/js/server.js`（仓库根，node，8092） |
-| 快速改参数（立即生效） | `webui/js/aiq-client.js`（CLI）或控制台滑块 |
+| 看图 + sensor 直控（随时） | **web 控制台** `webui/js/server.js`（仓库根，node，8092，raw-only） |
 | 固化画质 / 按 ISO 精调 | IQ 文件静态调参（references/iq-params-map.md §5 流程） |
+| uapi 实时调参 | **已退役**（2026-10-13 随 webui raw-only 裁剪，git 历史 aiq-client.js；协议知识在本 skill 保留，稳定后捡回） |
 
-⚠ 前置：§1/§2 的 webui 工具需要 node + `npm install`（webui/js，依赖 ssh2/sharp）；§3 运行时操作只需 ssh。
+⚠ 前置：web 控制台需要 node + `npm install`（webui/js，依赖 ssh2/sharp）；§3 运行时操作只需 ssh。
 
-## 1. Web 控制台（预览 + 调参一体，node）
+## 1. Web 控制台（raw 预览 + sensor 直控，node）
 
 ```bash
 cd webui/js && npm install        # 首次
 node server.js                             # 浏览器 http://localhost:8092(面板选板连接)
 ```
 
-- **预览通路（默认 RAW 直解）**：host ←ssh2← 板 `v4l2-ctl --stream-to=-`（rkcif RG10U
-  非紧凑）→ half-res RGB → sharp JPEG → MJPEG。板上**零依赖**。NV12(ISP mainpath)
-  选项在 mainpath 零输出缺陷的板上会黑屏 ~2s 后自动切回（troubleshooting §6）。
-- 面板：格式框（板上枚举）/ sensor 档位单选（安全序列切换，超安全档标红拒绝）/
-  全量节点+占用 / Sensor 直控（曝光/增益…） / Focus / AWB / NR / 饱和度 / 快照（`/tmp/rkcam_*.jpg`，量化用）。
-- **调参通道**（自动）：优先 unix 直连 3A（`/tmp/UNIX.domain0`，ssh2 streamlocal，
-  零板上部署）；板上 rkaiq_tool_server 在跑则走 tcp 5543。两者单客户端互斥。
-- **sensor 直控** = 唯一本板安全可用的实时调参：raw 阶段（连接即停 3A）自动加载
-  Sensor 面板，曝光/增益滑块直写 subdev（读回校验）。**不碰 uapi AE**。
-- 备选 mode B（板上 gst 出 mjpeg）已随 python 版退役；需要时按 git 历史翻 console.py。
+- **raw-only**（2026-10-13 裁剪）：连接即停 3A，预览 = host ←ssh2← 板
+  `v4l2-ctl --stream-to=-`（rkcif RG10U 非紧凑）→ half-res RGB → sharp JPEG → MJPEG，
+  板上零依赖。isp 阶段（NV12 + aiq 调参通道）整体退役，git 历史捡回。
+- 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ Focus（VCM）/
+  快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。
+- **sensor 直控** = 唯一本板安全可用的实时调参：滑块直写 subdev（白名单+读回校验，
+  grabbed 控件自动进流暂停窗口重写）。**不碰 uapi AE**。
+- preflight 红线全员强制（超安全档拒拉流），超档自动降档自愈（无流窗口安全序列）。
+- sensor 档位切换：`/api/mode`（API 入口，risk 档默认 403 需 force）。
 
-## 2. CLI 实时调参（脚本化/远程）
+## 2. uapi 实时调参（已退役，协议知识保留）
 
-```bash
-cd webui/js
-node aiq-client.js --host rk3588 panel awb.mode manual
-node aiq-client.js --host rk3588 panel awb.gainB 300        # ×256 口径
-node aiq-client.js --host rk3588 panel ccm.saturation 128   # 128=中性
-node aiq-client.js --host rk3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2,"bgain":1.8}'
-node aiq-client.js --host rk3588 --transport unix panel awb.gainR 300   # 强制 unix 直连
-node aiq-client.js --host rk3588 paths                       # 常用路径速查
-```
-
-- 协议细节（封包/命令表/单位换算三口径/通道互斥）→ `references/tool-server-protocol.md`。
-- **写无回包**；READ 已禁（会崩 3A），验证靠画面/快照。
-- ⚠ **uapi SET 仅在 ISP 流真正跑通的板子上可用**（SET 内部隐含 readback，引擎
-  ctx 未初始化会 SEGV 3A——devkit3588 mainpath 零输出缺陷下 awb/cp 写必崩，
-  2026-10-12 实锤）。锁曝光/增益一律走 sensor 直写（面板手动模式或
-  `v4l2-ctl -d <subdev> -c exposure=…,analogue_gain=…`）。
+> 2026-10-13 随 webui raw-only 裁剪退役（客户端 aiq-client.js 在 git 历史）。
+> 本板实锤：uapi 读写都 SEGV 3A（READ 直接崩；SET 内含 readback，本板 ISP 流
+> 从未跑起 → algo ctx 未初始化，awb/cp 写必崩）——即使捡回客户端，本板也不可用；
+> ISP 出图正常的板子按 `references/tool-server-protocol.md`（封包/命令表/单位换算
+> 三口径/通道互斥/unix 直连通道）重建即可。锁曝光/增益一律走 sensor 直写。
 
 ## 3. rkaiq 运行时（3A server / tool server / IQ 文件链）
 
@@ -72,7 +60,7 @@ node aiq-client.js --host rk3588 paths                       # 常用路径速�
 │ │    TCP 5543 ←──────────┐                             │
 │ └────────────────────────┘                             │
 └────────────────────────┼───────────────────────────────┘
-                 PC IQ Tool（闭源，redmine 下载） / webui 的 aiq-client.js
+                 PC IQ Tool（闭源，redmine 下载；webui 客户端已退役）
 ```
 
 - **3A server** = rkaiq 宿主进程：枚举每个 `/dev/mediaX`，找齐 `rkisp-isp-subdev` + `rkisp-input-params` + `rkisp-statistics` + `rkisp_mainpath` 四个实体才算有效链，按绑定的 sensor 实体名从 `/etc/iqfiles/` 配 IQ，`sysctl_init→prepare→start`。

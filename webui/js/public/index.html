@@ -39,8 +39,6 @@
               /* 与 #panel h2(Connection/Preview/Focus)统一: 同字号同色, 无大写/字距特例 */
   #focusbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
               display: none; }                       /* 对焦马达独立框(VCM 有才显示) */
-  #aiqstate { font-size: 11.5px; color: #8b93a0; word-break: break-all; }
-  #aiqstate .ok { color: #6ecf7e; } #aiqstate .bad { color: #e07070; }
   #connbox .row { display: flex; gap: 6px; }
   #connbox .row select { flex: 1; min-width: 0; margin-bottom: 0; }
   #connbox .row button { width: auto; flex: 0 0 auto; margin-top: 0; }  /* 连接按钮: 内容宽 */
@@ -58,8 +56,6 @@
   .ctl input[type=range] { width: 100%; }
   .ctl input[type=range]:disabled { opacity: .4; }
   #fmtbox input[type=checkbox], #tunebox input[type=checkbox], #focusbox input[type=checkbox] { width: auto; margin-bottom: 0; }
-  #tunebar { font-size: 11px; color: #8b93a0; min-height: 14px; word-break: break-all;
-                     margin: 3px 0; }
   #fmtbox .note, #tunebox .note, #focusbox .note { font-size: 10.5px; color: #64748b; margin: 4px 0 0; }
   #fmtbox label.chk, #tunebox label.chk, #focusbox label.chk { display: flex; align-items: center; gap: 5px; font-size: 12px;
                        color: #aab3bf; cursor: pointer; margin-top: 5px; }
@@ -108,8 +104,8 @@
     <h2>Preview</h2>
     <div class="row">
       <div id="fmtRadios">
-        <label class="radio"><input type="radio" name="fmt" data-kind="raw" onchange="setFmt()"> Sensor</label>
-        <label class="radio"><input type="radio" name="fmt" data-kind="nv12" onchange="setFmt()"> ISP</label>
+        <label class="radio"><input type="radio" name="fmt" checked> Sensor</label>
+        <label class="radio" title="ISP phase retired (raw-only trim, 2026-10-13) — coming back"><input type="radio" name="fmt" disabled> ISP</label>
       </div>
       <button id="btnSnap" onclick="snapshot()" disabled>📷 Snapshot</button>
     </div>
@@ -124,36 +120,6 @@
     <div id="sensorbox" style="display:none">
       <h4 id="sensTitle">Sensor</h4>
       <div id="sensCtrls"><div class="note">Loading controls…</div></div>
-    </div>
-    <div id="ispbox" style="display:none">
-      <div id="aiqstate">Tuning channel: …</div>
-    <h4>AWB</h4>
-    <div class="row">
-      <button onclick="setP('awb.mode','auto')">Auto</button>
-      <button onclick="setP('awb.mode','manual')">Manual</button>
-    </div>
-    <div class="ctl"><label>R Gain<span class="v" id="v-awb-gainR">1.00</span></label>
-      <input type="range" id="r-awb-gainR" min="100" max="800" value="256"
-             oninput="thset('awb.gainR', this.value, v=>(v/256).toFixed(2))"></div>
-    <div class="ctl"><label>B Gain<span class="v" id="v-awb-gainB">1.00</span></label>
-      <input type="range" id="r-awb-gainB" min="100" max="800" value="256"
-             oninput="thset('awb.gainB', this.value, v=>(v/256).toFixed(2))"></div>
-    <h4>NR / Sharpness / Saturation</h4>
-    <div class="ctl" title="v1: manual mode only, value not applied yet (struct fields vary by ISP version)"><label>2D NR<span class="v" id="v-nr-strength2d">50</span></label>
-      <input type="range" id="r-nr-strength2d" min="0" max="100" value="50"
-             oninput="thset('nr.strength2d', this.value)"></div>
-    <div class="ctl" title="v1: manual mode only, value not applied yet"><label>3D NR<span class="v" id="v-nr-strength3d">50</span></label>
-      <input type="range" id="r-nr-strength3d" min="0" max="100" value="50"
-             oninput="thset('nr.strength3d', this.value)"></div>
-    <div class="ctl" title="v1: manual mode only, value not applied yet"><label>Sharpness<span class="v" id="v-sharp-strength">50</span></label>
-      <input type="range" id="r-sharp-strength" min="0" max="100" value="50"
-             oninput="thset('sharp.strength', this.value)"></div>
-    <div class="ctl" title="128 = neutral"><label>Saturation<span class="v" id="v-ccm-saturation">128</span></label>
-      <input type="range" id="r-ccm-saturation" min="0" max="200" value="128"
-             oninput="thset('ccm.saturation', this.value)"></div>
-    <div id="tunebar"></div>
-    <div class="note">AEC runs in 3A (manual exposure lives in the Sensor/raw phase); sliders are write-only
-      (uapi reads disabled — READ crashes the 3A server); key→uapi mapping in tool-server-protocol.md.</div>
     </div>
   </div>
   <div id="focusbox">                        <!-- 对焦马达独立框(有 VCM 才显示) -->
@@ -242,21 +208,6 @@ function selChanged() {
   try { localStorage.setItem('rkHost', v); } catch {}
 }
 
-// 重连后恢复上次阶段: 连接恒落 raw, localStorage 记到 isp 则自动补走 →isp 序列(~5s)
-async function restorePhase() {
-  let want = null;
-  try { want = localStorage.getItem('rkPhase'); } catch {}
-  if (want !== 'isp') return;
-  try {
-    const r = await (await fetch('/api/formats')).json();
-    const cur = (r.formats || []).find(x => x.id === r.current);
-    if (cur && cur.kind === 'raw') {              // 连接恒落 raw; 上次在 isp 才补切
-      clog('Restoring phase ISP…(~5s)');
-      await fetch('/api/format', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'nv12' }) });
-    }
-  } catch {}
-}
 async function toggleConn() {
   const btn = $('btnConn');
   if (btn.classList.contains('on')) {                    // 断开
@@ -285,54 +236,13 @@ async function toggleConn() {
       r = await (await go({ ...body, downscale: true })).json();
     }
     if (!r.ok) clog(r.error || 'Connect failed', 'err');   // 成功由服务端 slog 进 log
-    else {
-      if (body.host) try { localStorage.setItem('rkManual', JSON.stringify(body)); } catch {}  // 连上才存(密码明文)
-      restorePhase();
-    }
+    else if (body.host) try { localStorage.setItem('rkManual', JSON.stringify(body)); } catch {}  // 连上才存(密码明文)
   } catch (e) { clog(`Connect failed: ${e}`, 'err'); }
   btn.disabled = false; refresh();
 }
 
-// ---- 格式框: Raw/ISP 单选为静态 HTML(页面加载即显示, 无动态构建); 切换按 kind 走 /api/format ----
-const fmtRadios = () => document.querySelectorAll('#fmtRadios input');
-let fmtBusy = false;   // 阶段切换进行中: refresh 不抢同步单选(服务端 fmt 仍是旧值, 会闪跳回)
-function setFmt() {
-  const rb = document.querySelector('#fmtRadios input:checked');
-  if (!rb || fmtBusy) return;
-  const kind = rb.dataset.kind;
-  const msg2 = kind === 'raw'
-    ? 'Switching to raw… (stop stream → stop 3A → fixed-exposure restart ~8s)'
-    : 'Switching to ISP… (stop stream → start 3A → mainpath restart ~8s)';
-  fmtBusy = true;
-  for (const x of fmtRadios()) x.disabled = true;
-  clog(msg2);
-  (async () => {
-    try {
-      const r = await (await fetch('/api/format', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind }) })).json();
-      if (!r.ok) clog(r.error || 'Switch failed', 'err');  // 成功由服务端 slog
-      if (r.ok && kind) { try { localStorage.setItem('rkPhase', kind); } catch {} }  // 阶段持久化
-    } catch (e) { clog(`Switch failed: ${e}`, 'err'); }
-    fmtBusy = false;      // 切换已落地(或已失败), 恢复与服务端同步
-    refresh();
-  })();
-}
-
-// ---- 调参: isp 阶段滑块纯写(/api/set → aiq 通道); raw 阶段 sensor 直控(subdev 枚举+直写) ----
-const thTimers = {}, sensTimers = {};
-function setP(key, value) {
-  fetch('/api/set', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ key, value }) })
-    .then(r => r.json())
-    .then(s => { $('tunebar').textContent = s.ok ? `Set ${key} = ${value}` : (s.error || 'Set failed'); });
-}
-function thset(key, value, fmt) {
-  const vid = 'v-' + key.replace(/\./g, '-');
-  if ($(vid)) $(vid).textContent = fmt ? fmt(+value) : value;
-  clearTimeout(thTimers[key]);
-  thTimers[key] = setTimeout(() => setP(key, parseInt(value)), 250);
-}
-// raw 阶段面板: /api/subdev-ctrls 动态枚举 → 滑块; 写经 /api/subdev-set(白名单+读回校验)
+// ---- sensor 直控面板: /api/subdev-ctrls 动态枚举 → 滑块; 写经 /api/subdev-set(白名单+读回校验) ----
+const sensTimers = {};
 const GAINX = v => (v / 1024).toFixed(1) + 'x';   // analogue_gain ×1024 口径
 async function loadSensCtrls() {
   try {
@@ -511,41 +421,23 @@ async function refresh() {
   for (const id of ['mHost', 'mUser', 'mPass']) $(id).disabled = !!s.connected;
   if (s.connected) {
     fb.style.display = 'block';
-    if (!fmtBusy) {                           // 切换中不抢同步(服务端 fmt 尚为旧值)
-      for (const rb of fmtRadios()) {
-        if (s.fmt && rb.dataset.kind === s.fmt.kind) rb.checked = true;
-        rb.disabled = false;
-      }
-    }
     $('fmtcur').textContent = s.fmtline || '--';
     $('btnSnap').disabled = false;
   } else {                                    // 未连接: 整框隐藏
     fb.style.display = 'none';
-    for (const rb of fmtRadios()) rb.disabled = true;
     $('fmtcur').textContent = '--';
     $('btnSnap').disabled = true;
   }
-  const tb = $('tunebox');
+  const tb = $('tunebox');                    // raw-only: 连接即 sensor/focus 面板
+  const sb = $('sensorbox'), fcb = $('focusbox');
   if (s.connected) {
     if (tb.style.display !== 'block') tb.style.display = 'block';
-    const raw = !!(s.fmt && s.fmt.kind === 'raw');       // 阶段 = Raw/ISP 单选
-    const sb = $('sensorbox'), ib2 = $('ispbox');
-    sb.style.display = raw ? 'block' : 'none';           // 每拍直写(幂等): 旧会话残留的
-    ib2.style.display = raw ? 'none' : 'block';          // 内联样式不再参与判断, 不可能卡死
-    const fcb = $('focusbox');
-    fcb.style.display = (raw && fcb.dataset.has) ? 'block' : 'none';   // VCM 框(有才显示)
-    if (raw && !sb.dataset.loaded) { sb.dataset.loaded = '1'; loadSensCtrls(); }  // 每会话/每次进 raw 枚举一次
-    if (!raw) delete sb.dataset.loaded;
-    if (!raw) {
-      const a = $('aiqstate');
-      a.innerHTML = s.aiq && s.aiq.ok
-        ? `Tuning channel: <span class="ok">${s.aiq.desc}</span>`
-        : `Tuning channel: <span class="bad">${(s.aiq && s.aiq.err) || '--'}</span>`;
-    }
-  } else {                                      // 断开: 复位到页面加载基线, 重连走与首连完全相同的路径
-    tb.style.display = 'none'; $('focusbox').style.display = 'none';
-    $('sensorbox').style.display = 'none'; $('ispbox').style.display = 'none';
-    delete $('sensorbox').dataset.loaded;
+    sb.style.display = 'block';               // 每拍直写(幂等), 断开复位到加载基线
+    fcb.style.display = fcb.dataset.has ? 'block' : 'none';   // VCM 框(有才显示)
+    if (!sb.dataset.loaded) { sb.dataset.loaded = '1'; loadSensCtrls(); }  // 每会话枚举一次
+  } else {
+    tb.style.display = 'none'; fcb.style.display = 'none'; sb.style.display = 'none';
+    delete sb.dataset.loaded;
   }
   if (s.connected) {
     di.style.display = 'block';

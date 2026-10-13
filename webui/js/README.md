@@ -1,42 +1,33 @@
-# JS 控制台（预览 + 调参，webui 唯一实现）
+# JS 控制台（raw 预览 + sensor 直控，webui 唯一实现）
 
-python 版（console.py/aiq_client.py，8090/8091）已于 2026-10-12 退役删除——安全语义
-（AEC 看门狗/EBUSY 纪律/切档安全序列/panic 红线）已全部平移进本目录并带实证注释，
-双轨漂移风险反而更大。node 单运行时，前端同构。
+python 版（console.py/aiq_client.py）2026-10-12 退役；isp 阶段（3A 起 + aiq 调参通道 +
+AWB/NR 滑块 + CLI）2026-10-13 随 raw-only 裁剪退役——稳定后按 git 历史捡回
+（switchPhase / /api/set / aiq-client.js / probeFormats 的 NV12 分支）。
+node 单运行时，前端同构。
 
 ```
-server.js           HTTP 服务 + 会话(连接/格式/切档/拉流/调参通道) + 安全语义
-aiq-client.js       rkaiq 调参协议客户端(模块) + CLI(skill agent 的调参入口)
-ssh-source.js       ssh2 拉流源(帧组装/死流看门狗/pause-resume/退避)
-decode.js           RG10U 非紧凑/NV12 → half-res RGB
-util.js             ssh2 连接(ssh -G 桥接别名)/exec 复用
-board-info.js       板端时间/CPU/RAM 轮询
-public/index.html   面板(连接/格式/档位/AE/AWB/NR/饱和度/快照/镜像)
+server.js           HTTP 服务 + 会话(连接/切档/拉流) + 安全语义
+ssh-source.js       ssh2 拉流源(帧组装/死流看门狗/暂停窗口/退避)
+decode.js           RG10U 非紧凑 → half-res RGB
+media.js            板上探测(图发现/格式/模式梯子/节点/subdev 控件)
+util.js             ssh2 连接(ssh -G 桥接别名)/exec 复用/主机探活
+board-info.js       板端时间/CPU/RAM/网速轮询
+public/index.html   面板(连接/Sensor 直控/Focus/快照/镜像/log 窗)
 ```
 
-## 调参通道（aiq-client.js，2026-10-12 板上实测）
+## 板上安全红线（devkit3588 实测，改代码前必读；证据链 troubleshooting.md + 协议文档）
 
-| 通道 | 路径 | 条件 |
-|---|---|---|
-| **unix（首选）** | ssh2 `direct-streamlocal@openssh.com` → 板 `/tmp/UNIX.domain0` 直连 3A ipc | 零板上部署；3A 重启后可重连。**与 rkaiq_tool_server 单客户端互斥**（3A 侧串行 accept），tool 服务在跑时连前 pgrep 检查并报错 |
-| tcp（兜底） | ssh2 forwardOut → 板 127.0.0.1:5543 → rkaiq_tool_server | 需板上部署 tool server；独家提供 CAPTURE/SendFile/OffRAW 在线命令；3A 重启后 tool_server 变僵尸转发需重启 |
-| auto（默认） | unix socket 在且 tool_server 没跑 → unix；否则 tcp | devkit3588 停掉 rkaiq-tool 服务即走 unix |
-
-协议（24B 头+JSON，写无回包）→ `../../references/tool-server-protocol.md`。
-
-## 红线（devkit3588 实测，改代码前必读；证据链 troubleshooting.md + 协议文档）
-
-1. **uapi READ（cmd_id=1）SEGV 3A**——`get()` 默认拒绝。
-2. **uapi SET 同样会 SEGV（2026-10-12 实锤）**：SET 内部隐含 readback（协议 §8），
-   本板 mainpath 零输出缺陷（§6）导致 ISP 流从未真正跑起、algo ctx 未初始化 →
-   awb/cp 写实锤 SEGV（tcp/unix 两通道、流跑没跑都崩；systemd 2-3s 自动拉起，
-   RAW 预览不受影响）。**本板真正可用的实时调参 = raw 阶段 sensor 直控面板**
-   （`/api/subdev-ctrls` 枚举 → `/api/subdev-set` 直写+读回校验；流占用时自动进
-   暂停窗口重试）。uapi 滑块留给 ISP 出图正常的板子。KEYMAP 无 `ae.*` 键是故意的（手动 AE uapi 写 = 内核 Oops）。
-3. AEC 解锁看门狗（阈值 25/2帧/30s 冷却）在 `server.js startStream()` 内联，别删；
-   raw 阶段（aecManual）下不许抢写。
-4. 停/起 3A 必须走安全序列（switchPhase：停流→0.8s 等 ISR→停 3A / 停流→起 3A→1.5s 就绪→开流），
-   流开着动 3A = ISP 中断读已释放 DDR 统计区 = 内核 panic。
+1. **uapi 读写都会 SEGV 3A**（READ 禁用；SET 内含 readback，本板 ISP 流从未跑起 →
+   algo ctx 未初始化，awb/cp 写实锤必崩）。uapi 客户端已退役（git 历史 aiq-client.js），
+   协议知识见 `../../references/tool-server-protocol.md`——捡回时红线照旧，KEYMAP
+   无 `ae.*` 键是故意的（手动 AE uapi 写 = 内核 Oops）。
+2. **sensor/VCM 直写是本板唯一实时调参**：`/api/subdev-ctrls` 枚举 →
+   `/api/subdev-set` 白名单直写+读回校验（grabbed 控件自动进流暂停窗口重写）。
+3. **停 3A 只在无我方流时**（连接序列内置）：流开着动 3A = ISP 中断读已释放 DDR
+   统计区 = 内核 panic。AEC 解锁看门狗已随 raw-only 退役（3A 永停无死锁面；
+   手动解锁命令见 troubleshooting §1.5-1）。
+4. preflight 全员探测强制（sensor 超安全档拒绝拉流 = DDR readback panic 红线），
+   超档自动降档自愈（无流窗口安全序列）。
 
 ## 实测数字（devkit3588 / imx708 / RG10U 1920x1080 / 同一 rkcif 节点）
 
@@ -50,20 +41,14 @@ public/index.html   面板(连接/格式/档位/AE/AWB/NR/饱和度/快照/镜�
 ## 板级限制（2026-10-10 定论，troubleshooting.md 第 6 条）
 
 **devkit3588 的 mainpath(video11) NV12 全零输出是板级常态**（跨重启复现，板上从未
-跑通；fbcpath 有 FBC 压缩数据）。格式框里的 NV12 选项会黑屏 ~2s 后被零输出检测
-自动切回 RAW。预览唯一可用通路是 RAW 直解（video0, RG10U）——这也是上面红线 2
-的根因（ISP 流从未跑起 → uapi SET readback 必崩）。
+跑通；fbcpath 有 FBC 压缩数据）——raw-only 裁剪的直接动因：本板 ISP 预览/调参通路
+不可用，预览唯一通路 = RAW 直解（video0, RG10U）。
 
 ## 运行
 
 ```bash
 cd webui/js
 npm install                       # sharp(原生二进制) + ssh2
-node server.js [--port 8092] [--aiq-transport auto|unix|tcp]   # 连接走面板(ssh 别名/手输 IP)
+node server.js [--port 8092] [--size 1920x1080] [--quality 70]
 # 浏览器 http://localhost:8092
-
-# CLI 调参（skill agent 入口）
-node aiq-client.js --host rk3588 panel awb.gainB 300        # ×256 口径
-node aiq-client.js --host rk3588 set /uapi/0/awb_uapi/wbgain '{"rgain":1.2}'
-node aiq-client.js --host rk3588 paths
 ```

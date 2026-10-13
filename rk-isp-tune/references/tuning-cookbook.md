@@ -7,7 +7,7 @@
 | 症状 | 方向 |
 |---|---|
 | 过曝/欠曝（AE 仍自动） | AE target/ratio（IQ 文件 AEC 段）——先确认 AE 真的在调（`v4l2-ctl -l` 看 gain/exp 变不变；imx708 实测过 AEC 反馈恒 0 的闭源库 bug） |
-| 要锁曝光 | 实时: sensor 直写（v4l2-ctl exposure/analogue_gain，**手动 AE 的 uapi 写已封禁**——会打死 rkaiq，见 aiq-client.js KEYMAP 注释） |
+| 要锁曝光 | sensor 直写（v4l2-ctl exposure/analogue_gain 或 webui 直控面板；**手动 AE 的 uapi 写会打死 rkaiq+内核 Oops**，红线见 SKILL） |
 | 低照度太暗 | 提增益上限（AE range / sensor Gain2Reg 段覆盖），代价是噪点；或拉 Gamma 暗部 |
 | 强光死白 | AE target 降 / 启用 DRC / HDR |
 | 画面忽明忽暗 | AE 收敛太快: AEC 段 damp/收敛系数放缓 |
@@ -88,7 +88,7 @@
 
 ## 6. 调到满意后的固化
 
-1. web 控制台/aiq-client 实时参数记录下来（AE target 类实时参数不一定能直接落 IQ——uapi 改的是运行态）
+1. 记下实时参数（webui sensor 直控/面板读回；AE target 类实时参数不一定能直接落 IQ）
 2. 对应改 IQ 文件段（iq-params-map.md §2 的映射）+ `rkisp_parser` 校验
 3. 推板重启验证（命令序列见同目录 iqfile-guide.md §4）
 4. 长期固化: 文件放回 SDK 源码树 `rkaiq/iqfiles/<ispXX>/` 再出镜像（防全刷回退——实测教训见同目录 iqfile-guide.md §4）

@@ -25,23 +25,6 @@ function rg10uHalf(srcBuf, w, h, stride, out) {
 
 // NV12(Y 平面 + 交错 UV) → 半分辨率 RGB(2x2 求均值, BT.601 全范围)。
 // out 由调用方复用; 手动 clamp(Uint8Array 赋值是回绕不是截断, 必须显式夹)。
-function nv12Half(src, w, h, out) {
-  const qw = w >> 1, qh = h >> 1, uv0 = w * h;
-  let p = 0;
-  for (let y = 0; y < qh; y++) {
-    const yA = y * 2 * w, yB = yA + w, uvR = uv0 + y * w;
-    for (let x = 0; x < qw; x++, p += 3) {
-      const c = x * 2;
-      const Y = (src[yA + c] + src[yA + c + 1] + src[yB + c] + src[yB + c + 1]) >> 2;
-      const u = src[uvR + c] - 128, v = src[uvR + c + 1] - 128;
-      let r = Y + 1.403 * v, g = Y - 0.344 * u - 0.714 * v, b = Y + 1.773 * u;
-      out[p]         = r < 0 ? 0 : r > 255 ? 255 : r;
-      out[p + 1]     = g < 0 ? 0 : g > 255 ? 255 : g;
-      out[p + 2]     = b < 0 ? 0 : b > 255 ? 255 : b;
-    }
-  }
-  return out;
-}
 
 // 同输入基准测试(与 python _decode 同参数对比用)
-module.exports = { rg10uHalf, nv12Half };
+module.exports = { rg10uHalf };
