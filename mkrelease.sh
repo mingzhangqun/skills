@@ -13,6 +13,10 @@ ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"   # 本脚本位于仓库
 REL="$ROOT/release"
 cd "$ROOT"
 
+# 0) 自举: 目录/仓库不存在则建(发布版平时可不占位, 需要时一键重造)
+mkdir -p "$REL"
+[ -d "$REL/.git" ] || git -C "$REL" init -q
+
 # 1) 清空 release（保留 .git）
 find "$REL" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 # 2) 拷贝开发版（排除 pyc 缓存）
