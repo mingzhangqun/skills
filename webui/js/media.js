@@ -2,7 +2,7 @@
 // media.js — 板端探测层(无状态, 显式传参): server.js 持会话与策略, 这里只"给连接问板子要事实"
 //   ① 发现: enumVideoDevs / probeMedia / cifMedia / sensorEntityOf
 //   ② 格式: probeFormats / probeModes / ensureUnpacked / probeBpl
-//   ③ 控制: enumNodes / enumSubdevCtrls
+//   ③ 控制: enumSubdevCtrls
 const { execOnce, sleep } = require('./util');
 
 // ============================================================================
@@ -115,37 +115,8 @@ async function probeBpl(conn, dev, w, h, fourcc) {
 }
 
 // ============================================================================
-// ③ 控制: 节点占用/控件枚举
+// ③ 控制: 控件枚举
 // ============================================================================
-
-// 节点清单+占用者: fourcc 懒探测填 fmtsCache; fuser 查打开者(rkaiq open≠streaming 可共存)
-async function enumNodes(conn, devs, fmtsCache) {
-  for (const s of devs) for (const d of s.nodes) {
-    if (fmtsCache[d]) continue;
-    try { fmtsCache[d] = fourccList(await execOnce(conn,
-      `v4l2-ctl -d ${d} --list-formats 2>/dev/null`, 15000)); }
-    catch { fmtsCache[d] = []; }
-  }
-  let busyOut = '';
-  try { busyOut = await execOnce(conn,
-    'for d in /dev/video*; do p=$(fuser $d 2>/dev/null); [ -n "$p" ] && echo "$d $p"; done; true', 15000); } catch {}
-  const holders = {};
-  for (const ln of busyOut.split('\n').map(x => x.trim()).filter(Boolean)) {
-    const [d, ...pids] = ln.split(/\s+/);
-    if (d && pids.length) holders[d] = pids;
-  }
-  const pids = [...new Set(Object.values(holders).flat())];
-  let psOut = '';
-  if (pids.length) { try { psOut = await execOnce(conn,
-    `ps -o pid=,comm= -p ${pids.join(',')} 2>/dev/null; true`); } catch {} }
-  const cmdOf = {};
-  for (const ln of psOut.split('\n').map(x => x.trim()).filter(Boolean)) {
-    const mm = ln.match(/^(\d+)\s+(.*)$/); if (mm) cmdOf[mm[1]] = mm[2];
-  }
-  return devs.flatMap(s => s.nodes.map(d => ({
-    dev: d, group: s.name, fourccs: fmtsCache[d] || [],
-    holders: (holders[d] || []).map(p => ({ pid: p, cmd: cmdOf[p] || '?' })) })));
-}
 
 // subdev 控件枚举(-L 解析): 可写 int→滑块, menu→下拉, bool→勾选, 只读→底部行
 async function enumSubdevCtrls(conn, dev) {
@@ -172,4 +143,4 @@ async function enumSubdevCtrls(conn, dev) {
 
 module.exports = { enumVideoDevs, probeMedia, cifMedia, sensorEntityOf,
                    probeFormats, probeModes, ensureUnpacked, probeBpl,
-                   enumNodes, enumSubdevCtrls };
+                   enumSubdevCtrls };

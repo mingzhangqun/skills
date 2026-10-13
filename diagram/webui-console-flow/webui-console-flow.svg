@@ -53,7 +53,7 @@
 
   <rect x="40" y="382" width="620" height="226" rx="6" class="box"/>
   <text x="54" y="406" class="bt">node 进程 — server.js (434 行, 单进程)</text>
-  <text x="54" y="428" class="bd">路由层(13 端点): connect/disconnect/status/formats/modes/mode</text>
+  <text x="54" y="428" class="bd">路由层(11 端点): connect/disconnect/status/modes/mode</text>
   <text x="54" y="447" class="bd">  nodes/subdev-ctrls/subdev-set/snapshot/ssh-hosts/log[/clear]/stream</text>
   <text x="54" y="466" class="bd">会话层: sessionConnect → probeMedia → preflight 超档拦截 → 停 3A</text>
   <text x="54" y="485" class="bd">  → ensureUnpacked → startStream | vcmHold: exec 3&lt; subdev (供电)</text>
@@ -229,10 +229,10 @@
   <text x="714" y="1355" class="dim">probeModes 探完恢复原档; 仅在无流窗口(连接时)执行</text>
 
   <!-- ═══════════ F. API ═══════════ -->
-  <text x="1360" y="884" class="sec">⑥ HTTP API (13 端点)</text>
+  <text x="1360" y="884" class="sec">⑥ HTTP API (11 端点)</text>
 
   <rect x="1360" y="898" width="560" height="172" rx="6" class="box"/>
-  <text x="1374" y="922" class="dim">GET   / · /api/status · /api/formats · /api/modes · /api/nodes</text>
+  <text x="1374" y="922" class="dim">GET   / · /api/status · /api/modes</text>
   <text x="1374" y="945" class="dim">GET   /api/subdev-ctrls · /api/snapshot · /api/ssh-hosts</text>
   <text x="1374" y="964" class="dim">GET   /api/log?since=N · /stream (multipart MJPEG)</text>
   <text x="1374" y="987" class="dim">POST  /api/connect {alias | host,user,password}[,downscale]</text>

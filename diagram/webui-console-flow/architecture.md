@@ -24,18 +24,18 @@
     fetch /api/* (JSON)        <img src=/stream>      1s 轮询
                             (multipart MJPEG)    /api/status /api/log
 ┌──────▼─────────────────────────────▼───────────────────▼──────┐
-│                    server.js (434 行, 单进程)                   │
+│                    server.js (425 行, 单进程)                   │
 │                                                                │
-│  HTTP 路由层(13 端点) ── 会话层 ────────────── 流循环            │
+│  HTTP 路由层(11 端点) ── 会话层 ────────────── 流循环            │
 │  ├ /api/connect     ├ session{conn,src,hub…}  ├ SshRawSource   │
 │  ├ /api/subdev-*    ├ sessionConnect()       ├ → rg10uHalf    │
 │  ├ /api/mode        ├ preflight 超档拦截     ├ → sharp JPEG   │
-│  ├ /api/modes/nodes ├ vcmHold 长驻 fd        ├ → Hub(最新帧)  │
+│  ├ /api/modes       ├ vcmHold 长驻 fd        ├ → Hub(最新帧)  │
 │  ├ /stream /api/…   └ LOG 环(300 条)         └ 零输出检测     │
 └──┬─────────┬──────────┬──────────┬──────────┬──────────────────┘
    │         │          │          │          │
  util.js  media.js  ssh-source  decode.js  board-info.js
- (94行)   (173行)    (89行)      (30行)     (66行)
+ (94行)   (146行)    (89行)      (30行)     (66行)
 ```
 
 ## 2. 模块依赖 + 板端命令映射
@@ -56,8 +56,8 @@
 
 | 模块 | 导出 | 板端命令/数据源 |
 |---|---|---|
-| `util.js` | connectBoard / connectDirect / execOnce / sshHosts / sshHostsAlive / sleep | 本机 `ssh -G <别名>` 解析 config → ssh2 Client（密钥）；BatchMode 探活 |
-| `media.js` | probeMedia / probeFormats / probeModes / enumVideoDevs / enumSubdevCtrls / enumNodes / ensureUnpacked / sensorEntityOf / cifMedia | `media-ctl -p/--get-v4l2/--set-v4l2`、`v4l2-ctl --list-devices/-L`、`fuser`、`/sys/.../compact_test` |
+| `util.js` | connectBoard / connectDirect / execOnce / sshHosts / sleep | 本机 `ssh -G <别名>` 解析 config → ssh2 Client（密钥） |
+| `media.js` | probeMedia / probeFormats / probeModes / enumVideoDevs / enumSubdevCtrls / ensureUnpacked / sensorEntityOf / cifMedia | `media-ctl -p/--get-v4l2/--set-v4l2`、`v4l2-ctl --list-devices/-L`、`/sys/.../compact_test` |
 | `ssh-source.js` | SshRawSource / ssh2Channel | `v4l2-ctl --stream-mmap=4 --stream-to=-`（stdout 裸字节流） |
 | `decode.js` | rg10uHalf | 无（纯 typed array） |
 | `board-info.js` | boardInfoOnce / boardInfoPoll | `/proc/stat` `/proc/meminfo` `/proc/net/dev` `hostname` `date` |
@@ -294,15 +294,13 @@ log: [mode] sensor → 1536x864@120fps, session rebuilt
 | 端点 | 方法 | 请求示例 | 响应示例 |
 |---|---|---|---|
 | `/` | GET | — | index.html（dist 构建时 `__INDEX_HTML__` 内嵌，`Buffer.byteLength` 算长度） |
-| `/api/ssh-hosts` | GET | — | `["<别名1>","<别名2>",…]` 全量即时返回；探活异步进 log：`[hosts] 8 in ssh config, 6 alive — dead: …` |
+| `/api/ssh-hosts` | GET | — | `["<别名1>","<别名2>",…]` 全量即时返回（`ssh -G` 解析，无探活） |
 | `/api/connect` | POST | `{"alias":"<别名>"}` 或 `{"host":"192.168.x.x","user":"root","password":"…"}` | `{"ok":true,"host":"<别名>","fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}` |
 | `/api/status` | GET | — | `{"fps":27.5,"frames":55,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"fmtline":"/dev/video0 · RG10U 1920x1080","modeSize":"1920x1080","notice":""}` |
-| `/api/formats` | GET | — | `{"formats":[{"id":"RG10U","kind":"raw","dev":"/dev/video0","w":1920,"h":1080,"label":"Sensor","fourccs":["RG10","BA10","GB10","BG10"]}],"current":"RG10U"}` |
 | `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864,"fps":120,"risk":false},{"size":"4608x2592","fps":14,"risk":true}],"formats":[…]}` |
 | `/api/mode` | POST | `{"size":"1536x864"}`（risk 档加 `"force":true`） | `{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}` / 403 |
 | `/api/subdev-ctrls` | GET | — | `{"subdev":"/dev/v4l-subdev2","ctrls":[…],"vcm":{"node":"/dev/v4l-subdev3","ctrls":[{name:'focus_absolute',min:0,max:1023,…}]}}` |
 | `/api/subdev-set` | POST | `{"name":"exposure","value":1200}` / `{"name":"focus_absolute","value":600,"vcm":true}` | `{"ok":true,"current":"exposure: 1200"}`（vblank 写附 `"ctrls":[…]`） |
-| `/api/nodes` | GET | — | `{"nodes":[{"dev":"/dev/video0","group":"rkcif-mipi-lvds2 (video0,1,2,3)","fourccs":["RG10",…],"holders":[{"pid":"1234","cmd":"v4l2-ctl"}]}]}` |
 | `/api/snapshot` | GET | — | `{"saved":"/tmp/rkcam_120546.jpg"}`（Hub 当前帧落 host 侧） |
 | `/stream` | GET | — | multipart MJPEG 流（`Connection: close`） |
 | `/api/log` `/api/log/clear` | GET/POST | `?since=41` | `{"next":42,"lines":[{"id":40,"lvl":"warn","t":"12:05:46","s":"[subdev] vertical_flip=1 rejected (grabbed), …"}]}` |

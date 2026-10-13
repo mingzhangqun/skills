@@ -9,7 +9,7 @@ const { rg10uHalf } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
 const { enumVideoDevs, probeMedia, cifMedia, probeFormats,
-        ensureUnpacked, probeBpl, probeModes, sensorEntityOf, enumSubdevCtrls, enumNodes } = require('./media');
+        ensureUnpacked, probeBpl, probeModes, sensorEntityOf, enumSubdevCtrls } = require('./media');
 const sharp = require('sharp');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -52,7 +52,7 @@ class Hub {
 const session = { conn: null, src: null, hub: new Hub(),
                   state: { time: '--:--:--', cpu: '--', ram: '--', net: '--' },
                   host: null, formats: [], fmt: null, subdev: '/dev/v4l-subdev2', busy: false,
-                  modes: [], sensorEntity: null, devs: [], nodeFmts: null,
+                  modes: [], sensorEntity: null,
                   notice: '', modeSize: null, media: null, vcmNode: null };
 
 // 当前流尺寸(全幅, 无 crop)
@@ -121,7 +121,7 @@ function sessionDisconnect() {
   if (session.src) { session.src.stop(); session.src = null; }
   if (session.conn) { try { session.conn.end(); } catch {} session.conn = null; }
   session.host = null; session.formats = []; session.fmt = null;
-  session.modes = []; session.sensorEntity = null; session.devs = []; session.nodeFmts = null;
+  session.modes = []; session.sensorEntity = null;
   session.notice = ''; session.modeSize = null; session.media = null; session.vcmNode = null;
   session.hub = new Hub();
   session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
@@ -174,8 +174,8 @@ async function sessionConnect(opts) {
         'systemctl restart rkaiq_3A 2>/dev/null || /etc/init.d/S40rkaiq_3A restart; sleep 3', 60000);
       await preflight();
     }
-    session.devs = await enumVideoDevs(conn);
-    session.formats = await probeFormats(conn, session.devs, { w: W, h: H });
+    const devs = await enumVideoDevs(conn);
+    session.formats = await probeFormats(conn, devs, { w: W, h: H });
     if (!session.formats.length) throw Error('no rkcif bayer RAW format found on board');
     session.fmt = session.formats[0];
     await ensureUnpacked(conn);
@@ -273,11 +273,7 @@ const srv = http.createServer((req, res) => {
     return json({ ok: true });
   }
 
-  // ---- 格式/模式/节点 ----
-  if (u.pathname === '/api/formats') {
-    if (!session.conn) return json({ error: 'not connected' }, 503);
-    return json({ formats: session.formats, current: session.fmt && session.fmt.id });
-  }
+  // ---- 模式 ----
   async function ensureModes() {
     if (session.modes.length || !session.sensorEntity) return;
     session.modes = await probeModes(session.conn, session.media);
@@ -288,13 +284,6 @@ const srv = http.createServer((req, res) => {
       return json({ sensor: session.sensorEntity,
                   modes: session.modes.map(m => ({ ...m, risk: modeRisk(m) })),
                   formats: session.formats }); })();
-  }
-  if (u.pathname === '/api/nodes') {
-    if (!session.conn) return json({ error: 'not connected' }, 503);
-    return (async () => {
-      session.nodeFmts = session.nodeFmts || {};
-      return json({ nodes: await enumNodes(session.conn, session.devs, session.nodeFmts) });
-    })();
   }
 
   // ---- 模式切换(全断→独立连接操作→重连) ----
