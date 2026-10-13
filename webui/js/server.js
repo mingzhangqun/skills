@@ -9,12 +9,12 @@ const { rg10uHalf } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
 const { enumVideoDevs, probeMedia, cifMedia, probeFormats,
-        ensureUnpacked, probeBpl, probeModes, sensorEntityOf, enumSubdevCtrls } = require('./media');
+        ensureUnpacked, probeBpl, probeModes, sensorEntityOf, enumSubdevCtrls,
+        stop3A, restart3A, restart3AIfActive } = require('./media');
 const sharp = require('sharp');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);
-const AEC_SVC = 'rkaiq_3A';
 const QUALITY = parseInt(arg('--quality', '70'));
 
 // ============================================================================
@@ -170,8 +170,7 @@ async function sessionConnect(opts) {
       const set = await execOnce(conn,
         `media-ctl -d ${cifMedia(session.media)} --set-v4l2 '"${e.oversize.entity}":0[fmt:${e.oversize.mbus}/${W}x${H}]' 2>&1`);
       if (/Invalid|failed/i.test(set)) throw Error(`downscale set failed: ${set.trim().slice(0, 80)}`);
-      await execOnce(conn,
-        'systemctl restart rkaiq_3A 2>/dev/null || /etc/init.d/S40rkaiq_3A restart; sleep 3', 60000);
+      await restart3A(conn);
       await preflight();
     }
     const devs = await enumVideoDevs(conn);
@@ -198,7 +197,7 @@ async function sessionConnect(opts) {
       throw Error(`layout mismatch: BpL ${pr.bpl} ≠ unpacked ${dims0.w * 2}`
         + ` (compact_test sysfs write failed — stream would be garbled)`);
     boardInfoPoll(conn, session.state, 1).catch(() => {});
-    await execOnce(conn, `systemctl stop ${AEC_SVC} 2>&1 || true`, 30000);
+    await stop3A(conn);
     slog('[3A] raw-only: 3A stopped (sensor direct control)');
     await execOnce(conn,
       `D=$(v4l2-ctl -d ${session.subdev} -l 2>/dev/null | grep vertical_blanking`
@@ -213,17 +212,24 @@ async function sessionConnect(opts) {
 }
 
 // ============================================================================
-// ④ HTTP API
+// ④ HTTP API: route() 单入口 async 分发; 兜底在 createServer 入口唯一一处
 // ============================================================================
 
-const srv = http.createServer((req, res) => {
+const json = (res, obj, code = 200) => {
+  const b = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(b) });
+  res.end(b);
+};
+const readBody = req => new Promise(r => { let b = ''; req.on('data', d => b += d); req.on('end', () => r(b)); });
+
+// 模式表懒探(modes/mode 两路由共用)
+async function ensureModes() {
+  if (session.modes.length || !session.sensorEntity) return;
+  session.modes = await probeModes(session.conn, session.media);
+}
+
+async function route(req, res) {
   const u = new URL(req.url, 'http://x');
-  const json = (obj, code = 200) => {
-    const body = JSON.stringify(obj);
-    res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
-    res.end(body);
-  };
-  const body = () => new Promise(r => { let b = ''; req.on('data', d => b += d); req.on('end', () => r(b)); });
 
   // ---- 页面/静态 ----
   if (u.pathname === '/') {
@@ -234,171 +240,75 @@ const srv = http.createServer((req, res) => {
   }
 
   // ---- 主机/日志/状态 ----
-  if (u.pathname === '/api/ssh-hosts') {
-    return json(sshHosts());
-  }
+  if (u.pathname === '/api/ssh-hosts') return json(res, sshHosts());
   if (u.pathname === '/api/log') {
     const since = parseInt(u.searchParams.get('since') || '0');
     const lines = LOG.filter(l => l.id > since).slice(-100);
-    return json({ next: LOG.length ? LOG[LOG.length - 1].id : since, lines });
+    return json(res, { next: LOG.length ? LOG[LOG.length - 1].id : since, lines });
   }
   if (u.pathname === '/api/log/clear' && req.method === 'POST') {
     LOG.length = 0;
-    return json({ ok: true });
+    return json(res, { ok: true });
   }
   if (u.pathname === '/api/status') {
-    return json({ ...session.hub.status(), ...session.state,
-                  host: session.host, connected: !!session.conn,
-                  fmt: session.fmt && { ...session.fmt }, fmtline: fmtLine(),
-                  notice: session.notice, modeSize: session.modeSize });
+    return json(res, { ...session.hub.status(), ...session.state,
+                       host: session.host, connected: !!session.conn,
+                       fmt: session.fmt && { ...session.fmt }, fmtline: fmtLine(),
+                       notice: session.notice, modeSize: session.modeSize });
   }
 
   // ---- 连接/断开 ----
   if (u.pathname === '/api/connect' && req.method === 'POST') {
-    return (async () => {
-      try {
-        const r = await sessionConnect(JSON.parse((await body()) || '{}'));
-        slog(`[session] connected ${r.host} → ${r.fmt}`, 'ok');
-        return json({ ok: true, ...r });
-      } catch (e) {
-        const m = e.message;
-        slog(`[session] connect failed: ${m}`, e.oversize ? 'warn' : 'err');
-        return json({ ok: false, error: e.message }, 502);
-      }
-    })();
+    try {                                          // 失败日志带会话语境, 本地兜底(其余路由走入口兜底)
+      const r = await sessionConnect(JSON.parse((await readBody(req)) || '{}'));
+      slog(`[session] connected ${r.host} → ${r.fmt}`, 'ok');
+      return json(res, { ok: true, ...r });
+    } catch (e) {
+      slog(`[session] connect failed: ${e.message}`, e.oversize ? 'warn' : 'err');
+      return json(res, { ok: false, error: e.message }, 502);
+    }
   }
   if (u.pathname === '/api/disconnect' && req.method === 'POST') {
     sessionDisconnect();
     slog('[session] disconnected');
-    return json({ ok: true });
+    return json(res, { ok: true });
   }
 
   // ---- 模式 ----
-  async function ensureModes() {
-    if (session.modes.length || !session.sensorEntity) return;
-    session.modes = await probeModes(session.conn, session.media);
-  }
   if (u.pathname === '/api/modes') {
-    if (!session.conn) return json({ error: 'not connected' }, 503);
-    return (async () => { await ensureModes();
-      return json({ sensor: session.sensorEntity,
-                  modes: session.modes.map(m => ({ ...m, risk: modeRisk(m) })),
-                  formats: session.formats }); })();
+    if (!session.conn) return json(res, { error: 'not connected' }, 503);
+    await ensureModes();
+    return json(res, { sensor: session.sensorEntity,
+                       modes: session.modes.map(m => ({ ...m, risk: modeRisk(m) })),
+                       formats: session.formats });
   }
 
   // ---- 模式切换(全断→独立连接操作→重连) ----
-  if (u.pathname === '/api/mode' && req.method === 'POST') {
-    return (async () => {
-      try {
-        const req2 = JSON.parse((await body()) || '{}');
-        await ensureModes();
-        const m = session.modes.find(x => x.size === req2.size);
-        if (!session.conn || !session.sensorEntity) return json({ error: 'not connected' }, 503);
-        if (!m) return json({ error: `unknown mode ${req2.size}` }, 400);
-        if (m.size === session.modeSize) return json({ ok: true, note: 'already current mode' });
-        if (modeRisk(m) && !req2.force)
-          return json({ error: `${m.size} exceeds online-stats safe mode — full-res streaming`
-            + ` risks DDR readback panic (pass force to override)` }, 403);
-        session.notice = '';
-        const opts = session.connectOpts;
-        const entity = session.sensorEntity;
-        const cifDev = cifMedia(session.media);
-        sessionDisconnect();
-        await sleep(2000);
-        const mconn = opts.alias ? await connectBoard(opts.alias) : await connectDirect(opts);
-        try {
-          const code = await execOnce(mconn,
-            `media-ctl -d ${cifDev} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
-          const mbus = (code.match(/fmt:([A-Z0-9_]+)\//) || [])[1] || 'SRGGB10_1X10';
-          let setR = '';
-          for (let i = 0; i < 2; i++) {
-            setR = await execOnce(mconn,
-              `media-ctl -d ${cifDev} --set-v4l2 '"${entity}":0[fmt:${mbus}/${m.size}]' 2>&1`);
-            if (!/Invalid|failed/i.test(setR)) break;
-            await sleep(3000);
-          }
-          if (/Invalid|failed/i.test(setR)) {
-            await sessionConnect(opts).catch(() => {});
-            return json({ ok: false, error: `mode switch failed: ${setR.trim().slice(0, 80)}` });
-          }
-          await execOnce(mconn,
-            `systemctl is-active ${AEC_SVC} >/dev/null 2>&1 && { systemctl restart ${AEC_SVC}; sleep 3; } || echo 3a-inactive`, 60000);
-        } finally { try { mconn.end(); } catch {} }
-        await sessionConnect(opts);
-        slog(`[mode] sensor → ${m.size}@${m.fps}fps, session rebuilt`);
-        return json({ ok: true, mode: m.size, fmtline: fmtLine() });
-      } catch (e) { return json({ ok: false, error: e.message }, 502); }
-    })();
-  }
+  if (u.pathname === '/api/mode' && req.method === 'POST') return apiMode(req, res);
 
   // ---- subdev 直控 ----
   if (u.pathname === '/api/subdev-ctrls') {
-    if (!session.conn) return json({ error: 'not connected' }, 503);
-    return (async () => {
-      try {
-        const out = { ctrls: await enumSubdevCtrls(session.conn, session.subdev), subdev: session.subdev };
-        if (session.vcmNode)
-          out.vcm = { node: session.vcmNode,
-                      ctrls: await enumSubdevCtrls(session.conn, session.vcmNode).catch(() => []) };
-        return json(out);
-      }
-      catch (e) { return json({ error: e.message }, 502); }
-    })();
+    if (!session.conn) return json(res, { error: 'not connected' }, 503);
+    const out = { ctrls: await enumSubdevCtrls(session.conn, session.subdev), subdev: session.subdev };
+    if (session.vcmNode)
+      out.vcm = { node: session.vcmNode,
+                  ctrls: await enumSubdevCtrls(session.conn, session.vcmNode).catch(() => []) };
+    return json(res, out);
   }
-  if (u.pathname === '/api/subdev-set' && req.method === 'POST') {
-    return (async () => {
-      if (!session.conn) return json({ error: 'not connected' }, 503);
-      try {
-        const req2 = JSON.parse((await body()) || '{}');
-        const { name, value } = req2;
-        const dev = req2.vcm ? session.vcmNode : session.subdev;
-        if (req2.vcm && !dev) return json({ error: 'no VCM node (not found in media graph)' }, 400);
-        const ctrls = await enumSubdevCtrls(session.conn, dev);
-        const c = ctrls.find(x => x.name === name);
-        if (!c) return json({ error: `unknown control ${name}` }, 400);
-        if (c.ro) return json({ error: `${name} is read-only` }, 400);
-        const v = parseInt(value, 10);
-        if (!(v >= c.min && v <= c.max)) return json({ error: `${name} out of range ${c.min}..${c.max}` }, 400);
-        const writeOnce = () => execOnce(session.conn,
-          `v4l2-ctl -d ${dev} -c ${name}=${v} 2>/dev/null`, 15000);
-        const readOnce = () => execOnce(session.conn,
-          `v4l2-ctl -d ${dev} --get-ctrl=${name} 2>/dev/null`, 10000);
-        const clean = s => s.split('\n').map(x => x.trim()).filter(x => x && !/^VIDIOC_/.test(x)).join(' ');
-        await writeOnce();
-        let cur = await readOnce();
-        let got = (cur.match(/:\s*(-?\d+)/) || [])[1];
-        if ((got === undefined || +got !== v) && c.grabbed && session.src && !session.src.paused) {
-          slog(`[subdev] ${name}=${v} rejected (grabbed), retrying in stream-pause window`, 'warn');
-          session.src.pause();
-          await sleep(1600);
-          try {
-            await writeOnce();
-            cur = await readOnce();
-            got = (cur.match(/:\s*(-?\d+)/) || [])[1];
-          } finally { session.src.resume(); }
-        }
-        const out = { ok: got !== undefined && +got === v, current: clean(cur) || 'readback failed' };
-        if (out.ok) slog(`[subdev] ${name}=${v} ✓`, 'ok');
-        else slog(`[subdev] ${name}=${v} not applied, readback: ${out.current}`, 'err');
-        if (name === 'vertical_blanking')
-          out.ctrls = await enumSubdevCtrls(session.conn, session.subdev).catch(() => null);
-        return json(out);
-      } catch (e) { return json({ error: `bad params: ${e.message}` }, 400); }
-    })();
-  }
+  if (u.pathname === '/api/subdev-set' && req.method === 'POST') return apiSubdevSet(req, res);
 
   // ---- 快照/流 ----
   if (u.pathname === '/api/snapshot') {
     const j = session.hub.jpeg;
-    if (!j) { slog('[snapshot] no frame yet', 'warn'); return json({ error: 'no frame yet' }, 503); }
+    if (!j) { slog('[snapshot] no frame yet', 'warn'); return json(res, { error: 'no frame yet' }, 503); }
     const name = `/tmp/rkcam_${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.jpg`;
     fs.writeFileSync(name, j);
     const d = streamDims();
     slog(`[snapshot] saved ${name} (${d.w >> 1}x${d.h >> 1})`, 'ok');
-    return json({ saved: name });
+    return json(res, { saved: name });
   }
-  if (u.pathname === '/stream') {
-    if (!session.conn) return json({ error: 'not connected' }, 503);
+  if (u.pathname === '/stream') {                  // MJPEG 流式: 持续写 res, 不走 json
+    if (!session.conn) return json(res, { error: 'not connected' }, 503);
     res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
                          'Connection': 'close' });
     let last = null;
@@ -417,6 +327,94 @@ const srv = http.createServer((req, res) => {
   }
 
   res.writeHead(404); res.end('not found');
+}
+
+// 模式切换: 全断→独立连接切档(3A 在跑则重启适配)→重连
+async function apiMode(req, res) {
+  const req2 = JSON.parse((await readBody(req)) || '{}');
+  await ensureModes();
+  const m = session.modes.find(x => x.size === req2.size);
+  if (!session.conn || !session.sensorEntity) return json(res, { error: 'not connected' }, 503);
+  if (!m) return json(res, { error: `unknown mode ${req2.size}` }, 400);
+  if (m.size === session.modeSize) return json(res, { ok: true, note: 'already current mode' });
+  if (modeRisk(m) && !req2.force)
+    return json(res, { error: `${m.size} exceeds online-stats safe mode — full-res streaming`
+      + ` risks DDR readback panic (pass force to override)` }, 403);
+  session.notice = '';
+  const opts = session.connectOpts;
+  const entity = session.sensorEntity;
+  const cifDev = cifMedia(session.media);
+  sessionDisconnect();
+  await sleep(2000);
+  const mconn = opts.alias ? await connectBoard(opts.alias) : await connectDirect(opts);
+  try {
+    const code = await execOnce(mconn,
+      `media-ctl -d ${cifDev} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
+    const mbus = (code.match(/fmt:([A-Z0-9_]+)\//) || [])[1] || 'SRGGB10_1X10';
+    let setR = '';
+    for (let i = 0; i < 2; i++) {
+      setR = await execOnce(mconn,
+        `media-ctl -d ${cifDev} --set-v4l2 '"${entity}":0[fmt:${mbus}/${m.size}]' 2>&1`);
+      if (!/Invalid|failed/i.test(setR)) break;
+      await sleep(3000);
+    }
+    if (/Invalid|failed/i.test(setR)) {
+      await sessionConnect(opts).catch(() => {});
+      return json(res, { ok: false, error: `mode switch failed: ${setR.trim().slice(0, 80)}` });
+    }
+    await restart3AIfActive(mconn);
+  } finally { try { mconn.end(); } catch {} }
+  await sessionConnect(opts);
+  slog(`[mode] sensor → ${m.size}@${m.fps}fps, session rebuilt`);
+  return json(res, { ok: true, mode: m.size, fmtline: fmtLine() });
+}
+
+// subdev/VCM 控件写: 值校验 → 写 → 读回; grabbed 拒绝时借停流窗口重试
+async function apiSubdevSet(req, res) {
+  if (!session.conn) return json(res, { error: 'not connected' }, 503);
+  let req2;
+  try { req2 = JSON.parse((await readBody(req)) || '{}'); }
+  catch (e) { throw Object.assign(e, { httpCode: 400 }); }  // 坏 JSON=客户端错; ssh 错走兜底 502
+  const { name, value } = req2;
+  const dev = req2.vcm ? session.vcmNode : session.subdev;
+  if (req2.vcm && !dev) return json(res, { error: 'no VCM node (not found in media graph)' }, 400);
+  const ctrls = await enumSubdevCtrls(session.conn, dev);
+  const c = ctrls.find(x => x.name === name);
+  if (!c) return json(res, { error: `unknown control ${name}` }, 400);
+  if (c.ro) return json(res, { error: `${name} is read-only` }, 400);
+  const v = parseInt(value, 10);
+  if (!(v >= c.min && v <= c.max)) return json(res, { error: `${name} out of range ${c.min}..${c.max}` }, 400);
+  const writeOnce = () => execOnce(session.conn,
+    `v4l2-ctl -d ${dev} -c ${name}=${v} 2>/dev/null`, 15000);
+  const readOnce = () => execOnce(session.conn,
+    `v4l2-ctl -d ${dev} --get-ctrl=${name} 2>/dev/null`, 10000);
+  const clean = s => s.split('\n').map(x => x.trim()).filter(x => x && !/^VIDIOC_/.test(x)).join(' ');
+  await writeOnce();
+  let cur = await readOnce();
+  let got = (cur.match(/:\s*(-?\d+)/) || [])[1];
+  if ((got === undefined || +got !== v) && c.grabbed && session.src && !session.src.paused) {
+    slog(`[subdev] ${name}=${v} rejected (grabbed), retrying in stream-pause window`, 'warn');
+    session.src.pause();
+    await sleep(1600);
+    try {
+      await writeOnce();
+      cur = await readOnce();
+      got = (cur.match(/:\s*(-?\d+)/) || [])[1];
+    } finally { session.src.resume(); }
+  }
+  const out = { ok: got !== undefined && +got === v, current: clean(cur) || 'readback failed' };
+  if (out.ok) slog(`[subdev] ${name}=${v} ✓`, 'ok');
+  else slog(`[subdev] ${name}=${v} not applied, readback: ${out.current}`, 'err');
+  if (name === 'vertical_blanking')
+    out.ctrls = await enumSubdevCtrls(session.conn, session.subdev).catch(() => null);
+  return json(res, out);
+}
+
+const srv = http.createServer((req, res) => {
+  route(req, res).catch(e => {                     // 唯一兜底: 此前 /api/modes 无兜底, 抛错=崩进程
+    slog(`[http] ${e.message}`, 'err');
+    if (!res.headersSent) json(res, { ok: false, error: e.message }, e.httpCode || 502);
+  });
 });
 
 const port = parseInt(arg('--port', '8092'));

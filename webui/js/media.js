@@ -2,7 +2,7 @@
 // media.js — 板端探测层(无状态, 显式传参): server.js 持会话与策略, 这里只"给连接问板子要事实"
 //   ① 发现: enumVideoDevs / probeMedia / cifMedia / sensorEntityOf
 //   ② 格式: probeFormats / probeModes / ensureUnpacked / probeBpl
-//   ③ 控制: enumSubdevCtrls
+//   ③ 控制: enumSubdevCtrls / 3A 生命周期(stop3A / restart3A / restart3AIfActive)
 const { execOnce, sleep } = require('./util');
 
 // ============================================================================
@@ -141,6 +141,25 @@ async function enumSubdevCtrls(conn, dev) {
   return ctrls;
 }
 
+// --- 3A 生命周期: rkaiq_3A 启停唯一入口(服务名/init.d 回退/站稳时间单一事实源) ---
+const AEC_SVC = 'rkaiq_3A';
+// systemctl 优先, init.d 回退(非 systemd 板); 失败不算错(raw-only 下 3A 本就可能已停)
+const svc3A = v => `systemctl ${v} ${AEC_SVC} 2>/dev/null || /etc/init.d/S40${AEC_SVC} ${v}`;
+
+// 停 3A(raw-only 前置: 3A 持 sensor subdev, 直控前必须放手)
+async function stop3A(conn) {
+  await execOnce(conn, `${svc3A('stop')} 2>/dev/null; true`, 30000);
+}
+// 重启 3A 并等站稳(模式变更后 3A 需重跑 probe 适配新档; sleep 3 等它跑完)
+async function restart3A(conn) {
+  await execOnce(conn, `${svc3A('restart')}; sleep 3`, 60000);
+}
+// 仅在跑时重启(已停不拉起——模式切换尊重当前状态)
+async function restart3AIfActive(conn) {
+  await execOnce(conn,
+    `systemctl is-active ${AEC_SVC} >/dev/null 2>&1 && { ${svc3A('restart')}; sleep 3; } || echo 3a-inactive`, 60000);
+}
+
 module.exports = { enumVideoDevs, probeMedia, cifMedia, sensorEntityOf,
                    probeFormats, probeModes, ensureUnpacked, probeBpl,
-                   enumSubdevCtrls };
+                   enumSubdevCtrls, stop3A, restart3A, restart3AIfActive };
