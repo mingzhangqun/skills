@@ -64,17 +64,14 @@ async function sensorEntityOf(conn, media) {
 // ② 格式: 通路/模式/布局
 // ============================================================================
 
-const fourccList = s => (s.match(/'([A-Z0-9]{4})'/g) || []).map(x => x.slice(1, -1));
-
-// 预览通路: rkcif 首节点 + 首个 bayer fourcc
+// 预览通路: rkcif 首节点 + 首个 bayer 10bit fourcc(单通路, 无则 null)
 async function probeFormats(conn, devs, size) {
   const s = devs.find(x => /rkcif/.test(x.name) && x.nodes.length);
-  if (!s) return [];
+  if (!s) return null;
   const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
   const fourcc = (fmts.match(/'((?:RG|BA|GB|BG)10)'/) || [])[1];
-  if (!fourcc) return [];
-  return [{ id: `${fourcc}U`, kind: 'raw', dev: s.nodes[0],
-            w: size.w, h: size.h, label: 'Sensor', fourccs: fourccList(fmts) }];
+  if (!fourcc) return null;
+  return { id: `${fourcc}U`, dev: s.nodes[0], w: size.w, h: size.h };
 }
 
 // sensor 模式表: framesizes 枚举去重, 只取离散档(S_CLIENT_CAP 失败但数据可用; fps 不探)

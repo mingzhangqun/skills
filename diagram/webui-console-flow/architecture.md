@@ -24,18 +24,18 @@
     fetch /api/* (JSON)        <img src=/stream>      1s 轮询
                             (multipart MJPEG)    /api/status /api/log
 ┌──────▼─────────────────────────────▼───────────────────▼──────┐
-│                    server.js (425 行, 单进程)                   │
+│                    server.js (401 行, 单进程)                   │
 │                                                                │
 │  HTTP 路由层(11 端点) ── 会话层 ────────────── 流循环            │
 │  ├ /api/connect     ├ session{conn,src,hub…}  ├ SshRawSource   │
 │  ├ /api/subdev-*    ├ sessionConnect()       ├ → rg10uHalf    │
 │  ├ /api/mode        ├ preflight 超档拦截     ├ → sharp JPEG   │
 │  ├ /api/modes       ├ vcmHold 长驻 fd        ├ → Hub(最新帧)  │
-│  ├ /stream /api/…   └ LOG 环(300 条)         └ 零输出检测     │
+│  ├ /stream /api/…   └ LOG 环(300 条)                          │
 └──┬─────────┬──────────┬──────────┬──────────┬──────────────────┘
    │         │          │          │          │
  util.js  media.js  ssh-source  decode.js  board-info.js
- (81行)   (165行)   (88行)      (24行)     (65行)
+ (81行)   (162行)   (85行)      (24行)     (65行)
 ```
 
 ## 2. 模块依赖 + 板端命令映射
@@ -110,12 +110,10 @@ POST /api/connect {"alias":"<别名>"}
    enumVideoDevs: v4l2-ctl --list-devices
      → [{name:'rkcif-mipi-lvds2 (video0…)', nodes:['/dev/video0',…]}, …]
    probeFormats: v4l2-ctl -d /dev/video0 --list-formats 命中 'RG10'
-     → formats=[{id:'RG10U', kind:'raw', dev:'/dev/video0',
-                 w:1920, h:1080, label:'Sensor',
-                 fourccs:['RG10','BA10','GB10','BG10']}]
+     → fmt={id:'RG10U', dev:'/dev/video0', w:1920, h:1080} (单通路)
    ensureUnpacked: echo 0 0 0 0
      > /sys/devices/platform/rkcif-mipi-lvds2/compact_test
-   get-v4l2 回读档位 → modeSize='1920x1080' (同步进 formats)
+   get-v4l2 回读档位 → modeSize='1920x1080' (同步进 fmt.w/h)
    probeBpl 核验: set-fmt+set-selection(全幅 0,0) 后 get-fmt 读回
      Width/Height + BpL; w 不符(被占)/BpL≠w×2(紧凑残留) 即 throw
      → fmt.bpl = 实测 BpL(3840) = SshRawSource 唯一 stride 来源
@@ -170,8 +168,6 @@ v4l2-ctl -d /dev/video0
                     └──────────────┬──────────────────────────┘
                                    │
                     ┌──────────────▼──────────────────────────┐
-                    │ 稀疏亮度采样: 每 997 字节取 1 个          │
-                    │  mean<2 连续 60 帧 → notice 零输出警告 ③ │
                     │ sharp(out,{raw:960×540×3})              │
                     │   .jpeg({quality:70}) ≈2.54ms → JPEG     │
                     │ Hub.set(jpeg)  ← 只存最新一帧            │
@@ -193,7 +189,6 @@ v4l2-ctl -d /dev/video0
 
 > ① 延迟控制核心：ssh 是可靠字节流，追不上就丢整旧帧，永远显示最新。
 > ② G 通道先求和再 `>>3`：两个 10bit 值之和是 11bit，等效 (Gr+Gb)/2 再压到 8bit。
-> ③ 帧率正常但内容全 0 = DMA 没数据；与暗帧区分（欠曝是黑电平 4~16，不是 0）。
 
 ## 5. 流程 ③：sensor 直控写（/api/subdev-set）
 
@@ -299,8 +294,8 @@ log: [mode] sensor → 1536x864@120fps, session rebuilt
 | `/` | GET | — | index.html（dist 构建时 `__INDEX_HTML__` 内嵌，`Buffer.byteLength` 算长度） |
 | `/api/ssh-hosts` | GET | — | `["<别名1>","<别名2>",…]` 全量即时返回（`ssh -G` 解析，无探活） |
 | `/api/connect` | POST | `{"alias":"<别名>"}` 或 `{"host":"192.168.x.x","user":"root","password":"…"}` | `{"ok":true,"host":"<别名>","fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}` |
-| `/api/status` | GET | — | `{"fps":27.5,"frames":55,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"fmtline":"/dev/video0 · RG10U 1920x1080","modeSize":"1920x1080","notice":""}` |
-| `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864,"fps":120,"risk":false},{"size":"4608x2592","fps":14,"risk":true}],"formats":[…]}` |
+| `/api/status` | GET | — | `{"fps":27.5,"frames":55,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"fmtline":"/dev/video0 · RG10U 1920x1080"}` |
+| `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864,"fps":120,"risk":false},{"size":"4608x2592","fps":14,"risk":true}]}` |
 | `/api/mode` | POST | `{"size":"1536x864"}`（risk 档加 `"force":true`） | `{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}` / 403 |
 | `/api/subdev-ctrls` | GET | — | `{"subdev":"/dev/v4l-subdev2","ctrls":[…],"vcm":{"node":"/dev/v4l-subdev3","ctrls":[{name:'focus_absolute',min:0,max:1023,…}]}}` |
 | `/api/subdev-set` | POST | `{"name":"exposure","value":1200}` / `{"name":"focus_absolute","value":600,"vcm":true}` | `{"ok":true,"current":"exposure: 1200"}`（vblank 写附 `"ctrls":[…]`） |

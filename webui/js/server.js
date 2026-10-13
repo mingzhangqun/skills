@@ -51,20 +51,13 @@ class Hub {
 
 const session = { conn: null, src: null, hub: new Hub(),
                   state: { time: '--:--:--', cpu: '--', ram: '--', net: '--' },
-                  host: null, formats: [], fmt: null, subdev: '/dev/v4l-subdev2', busy: false,
+                  host: null, fmt: null, subdev: '/dev/v4l-subdev2', busy: false,
                   modes: [], sensorEntity: null,
-                  notice: '', modeSize: null, media: null, vcmNode: null };
-
-// 当前流尺寸(全幅, 无 crop)
-const streamDims = () => {
-  const f = session.fmt;
-  return { w: f.w, h: f.h, l: 0, t: 0 };
-};
+                  modeSize: null, media: null, vcmNode: null };
 
 // 状态栏格式行
-const fmtLine = () => { if (!session.fmt) return '';
-  const d = streamDims();
-  return `${session.fmt.dev} · ${session.fmt.id} ${d.w}x${d.h}`; };
+const fmtLine = () => session.fmt
+  ? `${session.fmt.dev} · ${session.fmt.id} ${session.fmt.w}x${session.fmt.h}` : '';
 
 // ============================================================================
 // ② 流通道: 拉流 → 解码 → JPEG → Hub
@@ -72,26 +65,15 @@ const fmtLine = () => { if (!session.fmt) return '';
 
 function startStream() {
   const f = session.fmt;
-  const d = streamDims();
-  const openChannel = ssh2Channel(session.conn, f.dev, d.w, d.h, f.id, d);
-  session.src = new SshRawSource({ w: d.w, h: d.h, fmt: f.id, stride: f.bpl, openChannel });
-  const outW = d.w >> 1, outH = d.h >> 1;
+  const openChannel = ssh2Channel(session.conn, f.dev, f.w, f.h, f.id);
+  session.src = new SshRawSource({ w: f.w, h: f.h, fmt: f.id, stride: f.bpl, openChannel });
+  const outW = f.w >> 1, outH = f.h >> 1;
   const out = Buffer.allocUnsafe(outW * outH * 3);
   const src = session.src;
-  const zero = { n: 0 };
   (async () => {
     for await (const frame of src.frames(msg => slog(msg, msg.startsWith('[src]') ? 'warn' : 'info'))) {
       if (src !== session.src) return;
-      rg10uHalf(frame, d.w, d.h, src.stride, out);
-      let sum = 0, n = 0;
-      for (let i = 0; i < out.length; i += 997) { sum += out[i]; n++; }
-      const mean = sum / n;
-      if (mean < 2) {                                   // 全黑帧 = DMA 无数据
-        if (++zero.n === 60) {
-          session.notice = `⚠ ${f.id} path zero output (no DMA data)`;
-          slog(`[fmt] ${session.notice}`, 'warn');
-        }
-      } else zero.n = 0;
+      rg10uHalf(frame, f.w, f.h, src.stride, out);
       session.hub.set(await sharp(out, { raw: { width: outW, height: outH, channels: 3 } })
         .jpeg({ quality: QUALITY }).toBuffer());
     }
@@ -120,9 +102,9 @@ function sessionDisconnect() {
   vcmHold(false);
   if (session.src) { session.src.stop(); session.src = null; }
   if (session.conn) { try { session.conn.end(); } catch {} session.conn = null; }
-  session.host = null; session.formats = []; session.fmt = null;
+  session.host = null; session.fmt = null;
   session.modes = []; session.sensorEntity = null;
-  session.notice = ''; session.modeSize = null; session.media = null; session.vcmNode = null;
+  session.modeSize = null; session.media = null; session.vcmNode = null;
   session.hub = new Hub();
   session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
 }
@@ -174,9 +156,8 @@ async function sessionConnect(opts) {
       await preflight();
     }
     const devs = await enumVideoDevs(conn);
-    session.formats = await probeFormats(conn, devs, { w: W, h: H });
-    if (!session.formats.length) throw Error('no rkcif bayer RAW format found on board');
-    session.fmt = session.formats[0];
+    session.fmt = await probeFormats(conn, devs, { w: W, h: H });
+    if (!session.fmt) throw Error('no rkcif bayer RAW format found on board');
     await ensureUnpacked(conn);
     session.sensorEntity = (session.media.cif && session.media.cif.sensor)
         || await sensorEntityOf(conn, session.media);
@@ -185,13 +166,12 @@ async function sessionConnect(opts) {
         `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${session.sensorEntity}":0[fmt]' 2>/dev/null`);
       session.modeSize = (cur.match(/(\d+x\d+)/) || [])[1] || `${W}x${H}`;
       const msz = session.modeSize.match(/(\d+)x(\d+)/);
-      if (msz) for (const fo of session.formats) { fo.w = +msz[1]; fo.h = +msz[2]; }
+      if (msz) { session.fmt.w = +msz[1]; session.fmt.h = +msz[2]; }
     }
-    const dims0 = streamDims();
-    const pr = await probeBpl(conn, session.fmt.dev, dims0.w, dims0.h,
+    const pr = await probeBpl(conn, session.fmt.dev, session.fmt.w, session.fmt.h,
                               session.fmt.id.replace(/U$/, ''));
-    if (pr.w !== dims0.w)
-      throw Error(`format negotiate failed: got ${pr.w} wide ≠ ${dims0.w} (video node busy?)`);
+    if (pr.w !== session.fmt.w)
+      throw Error(`format negotiate failed: got ${pr.w} wide ≠ ${session.fmt.w} (video node busy?)`);
     session.fmt.bpl = pr.bpl;
     if (!pr.bpl)
       throw Error('BpL unreadable: get-fmt output missing "Bytes per Line"');
@@ -255,8 +235,7 @@ async function route(req, res) {
   if (u.pathname === '/api/status') {
     return json(res, { ...session.hub.status(), ...session.state,
                        host: session.host, connected: !!session.conn,
-                       fmt: session.fmt && { ...session.fmt }, fmtline: fmtLine(),
-                       notice: session.notice, modeSize: session.modeSize });
+                       fmtline: fmtLine() });
   }
 
   // ---- 连接/断开 ----
@@ -281,8 +260,7 @@ async function route(req, res) {
     if (!session.conn) return json(res, { error: 'not connected' }, 503);
     await ensureModes();
     return json(res, { sensor: session.sensorEntity,
-                       modes: session.modes.map(m => ({ ...m, risk: modeRisk(m) })),
-                       formats: session.formats });
+                       modes: session.modes.map(m => ({ ...m, risk: modeRisk(m) })) });
   }
 
   // ---- 模式切换(全断→独立连接操作→重连) ----
@@ -305,8 +283,7 @@ async function route(req, res) {
     if (!j) { slog('[snapshot] no frame yet', 'warn'); return json(res, { error: 'no frame yet' }, 503); }
     const name = `/tmp/rkcam_${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.jpg`;
     fs.writeFileSync(name, j);
-    const d = streamDims();
-    slog(`[snapshot] saved ${name} (${d.w >> 1}x${d.h >> 1})`, 'ok');
+    slog(`[snapshot] saved ${name} (${session.fmt.w >> 1}x${session.fmt.h >> 1})`, 'ok');
     return json(res, { saved: name });
   }
   if (u.pathname === '/stream') {                  // MJPEG 流式: 持续写 res, 不走 json
@@ -342,7 +319,6 @@ async function apiMode(req, res) {
   if (modeRisk(m) && !req2.force)
     return json(res, { error: `${m.size} exceeds online-stats safe mode — full-res streaming`
       + ` risks DDR readback panic (pass force to override)` }, 403);
-  session.notice = '';
   const opts = session.connectOpts;
   const entity = session.sensorEntity;
   const cifDev = cifMedia(session.media);

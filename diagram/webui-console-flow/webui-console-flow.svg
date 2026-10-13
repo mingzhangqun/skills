@@ -123,9 +123,8 @@
 
   <rect x="700" y="604" width="620" height="104" rx="6" class="box"/>
   <text x="714" y="626" class="bt">sharp JPEG + Hub 最新帧枢纽</text>
-  <text x="714" y="648" class="bd">稀疏亮度采样(每 997B 取 1): mean&lt;2 连续 60 帧 → 零输出警告(无 DMA 数据)</text>
-  <text x="714" y="667" class="bd">sharp(out,{raw:960×540×3}).jpeg({quality:70}) ≈ 2.54 ms → ~40KB</text>
-  <text x="714" y="686" class="dim">Hub.set(): 只存最新一帧; fps 2s 窗口统计; &gt;3s 无新帧 fps=0</text>
+  <text x="714" y="652" class="bd">sharp(out,{raw:960×540×3}).jpeg({quality:70}) ≈ 2.54 ms → ~40KB</text>
+  <text x="714" y="678" class="dim">Hub.set(): 只存最新一帧; fps 2s 窗口统计; &gt;3s 无新帧 fps=0</text>
 
   <path class="flow" d="M 1010 708 L 1010 730"/>
 
@@ -150,9 +149,9 @@
   <text x="1374" y="366" class="bd"><tspan class="blue">5</tspan> preflight: get-v4l2 → fmt:SRGGB10_1X10/4608x2592@…</text>
   <text x="1374" y="385" class="dim">   超 W×H → throw oversize → 502, 前端识别后自动重试</text>
   <text x="1374" y="404" class="dim">   {downscale:true}: media-ctl set 1920x1080 + 3A restart → 复验</text>
-  <text x="1374" y="427" class="bd"><tspan class="blue">6</tspan> enumVideoDevs + probeFormats → formats=[{id:'RG10U',…}]</text>
+  <text x="1374" y="427" class="bd"><tspan class="blue">6</tspan> enumVideoDevs + probeFormats → fmt={id:'RG10U',…} (单通路)</text>
   <text x="1374" y="446" class="dim">   ensureUnpacked: compact_test=0 (非紧凑, 板重启后需重设)</text>
-  <text x="1374" y="465" class="dim">   get-v4l2 档位 → modeSize · probeBpl: get-fmt 读回 BpL 核验 =w×2</text>
+  <text x="1374" y="465" class="dim">   get-v4l2 档位 → fmt.w/h · probeBpl: get-fmt 读回 BpL 核验 =w×2</text>
   <text x="1374" y="488" class="bd"><tspan class="blue">7</tspan> boardInfoPoll(conn, state, 1s) 启动 (失联保持旧值)</text>
   <text x="1374" y="511" class="bd"><tspan class="blue">8</tspan> systemctl stop rkaiq_3A  ← raw-only: 此刻无我方流</text>
   <text x="1374" y="530" class="dim">   log: [3A] raw-only: 3A stopped (sensor direct control)</text>
@@ -245,7 +244,7 @@
   <text x="1374" y="1140" class="code">GET /api/status →</text>
   <text x="1374" y="1159" class="code">{"fps":27.5,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)",</text>
   <text x="1374" y="1178" class="code"> "net":"↑7.8MB/s ↓1.2KB/s","host":"&lt;别名&gt;","connected":true,</text>
-  <text x="1374" y="1197" class="code"> "fmtline":"/dev/video0 · RG10U 1920x1080","modeSize":"1920x1080"}</text>
+  <text x="1374" y="1197" class="code"> "fmtline":"/dev/video0 · RG10U 1920x1080"}</text>
   <text x="1374" y="1220" class="code">POST /api/connect → {"ok":true,"host":"&lt;别名&gt;",</text>
   <text x="1374" y="1239" class="code"> "fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}</text>
   <text x="1374" y="1262" class="code">POST /api/mode → {"ok":true,"mode":"1536x864",</text>

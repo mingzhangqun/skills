@@ -8,13 +8,10 @@ class SshRawSource {
   // openChannel: async () => Readable(板端裸字节流)
   constructor({ w, h, fmt = 'RG10U', stride, openChannel }) {
     this.w = w; this.h = h; this.fmt = fmt; this.openChannel = openChannel;
-    if (/^(RG|BA|GB|BG)10U?$/.test(fmt)) {
-      // stride 必传 probeBpl 实测值: 无推算兜底(替补掩盖解析失败; 0 → frameBytes=0 热空转)
-      if (!stride) throw new Error('stride required (probeBpl measured BpL)');
-      this.stride = stride; this.frameBytes = stride * h;
-    } else if (fmt === 'NV12') { this.stride = 0; this.frameBytes = w * h * 3 / 2; }
-    else if (fmt === 'YUYV')   { this.stride = 0; this.frameBytes = w * h * 2; }
-    else throw new Error(`unsupported format ${fmt}`);
+    if (!/^(RG|BA|GB|BG)10U$/.test(fmt)) throw new Error(`unsupported format ${fmt}`);
+    // stride 必传 probeBpl 实测值: 无推算兜底(替补掩盖解析失败; 0 → frameBytes=0 热空转)
+    if (!stride) throw new Error('stride required (probeBpl measured BpL)');
+    this.stride = stride; this.frameBytes = stride * h;
     this.paused = false; this.stopped = false; this._backoff = 1.5; this._chan = null;
     this.stats = { frames: 0, reconnects: 0 };
   }
@@ -72,13 +69,13 @@ class SshRawSource {
 }
 
 // ssh2 channel 工厂: 板上 v4l2-ctl 裸流(连接复用)。
-// 协商永远显式 set-selection(含全幅 0,0): set-fmt 只缩 crop 不放 crop——残留小 crop +
+// 协商永远显式 set-selection 全幅: set-fmt 只缩 crop 不放 crop——残留小 crop +
 // 大 set-fmt = 矛盾态(get-fmt 报请求尺寸, BpL 按 crop 宽算, 2026-10-13 实证);
 // 设置命令 stdout 全静默防污染裸流。
-function ssh2Channel(conn, dev, w, h, fmt, crop) {
-  const fourcc = fmt.endsWith('U') ? fmt.slice(0, -1) : fmt;   // 板上 fourcc 仍是 RG10
+function ssh2Channel(conn, dev, w, h, fmt) {
+  const fourcc = fmt.slice(0, -1);   // 板上 fourcc 仍是 RG10(无 U 后缀)
   const cmd = `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} >/dev/null 2>&1`
-    + `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=${crop.l},top=${crop.t},width=${w},height=${h} >/dev/null 2>&1`
+    + `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1`
     + `; exec v4l2-ctl -d ${dev} --stream-mmap=4 --stream-count=10000000 --stream-poll --stream-to=-`;
   return () => new Promise((resolve, reject) => {
     conn.exec(cmd, (err, chan) => err ? reject(err) : resolve(chan));
