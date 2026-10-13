@@ -10,7 +10,7 @@ const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
 const { enumVideoDevs, probeMedia, cifMedia, probeFormats,
         ensureUnpacked, probeBpl, probeModes, sensorEntityOf, enumSubdevCtrls,
-        stop3A, restart3A, restart3AIfActive } = require('./media');
+        stop3A, restart3AIfActive } = require('./media');
 const sharp = require('sharp');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -108,23 +108,17 @@ function sessionDisconnect() {
   session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
 }
 
-// 安全前置: 查当前档位, 超在线统计安全档拒绝(DDR panic 红线)
+// 安全前置: 查当前档位, 超 --size 上限拒绝
 async function preflight() {
   const entity = session.media.cif && session.media.cif.sensor;
   if (!entity) return;
   const cur = await execOnce(session.conn,
     `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
   const sz = cur.match(/fmt:(\S+)\/(\d+)x(\d+)/);
-  if (sz && (+sz[2] > W || +sz[3] > H)) {
-    const e = Error(`sensor at ${sz[2]}x${sz[3]} > ${W}x${H} (online-stats safe mode)`
-      + ` — full-res streaming risks DDR panic; switch mode down first`);
-    e.oversize = { entity, mbus: sz[1] };
-    throw e;
-  }
+  if (sz && (+sz[2] > W || +sz[3] > H))
+    throw Error(`sensor at ${sz[2]}x${sz[3]} exceeds --size ${W}x${H}`
+      + ` — restart with larger --size, then switch down via /api/mode`);
 }
-
-// 超档判定: /api/modes 标记与 /api/mode 守卫同一来源
-const modeRisk = m => m.w > W || m.h > H;
 
 // 连接: 图发现 → 安全前置(含超档自愈) → 停 3A → 拉流
 async function sessionConnect(opts) {
@@ -143,17 +137,7 @@ async function sessionConnect(opts) {
     session.subdev = (session.media.cif && session.media.cif.sensorNode) || '/dev/v4l-subdev2';
     session.vcmNode = (session.media.vcm && session.media.vcm.node) || null;
     vcmHold(true);
-    try {
-      await preflight();
-    } catch (e) {
-      if (!e.oversize || !opts.downscale) throw e;
-      slog(`[mode] oversized sensor (${e.oversize.entity}), auto-downscaling to ${W}x${H} + 3A re-prepare`, 'warn');
-      const set = await execOnce(conn,
-        `media-ctl -d ${cifMedia(session.media)} --set-v4l2 '"${e.oversize.entity}":0[fmt:${e.oversize.mbus}/${W}x${H}]' 2>&1`);
-      if (/Invalid|failed/i.test(set)) throw Error(`downscale set failed: ${set.trim().slice(0, 80)}`);
-      await restart3A(conn);
-      await preflight();
-    }
+    await preflight();
     const devs = await enumVideoDevs(conn);
     session.fmt = await probeFormats(conn, devs, { w: W, h: H });
     if (!session.fmt) throw Error('no rkcif bayer RAW format found on board');
@@ -244,7 +228,7 @@ async function route(req, res) {
       slog(`[session] connected ${r.host} → ${r.fmt}`, 'ok');
       return json(res, { ok: true, ...r });
     } catch (e) {
-      slog(`[session] connect failed: ${e.message}`, e.oversize ? 'warn' : 'err');
+      slog(`[session] connect failed: ${e.message}`, 'err');
       return json(res, { ok: false, error: e.message }, 502);
     }
   }
@@ -258,8 +242,7 @@ async function route(req, res) {
   if (u.pathname === '/api/modes') {
     if (!session.conn) return json(res, { error: 'not connected' }, 503);
     await ensureModes();
-    return json(res, { sensor: session.sensorEntity,
-                       modes: session.modes.map(m => ({ ...m, risk: modeRisk(m) })) });
+    return json(res, { sensor: session.sensorEntity, modes: session.modes });
   }
 
   // ---- 模式切换(全断→独立连接操作→重连) ----
@@ -315,9 +298,6 @@ async function apiMode(req, res) {
   if (!session.conn || !session.sensorEntity) return json(res, { error: 'not connected' }, 503);
   if (!m) return json(res, { error: `unknown mode ${req2.size}` }, 400);
   if (m.size === session.modeSize) return json(res, { ok: true, note: 'already current mode' });
-  if (modeRisk(m) && !req2.force)
-    return json(res, { error: `${m.size} exceeds online-stats safe mode — full-res streaming`
-      + ` risks DDR readback panic (pass force to override)` }, 403);
   const opts = session.connectOpts;
   const entity = session.sensorEntity;
   const cifDev = cifMedia(session.media);

@@ -101,10 +101,8 @@ POST /api/connect {"alias":"<别名>"}
         │
         ├── W×H 以内 → 通过
         │
-        └── 超档(板重启常回全幅) → throw oversize → 502
-            前端识别 "switch mode down" → 自动重试 {downscale:true}:
-            media-ctl set SRGGB10_1X10/1920x1080
-            + systemctl restart rkaiq_3A (re-prepare) + sleep 3 → 复验
+        └── 超档(板重启常回全幅) → throw → 502
+            (抬 --size 重启连入, /api/mode 切回)
         ▼
 6. 格式/尺寸定档:
    enumVideoDevs: v4l2-ctl --list-devices
@@ -258,9 +256,9 @@ ensureModes() 懒探测(首调才跑): probeModes 一条枚举命令
   结果: [{size:'1536x864',w,h}, …, {size:'4608x2592',w,h}] (fps 不探)
         │
         ▼
-┌─ 守卫 ──────────────────────────────────────────────────────┐
-│ modeRisk(m) = m.w>W || m.h>H   ← 与 /api/modes 同源 ①       │
-│   risk 档无 force → 403 "DDR readback panic red line"       │
+┌─ 超档处理 ──────────────────────────────────────────────────┐
+│ 目标档超 --size 上限: 无独立守卫, 重连时 preflight 拒        │
+│ (抬 --size 重启后该档位可用)                                 │
 └──────────────────────────────────────────────────────────────┘
         ▼
 ┌─ 为什么必须全断(2026-10-12 实证) ──────────────────────────┐
@@ -270,7 +268,7 @@ ensureModes() 懒探测(首调才跑): probeModes 一条枚举命令
         ▼
 sessionDisconnect() ──▶ sleep(2000)
         ▼
-开独立连接 mconn ──▶ get-v4l2 取 mbus 码(限字符集正则 ②)
+开独立连接 mconn ──▶ get-v4l2 取 mbus 码(限字符集正则 ①)
         ▼
 media-ctl --set-v4l2 '"m00_b_imx708 4-001a":0[fmt:SRGGB10_1X10/1536x864]'
         │  失败→sleep(3s) 重试 1 次→仍失败: 恢复会话+报错
@@ -283,9 +281,7 @@ mconn.end() ──▶ sessionConnect(opts) 整会话重连(含停 3A)
 log: [mode] sensor → 1536x864, session rebuilt
 ```
 
-> ① risk 守卫曾是死代码（`m.risk` 读原始项恒 undefined，全幅档可直切 DDR panic）——
->   现已收编为 `modeRisk()` 单一来源。
-> ② mbus 提取正则限定 `[A-Z0-9_]+`：`\S+` 贪婪会把 `CODE/1536x864@10000/666666`
+> ① mbus 提取正则限定 `[A-Z0-9_]+`：`\S+` 贪婪会把 `CODE/1536x864@10000/666666`
 >   整段吞掉 → set EINVAL。
 
 ## 7. HTTP API 速查
@@ -296,8 +292,8 @@ log: [mode] sensor → 1536x864, session rebuilt
 | `/api/ssh-hosts` | GET | — | `["<别名1>","<别名2>",…]` 全量即时返回（`ssh -G` 解析，无探活） |
 | `/api/connect` | POST | `{"alias":"<别名>"}` 或 `{"host":"192.168.x.x","user":"root","password":"…"}` | `{"ok":true,"host":"<别名>","fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}` |
 | `/api/status` | GET | — | `{"fps":27.5,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"fmtline":"/dev/video0 · RG10U 1920x1080"}` |
-| `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864,"risk":false},{"size":"4608x2592","risk":true}]}` |
-| `/api/mode` | POST | `{"size":"1536x864"}`（risk 档加 `"force":true`） | `{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}` / 403 |
+| `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864},…]}` |
+| `/api/mode` | POST | `{"size":"1536x864"}` | `{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}`（超档档位重连被 preflight 拒 → 502） |
 | `/api/subdev-ctrls` | GET | — | `{"subdev":"/dev/v4l-subdev2","ctrls":[…],"vcm":{"node":"/dev/v4l-subdev3","ctrls":[{name:'focus_absolute',min:0,max:1023,…}]}}` |
 | `/api/subdev-set` | POST | `{"name":"exposure","value":1200}` / `{"name":"focus_absolute","value":600,"vcm":true}` | `{"ok":true,"current":"exposure: 1200"}`（vblank 写附 `"ctrls":[…]`） |
 | `/api/snapshot` | GET | — | `{"saved":"/tmp/rkcam_120546.jpg"}`（Hub 当前帧落 host 侧） |

@@ -147,8 +147,7 @@
   <text x="1374" y="320" class="dim">   → media.cif{sensor,sensorNode} + media.vcm{node}</text>
   <text x="1374" y="343" class="bd"><tspan class="blue">4</tspan> vcmHold: exec 3&lt; /dev/v4l-subdev3; sleep 100000 (长驻供电)</text>
   <text x="1374" y="366" class="bd"><tspan class="blue">5</tspan> preflight: get-v4l2 → fmt:SRGGB10_1X10/4608x2592@…</text>
-  <text x="1374" y="385" class="dim">   超 W×H → throw oversize → 502, 前端识别后自动重试</text>
-  <text x="1374" y="404" class="dim">   {downscale:true}: media-ctl set 1920x1080 + 3A restart → 复验</text>
+  <text x="1374" y="385" class="dim">   超 W×H → throw → 502 (抬 --size 重启连入, /api/mode 切回)</text>
   <text x="1374" y="427" class="bd"><tspan class="blue">6</tspan> enumVideoDevs + probeFormats → fmt={id:'RG10U',…} (单通路)</text>
   <text x="1374" y="446" class="dim">   ensureUnpacked: compact_test=0 (非紧凑, 板重启后需重设)</text>
   <text x="1374" y="465" class="dim">   get-v4l2 档位 → fmt.w/h · probeBpl: get-fmt 读回 BpL 核验 =w×2</text>
@@ -157,7 +156,7 @@
   <text x="1374" y="530" class="dim">   log: [3A] raw-only: 3A stopped (sensor direct control)</text>
   <text x="1374" y="553" class="bd"><tspan class="blue">9</tspan> startStream() → 流程② ; 响应 ok/host/fmt/time/ram</text>
   <text x="1374" y="580" class="dim">全程板端命令均走 execOnce (同 conn 复用 channel)</text>
-  <text x="1374" y="602" class="dim">板重启回全幅默认档 → 超档拦截 → downscale 自动降档自愈</text>
+  <text x="1374" y="602" class="dim">板重启回全幅默认档 → 超档拦截 → 抬 --size 重启连入切档</text>
 
   <rect x="1360" y="640" width="560" height="176" rx="6" class="box"/>
   <text x="1374" y="664" class="bt">实测吞吐 (imx708 板 / RG10U 1920x1080)</text>
@@ -208,8 +207,7 @@
   <text x="714" y="946" class="bd">ensureModes() 懒探测(首调才跑): probeModes 一条枚举命令</text>
   <text x="714" y="965" class="dim">  v4l2-ctl --list-subdev-framesizes (S_CLIENT_CAP 失败但数据可解析)</text>
   <text x="714" y="984" class="dim">  → [{1536x864},…,{4608x2592}] 离散档去重 (fps 不探)</text>
-  <text x="714" y="1008" class="bd">守卫 modeRisk(m)=m.w&gt;W||m.h&gt;H (与 /api/modes 同源): risk 档</text>
-  <text x="714" y="1027" class="dim">  无 force → <tspan class="red">403 DDR readback panic red line</tspan></text>
+  <text x="714" y="1008" class="bd">超 --size 档: 无独立守卫, 重连被 preflight 拒(抬 --size 重启后可用)</text>
 
   <rect x="714" y="1042" width="592" height="56" rx="5" fill="#2a1414" stroke="#752a2a" stroke-width="1"/>
   <text x="726" y="1064" class="red">为什么必须全断(实证): 会话连接存在时(流刚停也算)</text>
@@ -233,8 +231,8 @@
   <text x="1374" y="922" class="dim">GET   / · /api/status · /api/modes</text>
   <text x="1374" y="945" class="dim">GET   /api/subdev-ctrls · /api/snapshot · /api/ssh-hosts</text>
   <text x="1374" y="964" class="dim">GET   /api/log?since=N · /stream (multipart MJPEG)</text>
-  <text x="1374" y="987" class="dim">POST  /api/connect {alias | host,user,password}[,downscale]</text>
-  <text x="1374" y="1006" class="dim">POST  /api/mode {size}[,force]</text>
+  <text x="1374" y="987" class="dim">POST  /api/connect {alias | host,user,password}</text>
+  <text x="1374" y="1006" class="dim">POST  /api/mode {size}</text>
   <text x="1374" y="1025" class="dim">POST  /api/subdev-set {name,value[,vcm]} · /api/disconnect</text>
   <text x="1374" y="1048" class="dim">POST  /api/log/clear (真清: 环+刷新不回放; logSeq 不重置)</text>
 
@@ -247,9 +245,9 @@
   <text x="1374" y="1220" class="code">POST /api/connect → {"ok":true,"host":"&lt;别名&gt;",</text>
   <text x="1374" y="1239" class="code"> "fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}</text>
   <text x="1374" y="1262" class="code">POST /api/mode → {"ok":true,"mode":"1536x864",</text>
-  <text x="1374" y="1281" class="code"> "fmtline":"/dev/video0 · RG10U 1536x864"}  (risk 档 → 403)</text>
+  <text x="1374" y="1281" class="code"> "fmtline":"/dev/video0 · RG10U 1536x864"}</text>
   <text x="1374" y="1304" class="code">POST /api/subdev-set → {"ok":true,"current":"exposure: 1200"}</text>
-  <text x="1374" y="1327" class="code">GET /api/modes → {"sensor":"m00_b_imx708 4-001a","modes":[{…,risk}]}</text>
+  <text x="1374" y="1327" class="code">GET /api/modes → {"sensor":"m00_b_imx708 4-001a","modes":[{…}]}</text>
   <text x="1374" y="1350" class="code">GET /api/log?since=41 → {"next":42,"lines":[{id,lvl,t,s}…]}</text>
   <text x="1374" y="1373" class="code">GET /api/snapshot → {"saved":"/tmp/rkcam_120546.jpg"}</text>
 

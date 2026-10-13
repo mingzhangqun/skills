@@ -36,8 +36,9 @@ node server.js                             # 浏览器 http://localhost:8092(面
   快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。
 - **sensor 直控** = 唯一本板安全可用的实时调参：滑块直写 subdev（白名单+读回校验，
   grabbed 控件自动进流暂停窗口重写）。**不碰 uapi AE**。
-- preflight 全员强制（超安全档拒拉流），超档自动降档自愈（无流窗口安全序列）。
-- sensor 档位切换：`/api/mode`（API 入口，risk 档默认 403 需 force）。
+- preflight 全员强制（超 `--size` 档拒拉流；抬 `--size` 重启后可连入切档）。
+- sensor 档位切换：`/api/mode`（API 入口；超 `--size` 上限的档位重连时被 preflight 拒，
+  抬 `--size` 重启后可用）。
 
 ## 2. uapi 实时调参（已退役，协议知识保留）
 

@@ -219,12 +219,7 @@ async function toggleConn() {
   try {
     const go = (b) => fetch('/api/connect', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
-    let r = await (await go(body)).json();
-    if (!r.ok && /switch mode down/.test(r.error || '') && !body.downscale) {
-      // 板子重启回全档被红线拦(面板无会话切档=死锁): 自动降档重连一次(服务端安全序列)
-      clog('oversized sensor blocked — auto-downscaling to safe mode and retrying…', 'warn');
-      r = await (await go({ ...body, downscale: true })).json();
-    }
+    const r = await (await go(body)).json();
     if (!r.ok) clog(r.error || 'Connect failed', 'err');   // 成功由服务端 slog 进 log
     else if (body.host) try { localStorage.setItem('rkManual', JSON.stringify(body)); } catch {}  // 连上才存(密码明文)
   } catch (e) { clog(`Connect failed: ${e}`, 'err'); }
