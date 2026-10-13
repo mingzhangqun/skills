@@ -6,15 +6,12 @@ const { sleep } = require('./util');
 
 class SshRawSource {
   // openChannel: async () => Readable(板端裸字节流)
-  constructor({ w, h, fmt = 'RG10U', stride = 0, openChannel }) {
+  constructor({ w, h, fmt = 'RG10U', stride, openChannel }) {
     this.w = w; this.h = h; this.fmt = fmt; this.openChannel = openChannel;
     if (/^(RG|BA|GB|BG)10U?$/.test(fmt)) {
-      const bytesPerPx = fmt.endsWith('U') ? 2 : 10 / 8;
-      if (!fmt.endsWith('U') && w % 4) throw new Error('packed RAW10 width must be multiple of 4 (or use RG10U)');
-      // stride 实测(2026-10-13): 紧凑(RG10)=256 对齐; 非紧凑(RG10U)=精确 w×2 无对齐。
-      // U 分支按 256 算会多出假 padding → 解码错位(此前未炸只因历史档宽 w×2 恰为 256 倍数)。
-      this.stride = stride || (fmt.endsWith('U') ? w * 2 : Math.ceil((w * bytesPerPx) / 256) * 256);
-      this.frameBytes = this.stride * h;
+      // stride 必传 probeBpl 实测值: 无推算兜底(替补掩盖解析失败; 0 → frameBytes=0 热空转)
+      if (!stride) throw new Error('stride required (probeBpl measured BpL)');
+      this.stride = stride; this.frameBytes = stride * h;
     } else if (fmt === 'NV12') { this.stride = 0; this.frameBytes = w * h * 3 / 2; }
     else if (fmt === 'YUYV')   { this.stride = 0; this.frameBytes = w * h * 2; }
     else throw new Error(`unsupported format ${fmt}`);

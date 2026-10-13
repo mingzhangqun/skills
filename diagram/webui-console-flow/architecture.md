@@ -35,7 +35,7 @@
 └──┬─────────┬──────────┬──────────┬──────────┬──────────────────┘
    │         │          │          │          │
  util.js  media.js  ssh-source  decode.js  board-info.js
- (94行)   (146行)    (89行)      (30行)     (66行)
+ (81行)   (165行)   (88行)      (24行)     (65行)
 ```
 
 ## 2. 模块依赖 + 板端命令映射
@@ -57,7 +57,7 @@
 | 模块 | 导出 | 板端命令/数据源 |
 |---|---|---|
 | `util.js` | connectBoard / connectDirect / execOnce / sshHosts / sleep | 本机 `ssh -G <别名>` 解析 config → ssh2 Client（密钥） |
-| `media.js` | probeMedia / probeFormats / probeModes / enumVideoDevs / enumSubdevCtrls / ensureUnpacked / sensorEntityOf / cifMedia | `media-ctl -p/--get-v4l2/--set-v4l2`、`v4l2-ctl --list-devices/-L`、`/sys/.../compact_test` |
+| `media.js` | probeMedia / probeFormats / probeModes / enumVideoDevs / enumSubdevCtrls / ensureUnpacked / probeBpl / sensorEntityOf / cifMedia | `media-ctl -p/--get-v4l2/--set-v4l2`、`v4l2-ctl --list-devices/-L/--set-fmt/--get-fmt`、`/sys/.../compact_test` |
 | `ssh-source.js` | SshRawSource / ssh2Channel | `v4l2-ctl --stream-mmap=4 --stream-to=-`（stdout 裸字节流） |
 | `decode.js` | rg10uHalf | 无（纯 typed array） |
 | `board-info.js` | boardInfoOnce / boardInfoPoll | `/proc/stat` `/proc/meminfo` `/proc/net/dev` `hostname` `date` |
@@ -116,6 +116,9 @@ POST /api/connect {"alias":"<别名>"}
    ensureUnpacked: echo 0 0 0 0
      > /sys/devices/platform/rkcif-mipi-lvds2/compact_test
    get-v4l2 回读档位 → modeSize='1920x1080' (同步进 formats)
+   probeBpl 核验: set-fmt+set-selection(全幅 0,0) 后 get-fmt 读回
+     Width/Height + BpL; w 不符(被占)/BpL≠w×2(紧凑残留) 即 throw
+     → fmt.bpl = 实测 BpL(3840) = SshRawSource 唯一 stride 来源
         ▼
 7. boardInfoPoll(conn, state, 1s) 启动(失联保持旧值)
    systemctl stop rkaiq_3A      ← raw-only 核心时序: 此刻无我方流,
@@ -142,8 +145,8 @@ v4l2-ctl -d /dev/video0
                                   │
                     ┌─ SshRawSource 帧组装 ─────────────────┐
                     │ frameBytes = stride×h                  │
-                    │   RG10U: stride = 1920×2 = 3840 B/行   │
-                    │          (紧凑 RG10 则 256 对齐)        │
+                    │   stride = fmt.bpl (probeBpl 实测读回  │
+                    │    = 1920×2 = 3840 B/行, 无推算兜底)   │
                     │   frameBytes = 3840×1080 = 4,147,200 B │
                     │                                         │
                     │ pending 缓冲: chunk 累积                │

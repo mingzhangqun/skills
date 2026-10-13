@@ -74,7 +74,7 @@ function startStream() {
   const f = session.fmt;
   const d = streamDims();
   const openChannel = ssh2Channel(session.conn, f.dev, d.w, d.h, f.id, d);
-  session.src = new SshRawSource({ w: d.w, h: d.h, fmt: f.id, stride: f.bpl || 0, openChannel });
+  session.src = new SshRawSource({ w: d.w, h: d.h, fmt: f.id, stride: f.bpl, openChannel });
   const outW = d.w >> 1, outH = d.h >> 1;
   const out = Buffer.allocUnsafe(outW * outH * 3);
   const src = session.src;
@@ -193,7 +193,9 @@ async function sessionConnect(opts) {
     if (pr.w !== dims0.w)
       throw Error(`format negotiate failed: got ${pr.w} wide ≠ ${dims0.w} (video node busy?)`);
     session.fmt.bpl = pr.bpl;
-    if (pr.bpl && pr.bpl !== dims0.w * 2)
+    if (!pr.bpl)
+      throw Error('BpL unreadable: get-fmt output missing "Bytes per Line"');
+    if (pr.bpl !== dims0.w * 2)
       throw Error(`layout mismatch: BpL ${pr.bpl} ≠ unpacked ${dims0.w * 2}`
         + ` (compact_test sysfs write failed — stream would be garbled)`);
     boardInfoPoll(conn, session.state, 1).catch(() => {});

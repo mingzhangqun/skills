@@ -52,9 +52,9 @@
   <text x="366" y="372" class="dim">fetch /api/* (JSON) · img /stream (multipart) · 1s 轮询 status/log</text>
 
   <rect x="40" y="382" width="620" height="226" rx="6" class="box"/>
-  <text x="54" y="406" class="bt">node 进程 — server.js (434 行, 单进程)</text>
+  <text x="54" y="406" class="bt">node 进程 — server.js (425 行, 单进程)</text>
   <text x="54" y="428" class="bd">路由层(11 端点): connect/disconnect/status/modes/mode</text>
-  <text x="54" y="447" class="bd">  nodes/subdev-ctrls/subdev-set/snapshot/ssh-hosts/log[/clear]/stream</text>
+  <text x="54" y="447" class="bd">  subdev-ctrls/subdev-set/snapshot/ssh-hosts/log[/clear]/stream</text>
   <text x="54" y="466" class="bd">会话层: sessionConnect → probeMedia → preflight 超档拦截 → 停 3A</text>
   <text x="54" y="485" class="bd">  → ensureUnpacked → startStream | vcmHold: exec 3&lt; subdev (供电)</text>
   <text x="54" y="504" class="bd">流循环: SshRawSource → rg10uHalf → sharp JPEG → Hub(只存最新帧)</text>
@@ -101,7 +101,7 @@
 
   <rect x="700" y="246" width="620" height="150" rx="6" class="box"/>
   <text x="714" y="268" class="bt">SshRawSource 帧组装 (ssh-source.js)</text>
-  <text x="714" y="290" class="bd">frameBytes = stride×h : RG10U stride=1920×2=3840 B/行 (紧凑=256 对齐)</text>
+  <text x="714" y="290" class="bd">frameBytes = stride×h : stride=fmt.bpl ← probeBpl 实测 (=3840 B/行, 无推算兜底)</text>
   <text x="714" y="309" class="bd">  → frameBytes = 3840×1080 = <tspan class="blue">4,147,200 B/帧</tspan></text>
   <text x="714" y="328" class="bd">pending 累积: n=floor(pending/frameBytes); n&gt;1 → 丢旧留新(只 yield 最新)</text>
   <text x="714" y="347" class="dim">12s 无新字节 → destroy 重建 | 退避 1.5s×2 → 上限 10s, 健康帧复位</text>
@@ -152,7 +152,7 @@
   <text x="1374" y="404" class="dim">   {downscale:true}: media-ctl set 1920x1080 + 3A restart → 复验</text>
   <text x="1374" y="427" class="bd"><tspan class="blue">6</tspan> enumVideoDevs + probeFormats → formats=[{id:'RG10U',…}]</text>
   <text x="1374" y="446" class="dim">   ensureUnpacked: compact_test=0 (非紧凑, 板重启后需重设)</text>
-  <text x="1374" y="465" class="dim">   get-v4l2 回读档位 → modeSize='1920x1080' (同步进 formats)</text>
+  <text x="1374" y="465" class="dim">   get-v4l2 档位 → modeSize · probeBpl: get-fmt 读回 BpL 核验 =w×2</text>
   <text x="1374" y="488" class="bd"><tspan class="blue">7</tspan> boardInfoPoll(conn, state, 1s) 启动 (失联保持旧值)</text>
   <text x="1374" y="511" class="bd"><tspan class="blue">8</tspan> systemctl stop rkaiq_3A  ← raw-only: 此刻无我方流</text>
   <text x="1374" y="530" class="dim">   log: [3A] raw-only: 3A stopped (sensor direct control)</text>
