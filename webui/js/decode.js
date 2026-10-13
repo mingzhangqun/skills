@@ -1,30 +1,24 @@
 'use strict';
-// decode.js — 对标 console.py _decode 的 RG10U 快速路径(纯 JS typed array, 无 numpy)
-// 非紧凑 RAW10: 16bit/px 低 10 位有效 → u16>>2 → 2x2 quad 合成半分辨率 RGB
-// 要点: Uint16Array 视图直接索引(等价 np.frombuffer); 输出 buffer 由调用方复用,
-//       避免 JS 每帧 ~3MB 分配的 GC 压力(python 无此忧, JS 必须管)。
+// decode.js — RG10U 非紧凑 RAW10 → RGB 解码(纯 typed array, 输出 buffer 调用方复用免 GC 压力)
+// 布局: 16bit/px 低 10 位有效, 2x2 RGGB quad; stride 偶数可整体按 u16 视图索引
 
+// 半分辨率: 每 quad 出 1 像素(主预览路径)
 function rg10uHalf(srcBuf, w, h, stride, out) {
   const qw = w >> 1, qh = h >> 1;
   if (!out) out = Buffer.allocUnsafe(qw * qh * 3);
-  // stride 256 对齐 ⇒ 字节偶数, 可整体按 u16 视图索引
   const u16 = new Uint16Array(srcBuf.buffer, srcBuf.byteOffset, srcBuf.byteLength >> 1);
   const spw = stride >> 1;                      // 每行 u16 数
   let p = 0;
   for (let y = 0; y < qh; y++) {
-    const r0 = (y * 2) * spw, r1 = r0 + spw;    // quad 上下两行(rggb)
+    const r0 = (y * 2) * spw, r1 = r0 + spw;    // quad 上下两行
     for (let x = 0; x < qw; x++, p += 3) {
       const c = x * 2;
-      out[p]         = u16[r0 + c]       >> 2;  // R (0,0)
-      out[p + 1]     = (u16[r0 + c + 1]  + u16[r1 + c]) >> 3;  // G 均值(10bit 和再移位)
-      out[p + 2]     = u16[r1 + c + 1]   >> 2; // B (1,1)
+      out[p]     = u16[r0 + c] >> 2;                             // R (0,0)
+      out[p + 1] = (u16[r0 + c + 1] + u16[r1 + c]) >> 3;         // G = (Gr+GB)/2
+      out[p + 2] = u16[r1 + c + 1] >> 2;                         // B (1,1)
     }
   }
   return out;
 }
 
-// NV12(Y 平面 + 交错 UV) → 半分辨率 RGB(2x2 求均值, BT.601 全范围)。
-// out 由调用方复用; 手动 clamp(Uint8Array 赋值是回绕不是截断, 必须显式夹)。
-
-// 同输入基准测试(与 python _decode 同参数对比用)
 module.exports = { rg10uHalf };

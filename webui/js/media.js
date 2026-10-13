@@ -1,17 +1,15 @@
 'use strict';
-// media.js — 板端 media/视频节点/subdev 探测层(无状态, 全部显式传参):
-//   probeMedia     media 图发现(rkaiq_3A_server.cpp 枚举法): sensor/VCM
-//   cifMedia       cif 图的 media 设备(缺省回落 /dev/media0)
-//   enumVideoDevs  --list-devices 解析
-//   probeFormats   Sensor(RAW 直解)通路枚举(raw-only)
-//   probeModes     sensor 模式表(最近邻梯子, v4l2-ctl framesizes 在 vendor 内核上是废的)
-//   sensorEntityOf sensor 实体名(图发现优先, 拓扑扫描兜底)
-//   ensureUnpacked rkcif 非紧凑布局 sysfs 设置
-//   enumSubdevCtrls sensor/VCM subdev 控件枚举(v4l2-ctl -L 含菜单项)
-// server.js 持有会话与安全策略; 这里只做"给连接问板子要事实"。
-const { execOnce } = require('./util');
+// media.js — 板端探测层(无状态, 显式传参): server.js 持会话与策略, 这里只"给连接问板子要事实"
+//   ① 发现: enumVideoDevs / probeMedia / cifMedia / sensorEntityOf
+//   ② 格式: probeFormats / probeModes / ensureUnpacked / probeBpl
+//   ③ 控制: enumNodes / enumSubdevCtrls
+const { execOnce, sleep } = require('./util');
 
-// 全量 video 节点枚举(--list-devices 解析): probeFormats 与 /api/nodes 共用
+// ============================================================================
+// ① 发现: 设备/拓扑/实体
+// ============================================================================
+
+// v4l2-ctl --list-devices → video 节点分组清单
 async function enumVideoDevs(conn) {
   const out = await execOnce(conn, 'v4l2-ctl --list-devices');
   const sec = []; let cur = null;
@@ -25,16 +23,7 @@ async function enumVideoDevs(conn) {
   return sec.filter(s => s.nodes.length);
 }
 
-// 节点全量 fourcc(probeFormats/enumNodes 内部用, 无外部消费者不导出)
-const fourccList = s => (s.match(/'([A-Z0-9]{4})'/g) || []).map(x => x.slice(1, -1));
-
-// ---- media 图发现(参照 rkaiq_3A_server.cpp 枚举法, 不硬编码 /dev/mediaN) ----
-// rkaiq 原生: 遍历 /dev/media0..15, 图内找齐 rkisp 实体集(mainpath/params/stats/isp-subdev)
-// 才认有效 ISP 图, CIF-only 图跳过, sensor 由拓扑反查。JS 等价: 一次 shell 遍历各图
-// -p 的实体/节点行 → 定位 sensor 图(含 m??_f_* sensor + rkcif)与 ISP 图(含 mainpath,
-// 顺带取其 video 节点)。板上通常 media0=rkcif 图 / media1=rkisp 图, 但编号无保证。
-// VCM: 同图内 m??_f_* 且非 sensor 本体、有 subdev 节点(sensor/VCM 同前缀, 以 pads
-// 区分: sensor 有源极 pad, VCM 0 pad)。
+// 遍历 /dev/media* 拓扑, 定位 sensor 图(含 m??_[fb]_* + rkcif), 顺带取 VCM 节点
 async function probeMedia(conn) {
   const out = await execOnce(conn,
     'for m in /dev/media*; do echo "== $m"; media-ctl -d $m -p 2>/dev/null '
@@ -54,68 +43,82 @@ async function probeMedia(conn) {
     const sensor = g.entities.find(x => /^m\d{2}_[fb]_/.test(x) && g.pads[x] >= 1);
     if (sensor && g.entities.some(x => /^rkcif/.test(x)) && !res.cif) {
       res.cif = { media: Object.keys(graphs).find(k => graphs[k] === g), sensor,
-                  sensorNode: g.nodes[sensor] || null };   // 实体→subdev 节点(直控面板用)
+                  sensorNode: g.nodes[sensor] || null };
       const vcmEnt = g.entities.find(x => /^m\d{2}_f_/.test(x) && x !== sensor && g.nodes[x]);
-      if (vcmEnt) res.vcm = { entity: vcmEnt, node: g.nodes[vcmEnt] };  // 对焦马达(独立 subdev)
+      if (vcmEnt) res.vcm = { entity: vcmEnt, node: g.nodes[vcmEnt] };
     }
   }
   return res;
 }
+
 const cifMedia = media => (media && media.cif && media.cif.media) || '/dev/media0';
 
-// 枚举预览通路(raw-only): rkcif 首节点, 驱动报 RG10/BA10/... bayer(拉流用非紧凑 RG10U)
-async function probeFormats(conn, devs, size) {
-  const s = devs.find(x => /rkcif/.test(x.name) && x.nodes.length);
-  if (!s) return [];
-  const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
-  const fourcc = (fmts.match(/'((?:RG|BA|GB|BG)10)'/) || [])[1];   // 首个 bayer fourcc
-  if (!fourcc) return [];
-  return [{ id: `${fourcc}U`, kind: 'raw', dev: s.nodes[0],
-            w: size.w, h: size.h, label: 'Sensor', fourccs: fourccList(fmts) }];
-}
-
-// RAW 非紧凑布局: rkcif 调试用 sysfs(幂等; 重启后需重设, 否则解出来是 compact 错位流)
-async function ensureUnpacked(conn) {
-  await execOnce(conn,
-    'P=$(ls /sys/devices/platform/*/compact_test 2>/dev/null | head -1); '
-    + '[ -n "$P" ] && echo 0 0 0 0 > $P || true');
-}
-
-// ---- sensor 模式表探测(/api/modes 数据源) ----
-// 常规枚举 v4l2-ctl --list-subdev-framesizes 在 v4l2-ctl 1.32(streams API 协商)×
-// vendor 6.1 内核组合上是废的(实测)——改用最近邻梯子: 逐档 set→get 回读落点, 去重
-// 即模式表(驱动按最近邻匹配, 实证: 请求 2304 落 1920)。仅在无流窗口(连接时)探测,
-// 探完恢复原档。fps 取 pad interval(如 10000/1200000 → 120fps)。
-const MODE_LADDER = ['640x360', '1280x720', '1536x864', '1920x1080', '2304x1296', '2560x1440',
-                     '2880x1620', '3264x2448', '3840x2160', '4608x2592', '6144x4096'];
-async function probeModes(conn, media, entity) {
-  const dev = cifMedia(media);
-  const wasLine = await execOnce(conn, `media-ctl -d ${dev} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
-  const was = wasLine.match(/fmt:(\S+)\/(\d+x\d+)/);
-  const code = was ? was[1] : 'SRGGB10_1X10';
-  const seen = new Map();
-  for (const wh of MODE_LADDER) {
-    await execOnce(conn, `media-ctl -d ${dev} --set-v4l2 '"${entity}":0[fmt:${code}/${wh}]' 2>/dev/null`);
-    const cur = await execOnce(conn, `media-ctl -d ${dev} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
-    const m = cur.match(/(\d+)x(\d+)@(\d+)\/(\d+)/);
-    if (!m) continue;
-    const size = `${m[1]}x${m[2]}`;
-    if (!seen.has(size)) seen.set(size, { size, w: +m[1], h: +m[2], fps: Math.round(m[4] / m[3]) });
-  }
-  if (was) await execOnce(conn, `media-ctl -d ${dev} --set-v4l2 '"${entity}":0[fmt:${code}/${was[2]}]' 2>/dev/null`);
-  return [...seen.values()].sort((a, b) => a.w * a.h - b.w * b.h);
-}
-
-// sensor 实体名: media 拓扑扫描兜底(图发现 cif.sensor 之外时的第二来源)
+// sensor 实体名兜底来源(probeMedia 之外的第二通道)
 async function sensorEntityOf(conn, media) {
   const ent = await execOnce(conn,
     `media-ctl -d ${cifMedia(media)} -p 2>/dev/null | grep -oE 'm[0-9]{2}_f_[a-zA-Z0-9_]+ [0-9]+-[0-9a-f]+' | head -1`);
   return ent.trim() || null;
 }
 
-// 全量 video 节点清单 + 实时占用: fourcc 懒探测(结果写回 fmtsCache 供下次直取),
-// fuser 只读查打开者。注意 rkaiq_3A_server 常驻打开多个节点属 prepare 常态
-// (open≠streaming, 可共存); 真正的 EBUSY 冲突 = 节点上有"别家的 v4l2-ctl"。
+// ============================================================================
+// ② 格式: 通路/模式/布局
+// ============================================================================
+
+const fourccList = s => (s.match(/'([A-Z0-9]{4})'/g) || []).map(x => x.slice(1, -1));
+
+// 预览通路: rkcif 首节点 + 首个 bayer fourcc
+async function probeFormats(conn, devs, size) {
+  const s = devs.find(x => /rkcif/.test(x.name) && x.nodes.length);
+  if (!s) return [];
+  const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
+  const fourcc = (fmts.match(/'((?:RG|BA|GB|BG)10)'/) || [])[1];
+  if (!fourcc) return [];
+  return [{ id: `${fourcc}U`, kind: 'raw', dev: s.nodes[0],
+            w: size.w, h: size.h, label: 'Sensor', fourccs: fourccList(fmts) }];
+}
+
+// sensor 模式表: framesizes 枚举去重, 只取离散档(S_CLIENT_CAP 失败但数据可用; fps 不探)
+async function probeModes(conn, media) {
+  const subdev = media?.cif?.sensorNode || '/dev/v4l-subdev2';
+  const fsz = await execOnce(conn,
+    `v4l2-ctl -d ${subdev} --list-subdev-framesizes=pad=0,code=0x300f 2>&1 | grep 'Size Range'`);
+  const seen = new Map();
+  for (const ln of fsz.split('\n')) {
+    const m = ln.match(/Size Range:\s*(\d+)x(\d+)\s*-\s*(\d+)x(\d+)/);
+    if (!m || m[1] !== m[3] || m[2] !== m[4]) continue;
+    const w = +m[1], h = +m[2], size = `${w}x${h}`;
+    if (!seen.has(size)) seen.set(size, { size, w, h, fps: 0 });
+  }
+  return [...seen.values()].sort((a, b) => a.w * a.h - b.w * b.h);
+}
+
+// 非紧凑布局: rkcif sysfs compact_test 写 0(幂等, 重启后需重设)
+async function ensureUnpacked(conn) {
+  await execOnce(conn,
+    'P=$(ls /sys/devices/platform/*/compact_test 2>/dev/null | head -1); '
+    + '[ -n "$P" ] && echo 0 0 0 0 > $P || true');
+}
+
+// 协商后读回 {宽, BpL} 核验; 宽不符重试一次(防僵尸占用留陈旧格式)
+async function probeBpl(conn, dev, w, h, fourcc) {
+  const neg = () => execOnce(conn,
+    `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} >/dev/null 2>&1`
+    + `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1`
+    + `; v4l2-ctl -d ${dev} --get-fmt-video 2>/dev/null | grep -E "Width/Height|Bytes per Line"`, 15000);
+  const parse = s => ({
+    w: +(s.match(/Width\/Height\s*:\s*(\d+)\//) || [])[1] || 0,
+    bpl: +(s.match(/Bytes per Line\s*:\s*(\d+)/) || [])[1] || 0,
+  });
+  let r = parse(await neg());
+  if (r.w !== w) { await sleep(2500); r = parse(await neg()); }
+  return r;
+}
+
+// ============================================================================
+// ③ 控制: 节点占用/控件枚举
+// ============================================================================
+
+// 节点清单+占用者: fourcc 懒探测填 fmtsCache; fuser 查打开者(rkaiq open≠streaming 可共存)
 async function enumNodes(conn, devs, fmtsCache) {
   for (const s of devs) for (const d of s.nodes) {
     if (fmtsCache[d]) continue;
@@ -144,15 +147,13 @@ async function enumNodes(conn, devs, fmtsCache) {
     holders: (holders[d] || []).map(p => ({ pid: p, cmd: cmdOf[p] || '?' })) })));
 }
 
-// sensor/VCM subdev 控件枚举(v4l2-ctl -L, 含菜单项): 直控面板数据源。
-// 可写 int → 滑块; 可写 menu(如 test_pattern) → 下拉; bool → 勾选; 只读 → 底部行。
-// 范围段可选: flags=grabbed 的 bool 行(如 flip)没有 min/max/step。
+// subdev 控件枚举(-L 解析): 可写 int→滑块, menu→下拉, bool→勾选, 只读→底部行
 async function enumSubdevCtrls(conn, dev) {
   const out = await execOnce(conn, `v4l2-ctl -d ${dev} -L 2>/dev/null`, 10000);
   const ctrls = [];
   let cur = null;
   for (const ln of out.split('\n')) {
-    const mi = ln.match(/^\s+(\d+): (.+)$/);            // 菜单项行(缩进 "0: Disabled")
+    const mi = ln.match(/^\s+(\d+): (.+)$/);
     if (mi && cur && /menu/.test(cur.type)) {
       (cur.items = cur.items || []).push({ i: +mi[1], s: mi[2].trim() });
       continue;
@@ -169,5 +170,6 @@ async function enumSubdevCtrls(conn, dev) {
   return ctrls;
 }
 
-module.exports = { enumVideoDevs, probeMedia, cifMedia, probeFormats,
-                   ensureUnpacked, probeModes, sensorEntityOf, enumSubdevCtrls, enumNodes };
+module.exports = { enumVideoDevs, probeMedia, cifMedia, sensorEntityOf,
+                   probeFormats, probeModes, ensureUnpacked, probeBpl,
+                   enumNodes, enumSubdevCtrls };
