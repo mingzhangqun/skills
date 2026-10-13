@@ -88,7 +88,7 @@ librkaiq.so = 一堆**静态库链接而成**：`librkaiq_ae.a / librkaiq_awb.a 
 3. **ISP 参数设置线程**：在合适时机下发新 ISP 参数
 4. **SOF 线程**：响应 sensor 帧头事件，从队列取新曝光参数写给 sensor 驱动
 
-（AEC 冷启动死锁=第1环 stats 全黑 → 第2环 InputExp==0 循环；sensor 直写曝光是绕过第4环直接喂 sensor——机理吻合，见 troubleshooting）
+（AEC 冷启动死锁=第1环 stats 全黑 → 第2环 InputExp==0 循环；sensor 直写曝光是绕过第4环直接喂 sensor——机理吻合）
 
 ### 自定义 3A 算法（三种开发模式）
 

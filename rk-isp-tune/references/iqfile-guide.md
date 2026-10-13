@@ -44,7 +44,7 @@ ssh <别名> 'pgrep -af rkaiq_3A_server && dmesg | grep -iE "iq|rkaiq" | tail -1
 
 - `rkisp_parser_demo`（装在 buildroot HOST_DIR/bin/rkisp_parser；源码 `rkaiq_tool_server/rkisp_parser_demo/`）：
   `./rkisp_parser ../../iqfiles/imx347_xxx.xml` — 解析并 dump 结构，改完文件先过它验证。
-- json 用 python `json.load → json.dump` 重序列化（实测踩过：某些原始 json 文本里有解析器断掉的 token，重序列化后稳定）。
+- json 用 `jq . < old > new` 重序列化（实测踩过：某些原始 json 文本里有解析器断掉的 token，重序列化后稳定）。
 - xml 直接编辑后跑 parser 校验。
 
 ## 6. 没有 IQ 文件时（新 sensor 第一天）

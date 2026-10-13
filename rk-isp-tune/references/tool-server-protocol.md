@@ -162,8 +162,7 @@ awb wbgain（108B 包）与 cp attr（135B 包）两次写均 `SocketServer::Rec
 rkcif RAW 流跑着也救不了（引擎等的是 ISP 图 media1 的 stream 事件，rkcif 直采不算）。
 机理即上文的 readback：ISP 流从未 STREAMON → algo ctx 未初始化 → GET 路径 NULL deref。
 systemd 2-3s 自动拉起，RAW 预览不受影响。**推论：uapi 调参只在 ISP 出图正常
-（mainpath/rkipc 真流）的板子上用；mainpath 零输出缺陷板（troubleshooting §6）
-的实时调参只剩 sensor 直写一条路。**
+（mainpath/rkipc 真流）的板子上用；mainpath 零输出缺陷板的实时调参只剩 sensor 直写一条路。**
 
 源码位置备忘：`linux6.12-sdk/external/camera_engine_rkaiq/rkaiq/`——
 uAPI2/rk_aiq_user_api2_helper.{cpp,h}（分发/j2s）、uAPI2/rk_aiq_user_api2_ae.cpp（AE 入口，

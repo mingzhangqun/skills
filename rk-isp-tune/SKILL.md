@@ -36,7 +36,7 @@ node server.js                             # 浏览器 http://localhost:8092(面
   快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。
 - **sensor 直控** = 唯一本板安全可用的实时调参：滑块直写 subdev（白名单+读回校验，
   grabbed 控件自动进流暂停窗口重写）。**不碰 uapi AE**。
-- preflight 红线全员强制（超安全档拒拉流），超档自动降档自愈（无流窗口安全序列）。
+- preflight 全员强制（超安全档拒拉流），超档自动降档自愈（无流窗口安全序列）。
 - sensor 档位切换：`/api/mode`（API 入口，risk 档默认 403 需 force）。
 
 ## 2. uapi 实时调参（已退役，协议知识保留）
@@ -65,7 +65,7 @@ node server.js                             # 浏览器 http://localhost:8092(面
 
 - **3A server** = rkaiq 宿主进程：枚举每个 `/dev/mediaX`，找齐 `rkisp-isp-subdev` + `rkisp-input-params` + `rkisp-statistics` + `rkisp_mainpath` 四个实体才算有效链，按绑定的 sensor 实体名从 `/etc/iqfiles/` 配 IQ，`sysctl_init→prepare→start`。
 - **tool server** = 独立进程：TCP 5543（PC 调参工具用）↔ UNIX domain `/tmp/UNIX.domain0`（转发给 3A server 里的 rkaiq core）。**先起 3A server 再起 tool server**（连不上 domain socket 只是打条日志，不退出）。
-- Android 上**没有** 3A server——rkaiq 全量编成 librkaiq.so 链进 camera HAL provider 进程（本节 Linux 流程不适用 Android，见 references/troubleshooting.md §Android 差异）。
+- Android 上**没有** 3A server——rkaiq 全量编成 librkaiq.so 链进 camera HAL provider 进程（本节 Linux 流程不适用 Android）。
 
 ### 3.2 常用操作
 
@@ -124,7 +124,6 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 | 3A server 启动流程源码级理解 / 为什么跳过某个 media 设备 | `references/aiq-architecture.md` |
 | IQ 文件格式、匹配规则、xml/json/bin 差异 | `references/iqfile-guide.md` |
 | 改 rkaiq 源码后重编（buildroot 单包 / 独立树） | `references/rebuild.md` |
-| 起不来/崩溃/调参工具连不上/常见报错翻译 | `references/troubleshooting.md` |
 | 自定义 3A 算法注册 / 官方 3A 架构文档 | `references/isp-docs-map.md` → 3A Development Guide |
 
 ## 7. 交接
