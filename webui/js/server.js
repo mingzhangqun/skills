@@ -4,7 +4,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { connectBoard, connectDirect, execOnce, sleep, sshHosts, sshHostsAlive } = require('./util');
+const { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require('./util');
 const { rg10uHalf } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
@@ -235,12 +235,7 @@ const srv = http.createServer((req, res) => {
 
   // ---- 主机/日志/状态 ----
   if (u.pathname === '/api/ssh-hosts') {
-    const all = sshHosts();
-    sshHostsAlive().then(({ alive, dead }) =>
-      slog(`[hosts] ${all.length} in ssh config, ${alive.length} alive`
-        + (dead.length ? ` — dead: ${dead.join(', ')}` : ' (all up)')))
-      .catch(() => {});
-    return json(all);
+    return json(sshHosts());
   }
   if (u.pathname === '/api/log') {
     const since = parseInt(u.searchParams.get('since') || '0');

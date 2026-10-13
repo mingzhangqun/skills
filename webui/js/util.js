@@ -1,10 +1,10 @@
 'use strict';
-// util.js — ssh 小工具: 别名解析 / 建连 / 命令执行 / 主机清单探活
+// util.js — ssh 小工具: 别名解析 / 建连 / 命令执行 / 主机清单
 const { Client } = require('ssh2');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync, execFile } = require('child_process');
+const { execFileSync } = require('child_process');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -78,17 +78,4 @@ function sshHosts() {
   return [...new Set(out)].sort();
 }
 
-// 并行探活 → {alive, dead}: BatchMode 无密码握手(与面板同为密钥认证, 要密码的本来也连不上);
-// 2.5s 硬杀把总耗时压到 ~2s, 死主机不拖满 ConnectTimeout
-function sshHostsAlive() {
-  const probe = (h) => new Promise(res => execFile('ssh',
-    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=2', h, 'true'],
-    { timeout: 2500 }, e => res(!e)));
-  const hosts = sshHosts();
-  return Promise.all(hosts.map(probe)).then(r => ({
-    alive: hosts.filter((_, i) => r[i]),
-    dead: hosts.filter((_, i) => !r[i]),
-  }));
-}
-
-module.exports = { sleep, connectBoard, connectDirect, execOnce, sshHosts, sshHostsAlive };
+module.exports = { sleep, connectBoard, connectDirect, execOnce, sshHosts };
