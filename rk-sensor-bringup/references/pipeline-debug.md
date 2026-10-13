@@ -50,24 +50,34 @@ RAW 图 OK（阶段 7 过），ISP 不出图
 
 ## 2.5 RAW 直读坑（2026-09~10 实战沉淀，devkit3588/imx708，增至 6 条）
 
-1. **rkcif 缩放流不能用于看颜色**：set-fmt 到小于 sensor 原生的尺寸时 rkcif 做行混合缩放，
-   bayer 结构被破坏——四种子像素排列怎么 demosaic 都是伪彩（且四排列的色度统计完全相同，
-   这正是判别特征）。**要颜色必须用 sensor 原生尺寸流**，降采样在 host 端做。
-   （原生 4608x2592@10bit ≈ 15.3MB/帧；ssh 拉流 ~32MB/s → 约 2fps 预览）
+1. **set-fmt 小于 sensor 档 = 左上 1:1 裁剪，不是缩放（2026-10-13 相关性实验定论，推翻本条旧结论）**：
+   请求 960x540/480x270（sensor@1920x1080）实测 = crop 矩形 (0,0,W,H) 的**左上 1:1 窗口**——
+   与全幅帧同尺度对齐相关 r=0.9996/0.93，RGGB 四色平面签名完整保留（Gr≈GB > B > R），
+   bayer 完好可正常 demosaic。**FOV 变窄（等效数字变焦），分辨率/细节不缩**。
+   旧结论"行混合缩放毁 bayer（四排列色度统计完全相同）"系**暗帧误判**：曝光在驱动默认低位时
+   四平面全压在黑电平附近 → 统计天然全同；拉亮（sensor 直写 exposure/gain）即现出差异。
+   判别法：连拍两帧互相关（静态场景应 r>0.99）排除噪声，再对全幅帧做块均值偏移搜索定几何。
+   ⚠ 驱动怪癖（2026-10-13）：**set-fmt 只缩 crop 不放 crop**——残留小 crop 时后续更大的
+   set-fmt 进入矛盾态（get-fmt 报请求尺寸，BpL/sizeimage 按 crop 宽算，如 1920 宽报
+   BpL 1920/sizeimage 960x540×2）；**协商永远显式 `--set-selection=target=crop` 全幅/目标窗**。
+   （真要"全画面小分辨率"：host 端缩；sensor 原生带宽参考——4608x2592@10bit ≈ 15.3MB/帧，
+   ssh 拉流 ~32MB/s → 约 2fps 预览）
 2. **stride 两种模式规则不同（2026-10-13 实测矩阵）**：**紧凑(RG10 packed) = 256 字节对齐**
    （960 宽 1200→1280；2304 宽 2880→3072；4608 宽 5760→5888）；**非紧凑(RG10U) = 精确 w×2 无对齐**
    （456→912、960→1920、1280→2560、1920→3840 实测）。`v4l2-ctl --get-fmt-video` 的 Bytes per Line
-   是权威，别算错。
+   是权威，别算错。**BpL 同时是布局判别器**：紧凑与 w×2 两值恒不相等，一条 get-fmt 即知当前
+   compact/unpacked（比信 sysfs 状态可靠——**compact_test 重启后回 compact 默认**，若解码侧
+   不知情就是错位花屏；webui 连接期已用 BpL 核验拦截，media.js probeBpl）。
    姊妹坑：**set-fmt 超过 sensor 当前档会被静默钳位**（请求 3840x2160 实给 1920x1080，流照跑
    fps 不变，v4l2-ctl 不打印调整）——以为在测 4K 其实测的 1080p；验证靠 get-fmt 或
-   `帧文件字节数÷帧数`。sensor 档以内向下任意（行混合缩放，坑 1）。
+   `帧文件字节数÷帧数`。sensor 档以内向下任意（左上 1:1 裁剪，坑 1）。
 3. **CFA 排列以 sensor pad 的 mbus code 为准**（media-ctl -p 里 sensor 实体的 fmt，驱动默认值），
    video 节点的 fourcc 是我们 set-fmt 给的只能参考；crop Left/Top 若为奇数会平移 bayer 相位。
    验证方法：四排列纯 demosaic 对比（灰度版干净=解包对；某排列颜色像实景=CFA 对）。
    ⚠ 例外：驱动不做 flip→mbus 同步时（imx708 实证，见 driver-porting 红线 HFLIP 条），flip 后
    mbus 不可信，按 hflip=左移1像素/vflip=上移1行 人工换算。
 4. **线性 raw 直出必暗**：无 gamma 的 10bit 线性映射中位亮度只有 ~25%。判颜色用纯 demosaic，
-   看效果挂 tone 链（灰世界 AWB → 0.5/99.5 限幅 → γ2.2）——python 版已退役，链路实现翻 git 历史找 console.py tone 段。
+   看效果挂 tone 链（灰世界 AWB → 0.5/99.5 限幅 → γ2.2，host 端离线处理）。
 5. **RAW 存储格式三态可切（官方 sysfs，仅调试用）**：rkcif 的 compact/非 compact、低/高对齐
    可现场切换（每数字对应一个通道）：
    `echo 0 0 0 0 > /sys/devices/platform/rkcif-mipi-lvds2/compact_test`（切非紧凑）
