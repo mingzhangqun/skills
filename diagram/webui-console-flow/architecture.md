@@ -24,7 +24,7 @@
     fetch /api/* (JSON)        <img src=/stream>      1s 轮询
                             (multipart MJPEG)    /api/status /api/log
 ┌──────▼─────────────────────────────▼───────────────────▼──────┐
-│                    server.js (401 行, 单进程)                   │
+│                    server.js (400 行, 单进程)                   │
 │                                                                │
 │  HTTP 路由层(11 端点) ── 会话层 ────────────── 流循环            │
 │  ├ /api/connect     ├ session{conn,src,hub…}  ├ SshRawSource   │
@@ -35,7 +35,7 @@
 └──┬─────────┬──────────┬──────────┬──────────┬──────────────────┘
    │         │          │          │          │
  util.js  media.js  ssh-source  decode.js  board-info.js
- (81行)   (162行)   (85行)      (24行)     (65行)
+ (81行)   (162行)   (84行)      (23行)     (65行)
 ```
 
 ## 2. 模块依赖 + 板端命令映射
@@ -207,7 +207,7 @@ v4l2-ctl -d /dev/video0
 │  test_pattern (menu): min=0 max=8 default=0 value=0          │
 │      0: Disabled / 1: Solid Color …                          │
 │                                                              │
-│ 解析成: {name,type,min,max,step,def,value,ro,grabbed,items}  │
+│ 解析成: {name,type,min,max,step,value,ro,grabbed,items}       │
 │ 守卫: 不在枚举表→400 / ro→400 / 越界 min..max→400            │
 └──────────────────────────────────────────────────────────────┘
         ▼
@@ -252,9 +252,10 @@ v4l2-ctl -d /dev/video0
 POST /api/mode {"size":"1536x864"}
         │
         ▼
-ensureModes() 懒探测(首调才跑): MODE_LADDER 11 档逐个
-  media-ctl set → get 回读落点 → 去重(驱动最近邻匹配)
-  结果: [{size:'1536x864',fps:120}, …, {size:'4608x2592',fps:14}]
+ensureModes() 懒探测(首调才跑): probeModes 一条枚举命令
+  v4l2-ctl --list-subdev-framesizes=pad=0,code=0x300f
+  (S_CLIENT_CAP 失败但 stdout 可解析) → Size Range 离散档去重
+  结果: [{size:'1536x864',w,h}, …, {size:'4608x2592',w,h}] (fps 不探)
         │
         ▼
 ┌─ 守卫 ──────────────────────────────────────────────────────┐
@@ -279,7 +280,7 @@ media-ctl --set-v4l2 '"m00_b_imx708 4-001a":0[fmt:SRGGB10_1X10/1536x864]'
 mconn.end() ──▶ sessionConnect(opts) 整会话重连(含停 3A)
         ▼
 {"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}
-log: [mode] sensor → 1536x864@120fps, session rebuilt
+log: [mode] sensor → 1536x864, session rebuilt
 ```
 
 > ① risk 守卫曾是死代码（`m.risk` 读原始项恒 undefined，全幅档可直切 DDR panic）——
@@ -294,8 +295,8 @@ log: [mode] sensor → 1536x864@120fps, session rebuilt
 | `/` | GET | — | index.html（dist 构建时 `__INDEX_HTML__` 内嵌，`Buffer.byteLength` 算长度） |
 | `/api/ssh-hosts` | GET | — | `["<别名1>","<别名2>",…]` 全量即时返回（`ssh -G` 解析，无探活） |
 | `/api/connect` | POST | `{"alias":"<别名>"}` 或 `{"host":"192.168.x.x","user":"root","password":"…"}` | `{"ok":true,"host":"<别名>","fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}` |
-| `/api/status` | GET | — | `{"fps":27.5,"frames":55,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"fmtline":"/dev/video0 · RG10U 1920x1080"}` |
-| `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864,"fps":120,"risk":false},{"size":"4608x2592","fps":14,"risk":true}]}` |
+| `/api/status` | GET | — | `{"fps":27.5,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"fmtline":"/dev/video0 · RG10U 1920x1080"}` |
+| `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864,"risk":false},{"size":"4608x2592","risk":true}]}` |
 | `/api/mode` | POST | `{"size":"1536x864"}`（risk 档加 `"force":true`） | `{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}` / 403 |
 | `/api/subdev-ctrls` | GET | — | `{"subdev":"/dev/v4l-subdev2","ctrls":[…],"vcm":{"node":"/dev/v4l-subdev3","ctrls":[{name:'focus_absolute',min:0,max:1023,…}]}}` |
 | `/api/subdev-set` | POST | `{"name":"exposure","value":1200}` / `{"name":"focus_absolute","value":600,"vcm":true}` | `{"ok":true,"current":"exposure: 1200"}`（vblank 写附 `"ctrls":[…]`） |

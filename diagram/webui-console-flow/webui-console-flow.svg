@@ -52,7 +52,7 @@
   <text x="366" y="372" class="dim">fetch /api/* (JSON) · img /stream (multipart) · 1s 轮询 status/log</text>
 
   <rect x="40" y="382" width="620" height="226" rx="6" class="box"/>
-  <text x="54" y="406" class="bt">node 进程 — server.js (425 行, 单进程)</text>
+  <text x="54" y="406" class="bt">node 进程 — server.js (400 行, 单进程)</text>
   <text x="54" y="428" class="bd">路由层(11 端点): connect/disconnect/status/modes/mode</text>
   <text x="54" y="447" class="bd">  subdev-ctrls/subdev-set/snapshot/ssh-hosts/log[/clear]/stream</text>
   <text x="54" y="466" class="bd">会话层: sessionConnect → probeMedia → preflight 超档拦截 → 停 3A</text>
@@ -205,9 +205,9 @@
 
   <rect x="700" y="898" width="620" height="512" rx="6" class="box"/>
   <text x="714" y="922" class="bd">POST {"size":"1536x864"}</text>
-  <text x="714" y="946" class="bd">ensureModes() 懒探测(首调才跑): MODE_LADDER 11 档逐个</text>
-  <text x="714" y="965" class="dim">  media-ctl set → get 回读落点 → 去重 (驱动最近邻匹配)</text>
-  <text x="714" y="984" class="dim">  → [{1536x864,120fps},…,{4608x2592,14fps}]  (framesizes 枚举在此板是废的)</text>
+  <text x="714" y="946" class="bd">ensureModes() 懒探测(首调才跑): probeModes 一条枚举命令</text>
+  <text x="714" y="965" class="dim">  v4l2-ctl --list-subdev-framesizes (S_CLIENT_CAP 失败但数据可解析)</text>
+  <text x="714" y="984" class="dim">  → [{1536x864},…,{4608x2592}] 离散档去重 (fps 不探)</text>
   <text x="714" y="1008" class="bd">守卫 modeRisk(m)=m.w&gt;W||m.h&gt;H (与 /api/modes 同源): risk 档</text>
   <text x="714" y="1027" class="dim">  无 force → <tspan class="red">403 DDR readback panic red line</tspan></text>
 
@@ -223,9 +223,8 @@
   <text x="714" y="1228" class="bd">3A 活着才 restart re-prepare; raw 阶段 3A 已停 → 跳过(省一轮)</text>
   <text x="714" y="1252" class="bd">mconn.end() → sessionConnect(opts) 整会话重连(含停 3A)</text>
   <text x="714" y="1280" class="green">{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}</text>
-  <text x="714" y="1304" class="dim">log: [mode] sensor → 1536x864@120fps, session rebuilt</text>
-  <text x="714" y="1332" class="dim">fps 取 pad interval: 10000/1200000 → 120fps (probeModes)</text>
-  <text x="714" y="1355" class="dim">probeModes 探完恢复原档; 仅在无流窗口(连接时)执行</text>
+  <text x="714" y="1304" class="dim">log: [mode] sensor → 1536x864, session rebuilt</text>
+  <text x="714" y="1332" class="dim">probeModes 只读枚举不动格式; 连接期零成本</text>
 
   <!-- ═══════════ F. API ═══════════ -->
   <text x="1360" y="884" class="sec">⑥ HTTP API (11 端点)</text>

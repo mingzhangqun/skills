@@ -84,7 +84,7 @@ async function probeModes(conn, media) {
     const m = ln.match(/Size Range:\s*(\d+)x(\d+)\s*-\s*(\d+)x(\d+)/);
     if (!m || m[1] !== m[3] || m[2] !== m[4]) continue;
     const w = +m[1], h = +m[2], size = `${w}x${h}`;
-    if (!seen.has(size)) seen.set(size, { size, w, h, fps: 0 });
+    if (!seen.has(size)) seen.set(size, { size, w, h });
   }
   return [...seen.values()].sort((a, b) => a.w * a.h - b.w * b.h);
 }
@@ -126,12 +126,12 @@ async function enumSubdevCtrls(conn, dev) {
       (cur.items = cur.items || []).push({ i: +mi[1], s: mi[2].trim() });
       continue;
     }
-    const m = ln.match(/^\s*([a-zA-Z0-9_]+)\s+0x[0-9a-f]+ \((\w+)\)\s*:\s*(?:min=(-?\d+)\s+max=(-?\d+)(?:\s+step=(\d+))?\s+)?default=(-?\d+)\s+value=(-?\d+)(.*)$/);
+    const m = ln.match(/^\s*([a-zA-Z0-9_]+)\s+0x[0-9a-f]+ \((\w+)\)\s*:\s*(?:min=(-?\d+)\s+max=(-?\d+)(?:\s+step=(\d+))?\s+)?default=-?\d+\s+value=(-?\d+)(.*)$/);
     if (m) {
       cur = { name: m[1], type: m[2],
               min: m[3] !== undefined ? +m[3] : 0, max: m[4] !== undefined ? +m[4] : (m[2] === 'bool' ? 1 : 0),
-              step: +(m[5] || 1), def: +m[6], value: +m[7],
-              ro: /read-only/.test(m[8]), grabbed: /grabbed/.test(m[8]) };
+              step: +(m[5] || 1), value: +m[6],
+              ro: /read-only/.test(m[7]), grabbed: /grabbed/.test(m[7]) };
       ctrls.push(cur);
     }
   }

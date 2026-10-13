@@ -43,9 +43,8 @@ class Hub {
     if (dt > 2) { st.fps = st.frames / dt; st.frames = 0; st.t0 = st.last; }
   }
   status() {
-    const st = { ...this.stats };
-    if (Date.now() - st.last > 3000) st.fps = 0;
-    return st;
+    const st = this.stats;
+    return { fps: (Date.now() - st.last > 3000) ? 0 : st.fps };
   }
 }
 
@@ -343,7 +342,7 @@ async function apiMode(req, res) {
     await restart3AIfActive(mconn);
   } finally { try { mconn.end(); } catch {} }
   await sessionConnect(opts);
-  slog(`[mode] sensor → ${m.size}@${m.fps}fps, session rebuilt`);
+  slog(`[mode] sensor → ${m.size}, session rebuilt`);
   return json(res, { ok: true, mode: m.size, fmtline: fmtLine() });
 }
 
