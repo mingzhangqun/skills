@@ -1,12 +1,11 @@
 'use strict';
-// board-info.js — 对标 console.py board_info_poll(解析逻辑逐行搬运)
-// 差异: 跑在同一 ssh2 连接上开 channel —— python 版为此引入 ControlMaster/
-// ControlPath 子进程选项 hack, ssh2 原生就是连接复用, 不需要任何 hack。
+// board-info.js — 板况采集(time/hostname/CPU/RAM/NET), 复用会话 ssh2 连接开 channel
 const { execOnce, sleep } = require('./util');
 
 const hrate = b => b >= 1048576 ? `${(b / 1048576).toFixed(1)}MB/s`
   : b >= 1024 ? `${(b / 1024).toFixed(0)}KB/s` : `${Math.round(b)}B/s`;
 
+// 单发采样: 一条命令拉回全部原始量, 本地解析
 async function boardInfoOnce(conn) {
   const out = await execOnce(conn,
     "date '+%T'; grep 'cpu ' /proc/stat; grep -E 'MemTotal|MemAvailable' /proc/meminfo"
@@ -19,7 +18,7 @@ async function boardInfoOnce(conn) {
     else if (ln.startsWith('cpu ')) cpuLine = ln;
     else if (ln.startsWith('MemTotal:')) ramT = parseInt(ln.split(/\s+/)[1]);
     else if (ln.startsWith('MemAvailable:')) ramA = parseInt(ln.split(/\s+/)[1]);
-    else if (/^[a-zA-Z0-9._-]+:/.test(ln) && !/^lo:/.test(ln)) {  // net/dev 接口行(lo 除外)
+    else if (/^[a-zA-Z0-9._-]+:/.test(ln) && !/^lo:/.test(ln)) {  // 网卡行(lo 除外)
       const f = ln.split(/:\s*/).pop().split(/\s+/).map(Number);  // 第 1/9 列 = rx/tx 字节
       if (f.length >= 16 && !isNaN(f[0])) { netRx += f[0]; netTx += f[8]; }
     }
@@ -34,7 +33,7 @@ async function boardInfoOnce(conn) {
   return info;
 }
 
-// 持续采集 → state 对象(等价 BOARD_INFO); CPU 用 /proc/stat 两次差值
+// 周期采样写入 state; CPU/网速取两次差值, 板端失联保持上次值
 async function boardInfoPoll(conn, state, interval = 1) {
   let prev = null, prevNet = null, prevT = 0;
   for (;;) {
@@ -52,13 +51,13 @@ async function boardInfoPoll(conn, state, interval = 1) {
         }
         prev = cur;
       }
-      if (info._net) {                                   // 网速: 两次采样字节差/墙钟(板 TX≈拉流带宽)
+      if (info._net) {                                   // 板 TX ≈ 拉流带宽
         const dt = (t - prevT) / 1000;
         if (prevNet && dt > 0 && info._net[1] >= prevNet[1])
           state.net = `↑${hrate((info._net[1] - prevNet[1]) / dt)} ↓${hrate((info._net[0] - prevNet[0]) / dt)}`;
         prevNet = info._net; prevT = t;
       }
-    } catch (e) { /* 板端失联保持上次值(python 同款 except: pass) */ }
+    } catch (e) { /* 保持上次值 */ }
     await sleep(interval * 1000);
   }
 }

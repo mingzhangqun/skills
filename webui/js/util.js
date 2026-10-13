@@ -1,5 +1,5 @@
 'use strict';
-// util.js — ssh2 连接与 channel 执行的小工具
+// util.js — ssh 小工具: 别名解析 / 建连 / 命令执行 / 主机清单探活
 const { Client } = require('ssh2');
 const fs = require('fs');
 const os = require('os');
@@ -8,7 +8,7 @@ const { execFileSync, execFile } = require('child_process');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-// 用 `ssh -G <别名>` 解析 ~/.ssh/config(别名/跳板/端口/密钥), 免在 JS 里重实现 ssh 配置
+// `ssh -G <别名>` 展开 ~/.ssh/config 全量配置(跳板/端口/密钥), 免在 JS 里重实现
 function resolveAlias(alias) {
   const out = execFileSync('ssh', ['-G', alias], { encoding: 'utf8' });
   const cfg = {};
@@ -19,7 +19,7 @@ function resolveAlias(alias) {
   return cfg;
 }
 
-// 底层建连(密钥或密码), 供别名/手动两条路径共用
+// 底层建连, 别名/手动两条路径共用
 function connectRaw(opts) {
   return new Promise((resolve, reject) => {
     const conn = new Client();
@@ -29,28 +29,27 @@ function connectRaw(opts) {
   });
 }
 
+// 按别名建连(密钥认证): ~/.ssh/config 条目
+function connectBoard(alias) {
+  const cfg = resolveAlias(alias);
+  const keys = (cfg.identityfile || '~/.ssh/id_rsa')   // ssh -G 逗号分隔多个
+    .split(',')
+    .map(p => p.replace(/^~/, os.homedir()))
+    .filter(p => { try { return fs.statSync(p).isFile(); } catch { return false; } });
+  return connectRaw({
+    host: cfg.hostname || alias,
+    port: parseInt(cfg.port || '22'),
+    username: cfg.user || os.userInfo().username,
+    privateKey: keys.length ? fs.readFileSync(keys[0]) : undefined,
+  });
+}
+
 // 手动直连: {host, port=22, user, password}
 function connectDirect({ host, port = 22, user, password }) {
   return connectRaw({ host, port: parseInt(port), username: user, password });
 }
 
-// 建一条 ssh2 连接(密钥认证)。返回 Client, ready 状态。
-function connectBoard(alias) {
-  const cfg = resolveAlias(alias);
-  const keys = (cfg.identityfile || '~/.ssh/id_rsa')
-    .replace(/^~/, os.homedir()).split(',')   // ssh -G 输出逗号分隔多个
-    .map(p => p.replace(/^~/, os.homedir()))
-    .filter(p => { try { return fs.statSync(p).isFile(); } catch { return false; } });
-  const privateKey = keys.length ? fs.readFileSync(keys[0]) : undefined;
-  return connectRaw({
-    host: cfg.hostname || alias,
-    port: parseInt(cfg.port || '22'),
-    username: cfg.user || os.userInfo().username,
-    privateKey,
-  });
-}
-
-// 在已有连接上开 channel 执行命令(连接复用 = 原生 ControlMaster), 收全量 stdout
+// 复用已有连接执行一条命令, 收全量 stdout+stderr
 function execOnce(conn, cmd, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     conn.exec(cmd, (err, chan) => {
@@ -64,11 +63,7 @@ function execOnce(conn, cmd, timeoutMs = 5000) {
   });
 }
 
-module.exports = { sleep, connectBoard, connectDirect, execOnce, sshHosts, sshHostsAlive };
-
-// ---- ~/.ssh/config 主机清单(面板下拉数据源; 排除通配) ----
-// sshHostsAlive 只留实测可连的: BatchMode 无密码握手探活(与面板连接路径同为密钥认证
-// ——要密码的主机本来也连不上), 并行探测, 总耗时 ≈ 最慢死主机的 ConnectTimeout(~3s)。
+// ~/.ssh/config 主机清单(面板下拉数据源; 排除通配)
 function sshHosts() {
   const out = [];
   try {
@@ -82,13 +77,18 @@ function sshHosts() {
   } catch {}
   return [...new Set(out)].sort();
 }
-function sshHostsAlive() {          // → {alive, dead}: 面板用 alive, dead 供日志展示
+
+// 并行探活 → {alive, dead}: BatchMode 无密码握手(与面板同为密钥认证, 要密码的本来也连不上);
+// 2.5s 硬杀把总耗时压到 ~2s, 死主机不拖满 ConnectTimeout
+function sshHostsAlive() {
   const probe = (h) => new Promise(res => execFile('ssh',
     ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=2', h, 'true'],
-    { timeout: 2500 }, e => res(!e)));   // 2.5s 硬杀: 探活总耗时压到 ~2s(死主机不再拖满 3s)
+    { timeout: 2500 }, e => res(!e)));
   const hosts = sshHosts();
   return Promise.all(hosts.map(probe)).then(r => ({
     alive: hosts.filter((_, i) => r[i]),
     dead: hosts.filter((_, i) => !r[i]),
   }));
 }
+
+module.exports = { sleep, connectBoard, connectDirect, execOnce, sshHosts, sshHostsAlive };

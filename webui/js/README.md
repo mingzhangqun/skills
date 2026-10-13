@@ -1,8 +1,7 @@
 # JS 控制台（raw 预览 + sensor 直控，webui 唯一实现）
 
-python 版（console.py/aiq_client.py）2026-10-12 退役；isp 阶段（3A 起 + aiq 调参通道 +
-AWB/NR 滑块 + CLI）2026-10-13 随 raw-only 裁剪退役——稳定后按 git 历史捡回
-（switchPhase / /api/set / aiq-client.js / probeFormats 的 NV12 分支）。
+isp 阶段（3A 起 + aiq 调参通道 + AWB/NR 滑块 + CLI）2026-10-13 随 raw-only 裁剪退役——
+稳定后按 git 历史捡回（switchPhase / /api/set / aiq-client.js / probeFormats 的 NV12 分支）。
 node 单运行时，前端同构。
 
 ```
@@ -15,34 +14,23 @@ board-info.js       板端时间/CPU/RAM/网速轮询
 public/index.html   面板(连接/Sensor 直控/Focus/快照/镜像/log 窗)
 ```
 
-## 板上安全红线（devkit3588 实测，改代码前必读；证据链 troubleshooting.md + 协议文档）
-
-1. **uapi 读写都会 SEGV 3A**（READ 禁用；SET 内含 readback，本板 ISP 流从未跑起 →
-   algo ctx 未初始化，awb/cp 写实锤必崩）。uapi 客户端已退役（git 历史 aiq-client.js），
-   协议知识见 `../../references/tool-server-protocol.md`——捡回时红线照旧，KEYMAP
-   无 `ae.*` 键是故意的（手动 AE uapi 写 = 内核 Oops）。
-2. **sensor/VCM 直写是本板唯一实时调参**：`/api/subdev-ctrls` 枚举 →
-   `/api/subdev-set` 白名单直写+读回校验（grabbed 控件自动进流暂停窗口重写）。
-3. **停 3A 只在无我方流时**（连接序列内置）：流开着动 3A = ISP 中断读已释放 DDR
-   统计区 = 内核 panic。AEC 解锁看门狗已随 raw-only 退役（3A 永停无死锁面；
-   手动解锁命令见 troubleshooting §1.5-1）。
-4. preflight 全员探测强制（sensor 超安全档拒绝拉流 = DDR readback panic 红线），
-   超档自动降档自愈（无流窗口安全序列）。
+架构/流程详图（框图 + 字节级数据示例）：
+`../../diagram/webui-console-flow/`（architecture.md + webui-console-flow.svg）。
 
 ## 实测数字（devkit3588 / imx708 / RG10U 1920x1080 / 同一 rkcif 节点）
 
-| 项 | python（已退役） | JS | 结论 |
-|---|---|---|---|
-| 拉流吞吐（全管线） | 19.6 fps ≈ 81 MB/s | **27.5+ fps ≈ 114 MB/s** | JS +40%（千兆线速） |
-| JPEG 960x540 q70 | ~5-8 ms/帧（PIL） | 2.54 ms/帧（sharp） | JS 胜 |
-| RAW10U+half 解码 | 0.91 ms/帧（numpy） | 1.02 ms/帧（typed array） | 平手 |
-| 连接复用 | ControlMaster hack | ssh2 channel 原生 | JS 完胜 |
+| 项 | 值 |
+|---|---|
+| 拉流吞吐（全管线） | **27.5+ fps ≈ 114 MB/s**（千兆线速饱和） |
+| JPEG 960x540 q70 | 2.54 ms/帧（sharp） |
+| RAW10U+half 解码 | 1.02 ms/帧（typed array） |
+| 连接建立 | ~2.3s（图发现 + preflight + 停 3A + 首帧） |
 
-## 板级限制（2026-10-10 定论，troubleshooting.md 第 6 条）
+## 板级限制（2026-10-10 记录；⚠ 2026-10-13 部分翻案，见下）
 
-**devkit3588 的 mainpath(video11) NV12 全零输出是板级常态**（跨重启复现，板上从未
-跑通；fbcpath 有 FBC 压缩数据）——raw-only 裁剪的直接动因：本板 ISP 预览/调参通路
-不可用，预览唯一通路 = RAW 直解（video0, RG10U）。
+**devkit3588 的 mainpath(video11) NV12 全零输出曾是"板级常态"**（跨重启复现）——raw-only
+裁剪的直接动因之一。**2026-10-13 重启后翻案**：mainpath NV12 出真实场景内容，
+ISP 阶段捡回的前提恢复——但 panic/SEGV 风险需在新状态下重新验证后再动，当前仍 raw-only。
 
 ## 运行
 
