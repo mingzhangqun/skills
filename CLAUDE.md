@@ -40,21 +40,9 @@ git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq
 
 ## 发布体系（mkrelease.sh 的不变式）
 
-- 发布版是**给外人用的独立仓库**，由 mkrelease.sh 按需重建（2026-10-12 起平时目录不占位——曾长期存在但从未配置 remote/发布，纯重建产物无保留价值）：开发版的私有信息（`mingzq|srv78|devkit3588|industrial|192.168.1.77|w/notes|recomputer|-J pve|~/mnt/srv78/rk/sdk/isp`）由 python 脱敏块与审计 grep 双重拦截——**任何命中直接中止**。新增引用本机路径/板名时，同步在 mkrelease.sh 脱敏规则里加替换。
+- 发布版是**给外人用的独立仓库**，由 mkrelease.sh 按需重建（2026-10-12 起平时目录不占位——曾长期存在但从未配置 remote/发布，纯重建产物无保留价值）：开发版的私有信息（`mingzq|srv78|devkit3588|industrial|192.168.1.77|w/notes|recomputer|-J pve|~/mnt/srv78/rk/sdk/isp`）由 node 脱敏块与审计 grep 双重拦截——**任何命中直接中止**。新增引用本机路径/板名时，同步在 mkrelease.sh 脱敏规则里加替换。
 - 两个文件走模板覆盖（release README、release/.gitignore）——模板以 heredoc 内嵌在 mkrelease.sh 第 4 步（2026-10-12 从 tools/release/ 收编，目录已删）；其余从开发版拷贝后文本替换。
 - `.gitignore` 的 `/release/` 必须保持**锚定**——不锚定的 glob 会误伤仓库其它同名目录（历史教训：曾把模板目录一并忽略，模板丢过一次）。
-
-## 板上安全红线（改 webui/js 前必读）
-
-devkit3588（seeed rkaiq 镜像）实测出的致命操作，已封禁，勿"修复"回去：
-
-1. **uapi 读写都会把 rkaiq_3A_server 打成 SEGV**（READ 直接崩；SET 内含 readback 且本板 ISP 流从未跑起）——uapi 客户端已随 webui raw-only 退役（2026-10-13，git 历史 aiq-client.js），禁令不变，捡回时照旧。
-2. **本板实时调参 = webui raw-only 的 sensor 直控面板**（`/api/subdev-ctrls` → `/api/subdev-set` 白名单直写+读回校验）；3A 连接即停（无流窗口安全），手动 AE 的 uapi 写仍是内核 Oops 级红线。
-3. **手动 AE 的 uapi 写会打死 rkaiq 进程**，且进程退出清理 subdev fd 时触发内核 `subdev_close` NULL Oops（第三次 kernel panic 根因）——KEYMAP 无 ae.* 键是故意的；手动曝光唯一安全路径 = sensor 直写 `v4l2-ctl -d <subdev> -c exposure=…,analogue_gain=…`。
-4. AEC 冷启动死锁（引擎清零曝光→stats 全黑→死循环）的解锁看门狗在 server.js `startStream()` 内联（阈值 25/2帧/30s 冷却，raw 阶段 aecManual 下不抢写），别删。
-5. 板子 DVFS 已钉 performance（dvfs-pin.service）——防 rk860 供电 I2C 风暴 panic；测性能/功耗前别动它。
-
-细节与证据链：`rk-isp-tune/references/troubleshooting.md`、`rk-isp-tune/references/tool-server-protocol.md`。
 
 ## 官方文档引用纪律
 
