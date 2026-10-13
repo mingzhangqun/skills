@@ -16,7 +16,7 @@ description: >-
 
 | 场景 | 工具 |
 |---|---|
-| 看图 + 手动曝光（随时） | **web 控制台** `webui/js/server.js`（仓库根，node，8092） |
+| 看图 + sensor 直控（随时） | **web 控制台** `webui/js/server.js`（仓库根，node，8092） |
 | 快速改参数（立即生效） | `webui/js/aiq-client.js`（CLI）或控制台滑块 |
 | 固化画质 / 按 ISO 精调 | IQ 文件静态调参（references/iq-params-map.md §5 流程） |
 
@@ -33,11 +33,11 @@ node server.js                             # 浏览器 http://localhost:8092(面
   非紧凑）→ half-res RGB → sharp JPEG → MJPEG。板上**零依赖**。NV12(ISP mainpath)
   选项在 mainpath 零输出缺陷的板上会黑屏 ~2s 后自动切回（troubleshooting §6）。
 - 面板：格式框（板上枚举）/ sensor 档位单选（安全序列切换，超安全档标红拒绝）/
-  全量节点+占用 / AEC 手动曝光 / AWB / NR / 饱和度 / 快照（`/tmp/rkcam_*.jpg`，量化用）。
+  全量节点+占用 / Sensor 直控（曝光/增益…） / Focus / AWB / NR / 饱和度 / 快照（`/tmp/rkcam_*.jpg`，量化用）。
 - **调参通道**（自动）：优先 unix 直连 3A（`/tmp/UNIX.domain0`，ssh2 streamlocal，
   零板上部署）；板上 rkaiq_tool_server 在跑则走 tcp 5543。两者单客户端互斥。
-- **手动曝光** = 唯一本板安全可用的实时调参：面板"手动冻结"（安全序列停流→停 3A）
-  → 曝光/增益滑块 ssh 直写 sensor（读回校验）。**不碰 uapi AE**。
+- **sensor 直控** = 唯一本板安全可用的实时调参：raw 阶段（连接即停 3A）自动加载
+  Sensor 面板，曝光/增益滑块直写 subdev（读回校验）。**不碰 uapi AE**。
 - 备选 mode B（板上 gst 出 mjpeg）已随 python 版退役；需要时按 git 历史翻 console.py。
 
 ## 2. CLI 实时调参（脚本化/远程）

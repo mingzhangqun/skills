@@ -2,7 +2,7 @@
 // ssh-source.js — 对标 console.py SshRawSource(mode A), 语义逐条搬运:
 //   frame_bytes = stride(256对齐)×h; 凑满一帧后丢旧留新(drain 追新, ssh 字节流不丢旧字节);
 //   12s 凑不齐一帧 = 死流 → 销毁 channel 重建; 退避 1.5→10s, 健康帧到手复位 1.5;
-//   pause/resume(手动冻结安全序列用)/stop(切板退役)。
+//   pause/resume(subdev 写的流暂停窗口用)/stop(切阶段/切板退役)。
 // 传输: channel 工厂注入 —— ssh2(单 TCP 连接复用, 原生 ControlMaster 等价)。
 //       背压由 Node stream 原生处理, 不再需要 python 版的 select+非阻塞 drain 手工体操。
 
@@ -15,7 +15,10 @@ class SshRawSource {
     if (/^(RG|BA|GB|BG)10U?$/.test(fmt)) {
       const bytesPerPx = fmt.endsWith('U') ? 2 : 10 / 8;
       if (!fmt.endsWith('U') && w % 4) throw new Error('packed RAW10 width must be multiple of 4 (or use RG10U)');
-      this.stride = stride || Math.ceil((w * bytesPerPx) / 256) * 256;
+      // stride 实测矩阵(2026-10-13 板上): 紧凑(RG10)=256 字节对齐(960宽 1200→1280);
+      // 非紧凑(RG10U)=精确 w×2, 无任何对齐(456→912, 960→1920)。U 分支按 256 算会
+      // 多出假 padding → 解码错位(此前未炸只因 1920/1536/2304 的 w×2 恰为 256 倍数)。
+      this.stride = stride || (fmt.endsWith('U') ? w * 2 : Math.ceil((w * bytesPerPx) / 256) * 256);
       this.frameBytes = this.stride * h;
     } else if (fmt === 'NV12') { this.stride = 0; this.frameBytes = w * h * 3 / 2; }
     else if (fmt === 'YUYV')   { this.stride = 0; this.frameBytes = w * h * 2; }

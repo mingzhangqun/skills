@@ -50,9 +50,9 @@ git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq
 devkit3588（seeed rkaiq 镜像）实测出的致命操作，已封禁，勿"修复"回去：
 
 1. **uapi READ 包（cmd_id=1）会把 rkaiq_3A_server 打成 SEGV**——`AiqClient.get()` 默认拒绝，`getParams()` 返回静态提示，不要恢复。
-2. **uapi SET 同样会 SEGV（2026-10-12 实锤）**：SET 内部隐含 readback（协议 §8），本板 mainpath 零输出缺陷（troubleshooting §6）下 ISP 流从未跑起 → awb/cp 写必崩（systemd 秒级拉起，RAW 预览不受影响）。uapi 调参只在 ISP 出图正常的板子上用；本板实时调参 = 手动曝光 sensor 直写。
+2. **uapi SET 同样会 SEGV（2026-10-12 实锤）**：SET 内部隐含 readback（协议 §8），本板 mainpath 零输出缺陷（troubleshooting §6）下 ISP 流从未跑起 → awb/cp 写必崩（systemd 秒级拉起，RAW 预览不受影响）。uapi 调参只在 ISP 出图正常的板子上用；本板实时调参 = raw 阶段 sensor 直控面板。
 3. **手动 AE 的 uapi 写会打死 rkaiq 进程**，且进程退出清理 subdev fd 时触发内核 `subdev_close` NULL Oops（第三次 kernel panic 根因）——KEYMAP 无 ae.* 键是故意的；手动曝光唯一安全路径 = sensor 直写 `v4l2-ctl -d <subdev> -c exposure=…,analogue_gain=…`。
-4. AEC 冷启动死锁（引擎清零曝光→stats 全黑→死循环）的解锁看门狗在 server.js `startStream()` 内联（阈值 25/2帧/30s 冷却，手动冻结模式下不抢写），别删。
+4. AEC 冷启动死锁（引擎清零曝光→stats 全黑→死循环）的解锁看门狗在 server.js `startStream()` 内联（阈值 25/2帧/30s 冷却，raw 阶段 aecManual 下不抢写），别删。
 5. 板子 DVFS 已钉 performance（dvfs-pin.service）——防 rk860 供电 I2C 风暴 panic；测性能/功耗前别动它。
 
 细节与证据链：`rk-isp-tune/references/troubleshooting.md`、`rk-isp-tune/references/tool-server-protocol.md`。

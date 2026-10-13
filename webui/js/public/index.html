@@ -191,7 +191,13 @@ function fillHosts(hosts) {
   const sel = $('hostSel');
   const prev = sel.value;             // 刷新期间不打断当前选择
   sel.innerHTML = '';
-  for (const h of hosts) {
+  if (!hosts) {                       // null = 首次探测中(探活 ~2s): 占位防"空下拉"误解
+    const ph = document.createElement('option');
+    ph.value = ''; ph.disabled = true; ph.selected = true;
+    ph.textContent = 'Probing hosts… (~2s)';
+    sel.appendChild(ph);
+  }
+  for (const h of (hosts || [])) {
     const o = document.createElement('option'); o.value = h; o.textContent = h; sel.appendChild(o);
   }
   const o = document.createElement('option'); o.value = '__manual__'; o.textContent = '✎ Manual IP / password';
@@ -225,8 +231,8 @@ async function refreshHosts() {       // 探活(~3s); 并发去重, 后到覆盖
 (async () => {
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
-  fillHosts(Array.isArray(cached) ? cached : []);
-  $('hostSel').addEventListener('focus', refreshHosts);   // 展开下拉 → 刷新
+  fillHosts(Array.isArray(cached) && cached.length ? cached : null);
+  $('hostSel').addEventListener('focus', refreshHosts);   // 展开下拉 → 重读清单(瞬时, 无探活)
   if (!cached.length) refreshHosts();                     // 首次无缓存: 直接探活一次
   refresh();
 })();
@@ -270,8 +276,14 @@ async function toggleConn() {
   btn.disabled = true;
   clog(`Connecting to ${body.host || body.alias}… (probe+preflight ~5s)`);
   try {
-    const r = await (await fetch('/api/connect', { method: 'POST',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    const go = (b) => fetch('/api/connect', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    let r = await (await go(body)).json();
+    if (!r.ok && /switch mode down/.test(r.error || '') && !body.downscale) {
+      // 板子重启回全档被红线拦(面板无会话切档=死锁): 自动降档重连一次(服务端安全序列)
+      clog('oversized sensor blocked — auto-downscaling to safe mode and retrying…', 'warn');
+      r = await (await go({ ...body, downscale: true })).json();
+    }
     if (!r.ok) clog(r.error || 'Connect failed', 'err');   // 成功由服务端 slog 进 log
     else {
       if (body.host) try { localStorage.setItem('rkManual', JSON.stringify(body)); } catch {}  // 连上才存(密码明文)

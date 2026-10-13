@@ -20,7 +20,7 @@
 // 红线照搬(devkit3588 实测, 见 SKILL.md「板上安全红线」):
 //   ① uapi READ(cmd_id=1) 会把 rkaiq_3A_server 打成 SEGV —— get() 默认拒绝;
 //   ② KEYMAP 无 ae.* 键 —— 手动 AE 的 uapi 写会打死 rkaiq 进程且引发内核
-//     subdev_close NULL Oops; 唯一安全路径 = sensor subdev 直写(console /api/exp)。
+//     subdev_close NULL Oops; 唯一安全路径 = sensor subdev 直写(console raw 阶段直控面板)。
 
 const { execOnce } = require('./util');
 

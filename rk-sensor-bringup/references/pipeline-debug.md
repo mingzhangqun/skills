@@ -54,8 +54,13 @@ RAW 图 OK（阶段 7 过），ISP 不出图
    bayer 结构被破坏——四种子像素排列怎么 demosaic 都是伪彩（且四排列的色度统计完全相同，
    这正是判别特征）。**要颜色必须用 sensor 原生尺寸流**，降采样在 host 端做。
    （原生 4608x2592@10bit ≈ 15.3MB/帧；ssh 拉流 ~32MB/s → 约 2fps 预览）
-2. **compact stride 是 256 字节对齐**：2304 宽 packed 本应 2880 B/行实际 3072；4608 宽 5760→5888。
-   `v4l2-ctl --get-fmt-video` 的 Bytes per Line 是权威，别算错。
+2. **stride 两种模式规则不同（2026-10-13 实测矩阵）**：**紧凑(RG10 packed) = 256 字节对齐**
+   （960 宽 1200→1280；2304 宽 2880→3072；4608 宽 5760→5888）；**非紧凑(RG10U) = 精确 w×2 无对齐**
+   （456→912、960→1920、1280→2560、1920→3840 实测）。`v4l2-ctl --get-fmt-video` 的 Bytes per Line
+   是权威，别算错。
+   姊妹坑：**set-fmt 超过 sensor 当前档会被静默钳位**（请求 3840x2160 实给 1920x1080，流照跑
+   fps 不变，v4l2-ctl 不打印调整）——以为在测 4K 其实测的 1080p；验证靠 get-fmt 或
+   `帧文件字节数÷帧数`。sensor 档以内向下任意（行混合缩放，坑 1）。
 3. **CFA 排列以 sensor pad 的 mbus code 为准**（media-ctl -p 里 sensor 实体的 fmt，驱动默认值），
    video 节点的 fourcc 是我们 set-fmt 给的只能参考；crop Left/Top 若为奇数会平移 bayer 相位。
    验证方法：四排列纯 demosaic 对比（灰度版干净=解包对；某排列颜色像实景=CFA 对）。

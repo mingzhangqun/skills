@@ -88,7 +88,7 @@ PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A se
   `"ISP_ON"`(TAG_OL_PC_TO_DEVICE, online_protocol.h:12) → **在线协议通道**（HandlerOnLineMessage 大 switch, online_protocol.cpp ~4640：`CMD_TYPE_JSON_WRITE/READ`(0x10/0x11)、`CAPTURE`(0x02) 在线抓 YUV/RAW、`STATUS`(0x80) 状态/RTSP 起停）；`"ISP_OFF"`(TAG_PC_TO_DEVICE) → RAW 抓图通道；`SendFile`(IQ 落盘 /etc/iqfiles/)/`OffRAW`(离线回灌)/`GetAWBp`/`J2SFUNC`/`I2CFUNC`/`IGNORE` → 各专用 handler；**其余（含本协议 R,0xAA,0xFF,K 调参帧）→ MessageForward 纯转发给 3A**。v1 客户端未实现这些通道，需要时按同一方法逆向。
   ⚠ 名字陷阱：`ISP_ON`/`ISP_OFF`（rkaiq_common.h:55/56）不是"开关 ISP"的命令——`ISP_ON` 有双重身份：入站=在线协议通道路由标签，出站=DoAnswer 应答帧头部魔数（`strncpy` 填入）。
 - 二进制透传 `CMD_TYPE_UAPI_SET/GET`（0x00/0x01）**已废弃**：执行体 `rkaiq_manager->IoCtrl()` 被 `#if 0` 注掉（online_protocol.cpp:497/521），收完参数直接丢弃。5543 上实际可用 = JSON 通道(0x10/0x11) + CAPTURE(0x02) + STATUS(0x80) + RKID 附加命令。
-- **"停 3A 引擎"没有 5543 命令**：引擎事件驱动被动跟随（应用 STREAMON → 驱动广播 STREAM_START → 3A 才跑）。想停 3A 算法只能停流或停/杀 3A server——server.js 的 /api/aec_mode 安全序列即此（停流→0.8s→systemctl 停 3A，绝不能流开着动 3A）。
+- **"停 3A 引擎"没有 5543 命令**：引擎事件驱动被动跟随（应用 STREAMON → 驱动广播 STREAM_START → 3A 才跑）。想停 3A 算法只能停流或停/杀 3A server——server.js 的阶段模型（switchPhase）即此：raw=停流→等 ISR→停 3A；切 isp=停流→起 3A→等就绪→开流，绝不能流开着动 3A。
 - 多相机时 tool_server 启动交互选 camIndex，被控对象是 `/tmp/UNIX.domainN` 对应的那路引擎（调参不生效先确认没调错相机）。
 - Android 上 domain socket 路径是 `/dev/socket/camera_tool%d`，且实测常年 Permission denied（噪声）。
 

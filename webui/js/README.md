@@ -30,12 +30,12 @@ public/index.html   面板(连接/格式/档位/AE/AWB/NR/饱和度/快照/镜�
 2. **uapi SET 同样会 SEGV（2026-10-12 实锤）**：SET 内部隐含 readback（协议 §8），
    本板 mainpath 零输出缺陷（§6）导致 ISP 流从未真正跑起、algo ctx 未初始化 →
    awb/cp 写实锤 SEGV（tcp/unix 两通道、流跑没跑都崩；systemd 2-3s 自动拉起，
-   RAW 预览不受影响）。**本板真正可用的实时调参 = 手动曝光 sensor 直写**
-   （`/api/aec_mode` 安全序列 + `/api/exp` 直写+读回校验）。uapi 滑块留给
-   ISP 出图正常的板子。KEYMAP 无 `ae.*` 键是故意的（手动 AE uapi 写 = 内核 Oops）。
+   RAW 预览不受影响）。**本板真正可用的实时调参 = raw 阶段 sensor 直控面板**
+   （`/api/subdev-ctrls` 枚举 → `/api/subdev-set` 直写+读回校验；流占用时自动进
+   暂停窗口重试）。uapi 滑块留给 ISP 出图正常的板子。KEYMAP 无 `ae.*` 键是故意的（手动 AE uapi 写 = 内核 Oops）。
 3. AEC 解锁看门狗（阈值 25/2帧/30s 冷却）在 `server.js startStream()` 内联，别删；
-   手动冻结模式（aecManual）下不许抢写。
-4. 停/起 3A 必须走安全序列（停流→0.8s→停 3A / 起 3A→1.5s→恢复流），
+   raw 阶段（aecManual）下不许抢写。
+4. 停/起 3A 必须走安全序列（switchPhase：停流→0.8s 等 ISR→停 3A / 停流→起 3A→1.5s 就绪→开流），
    流开着动 3A = ISP 中断读已释放 DDR 统计区 = 内核 panic。
 
 ## 实测数字（devkit3588 / imx708 / RG10U 1920x1080 / 同一 rkcif 节点）

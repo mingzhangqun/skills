@@ -82,10 +82,13 @@ function sshHosts() {
   } catch {}
   return [...new Set(out)].sort();
 }
-function sshHostsAlive() {
+function sshHostsAlive() {          // → {alive, dead}: 面板用 alive, dead 供日志展示
   const probe = (h) => new Promise(res => execFile('ssh',
-    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', h, 'true'],
-    { timeout: 6000 }, e => res(!e)));
+    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=2', h, 'true'],
+    { timeout: 2500 }, e => res(!e)));   // 2.5s 硬杀: 探活总耗时压到 ~2s(死主机不再拖满 3s)
   const hosts = sshHosts();
-  return Promise.all(hosts.map(probe)).then(alive => hosts.filter((_, i) => alive[i]));
+  return Promise.all(hosts.map(probe)).then(r => ({
+    alive: hosts.filter((_, i) => r[i]),
+    dead: hosts.filter((_, i) => !r[i]),
+  }));
 }

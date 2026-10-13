@@ -9,7 +9,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { connectBoard, connectDirect, execOnce, sleep, sshHostsAlive } = require('./util');
+const { connectBoard, connectDirect, execOnce, sleep, sshHosts, sshHostsAlive } = require('./util');
 const { rg10uHalf, nv12Half } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
@@ -96,10 +96,12 @@ async function preflight() {
   if (!entity) return;
   const cur = await execOnce(session.conn,
     `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
-  const sz = cur.match(/fmt:\S+\/(\d+)x(\d+)/);
-  if (sz && (+sz[1] > W || +sz[2] > H)) {           // 只拦超大档(DDR readback panic 红线)
-    throw Error(`sensor at ${sz[1]}x${sz[2]} > ${W}x${H} (online-stats safe mode)`
+  const sz = cur.match(/fmt:(\S+)\/(\d+)x(\d+)/);
+  if (sz && (+sz[2] > W || +sz[3] > H)) {           // 只拦超大档(DDR readback panic 红线)
+    const e = Error(`sensor at ${sz[2]}x${sz[3]} > ${W}x${H} (online-stats safe mode)`
       + ` — full-res streaming risks DDR panic; switch mode down first`);
+    e.oversize = { entity, mbus: sz[1] };           // 供 downscale 自动恢复(见 sessionConnect)
+    throw e;
   }
 }
 
@@ -125,7 +127,21 @@ async function sessionConnect(opts) {   // {alias} 或 {host, user, password}
     session.subdev = (session.media.cif && session.media.cif.sensorNode) || '/dev/v4l-subdev2';
     session.vcmNode = (session.media.vcm && session.media.vcm.node) || null;   // 对焦马达(图发现)
     vcmHold(true);   // raw 阶段持握 VCM 节点(否则 v4l2-ctl 短命写 → close 即断电弹回, 白写)
-    await preflight();
+    try {
+      await preflight();
+    } catch (e) {
+      // 自救: 板子重启后常回全幅默认档(红线拦截), 面板无会话切不了档——死锁。
+      // 降档是纯风险降低操作且此刻无流(安全窗口), downscale=true 时自动执行:
+      // media-ctl set 安全档 + 重启 3A re-prepare(§5 安全序列) → 重验。
+      if (!e.oversize || !opts.downscale) throw e;
+      slog(`[mode] oversized sensor (${e.oversize.entity}), auto-downscaling to ${W}x${H} + 3A re-prepare`, 'warn');
+      const set = await execOnce(conn,
+        `media-ctl -d ${cifMedia(session.media)} --set-v4l2 '"${e.oversize.entity}":0[fmt:${e.oversize.mbus}/${W}x${H}]' 2>&1`);
+      if (/Invalid|failed/i.test(set)) throw Error(`downscale set failed: ${set.trim().slice(0, 80)}`);
+      await execOnce(conn,
+        'systemctl restart rkaiq_3A 2>/dev/null || /etc/init.d/S40rkaiq_3A restart; sleep 3', 60000);
+      await preflight();                            // 降档后复验(失败则如实抛出)
+    }
     session.devs = await enumVideoDevs(conn);
     session.formats = await probeFormats(conn, session.devs,
                                          session.media.isp && session.media.isp.mainpath,
@@ -253,11 +269,21 @@ const srv = http.createServer((req, res) => {
     // 按请求读(改前端免重启); 单文件 dist 构建时由 esbuild --define 内嵌(__INDEX_HTML__)
     const page = (typeof __INDEX_HTML__ !== 'undefined' ? __INDEX_HTML__ : null)
                || fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': page.length });
+    // ⚠ Content-Length 必须按字节: 内嵌 __INDEX_HTML__ 是字符串, .length=UTF-16 单元数,
+    //    中文每字符差 2 字节 → 声明偏小 → 浏览器截断响应(script 尾部丢失=页面全哑, 2026-10-13 实证)
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(page) });
     return res.end(page);
   }
-  if (u.pathname === '/api/ssh-hosts')
-    return (async () => json(await sshHostsAlive()))();   // 探活过滤(~3s)
+  if (u.pathname === '/api/ssh-hosts') {
+    // 全量清单即时返回(不隐藏离线板——连不上由 connect 如实报错);
+    // 探活异步跑, 仅作 log 通告(谁在线一眼可见), 不阻塞下拉。
+    const all = sshHosts();
+    sshHostsAlive().then(({ alive, dead }) =>
+      slog(`[hosts] ${all.length} in ssh config, ${alive.length} alive`
+        + (dead.length ? ` — dead: ${dead.join(', ')}` : ' (all up)')))
+      .catch(() => {});
+    return json(all);
+  }
   if (u.pathname === '/api/log') {                      // 前端 log 窗: ?since= 增量拉取
     const since = parseInt(u.searchParams.get('since') || '0');
     const lines = LOG.filter(l => l.id > since).slice(-100);
@@ -489,7 +515,10 @@ const srv = http.createServer((req, res) => {
         slog(`[session] connected ${r.host} → ${r.fmt}`, 'ok');
         return json({ ok: true, ...r });
       } catch (e) {
-        const m = e.message; slog(`[session] connect failed: ${m}`, 'err');
+        // 级别语义: err=需人介入。超档拒绝有自动降档恢复路径(客户端随即重试), 记 warn;
+        // 其余(网络/认证/板上异常)才是真 err。
+        const m = e.message;
+        slog(`[session] connect failed: ${m}`, e.oversize ? 'warn' : 'err');
         return json({ ok: false, error: e.message }, 502);
       }
     })();
