@@ -34,9 +34,11 @@ async function boardInfoOnce(conn) {
 }
 
 // 周期采样写入 state; CPU/网速取两次差值, 板端失联保持上次值
-async function boardInfoPoll(conn, state, interval = 1) {
+// alive: 每圈自查, 会话换车(断开/重连)即退出——否则旧环在死连接上无限空转, 每次重连累积一环
+async function boardInfoPoll(conn, state, interval = 1, alive = () => true) {
   let prev = null, prevNet = null, prevT = 0;
   for (;;) {
+    if (!alive()) return;
     const t = Date.now();
     try {
       const info = await boardInfoOnce(conn);

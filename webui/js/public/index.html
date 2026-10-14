@@ -114,7 +114,6 @@
       <label class="chk"><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ Mirror</label>
       <label class="chk"><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ Flip</label>
     </div>
-    <div class="note">Resolution: sensor mode switch, full reconnect ~10s.</div>
     <div class="note">Mirror/Flip: display only.</div>
   </div>
   <div id="tunebox">
@@ -255,7 +254,7 @@ async function loadModes() {
   try {
     const r = await (await fetch('/api/modes')).json();
     if (!Array.isArray(r.modes)) { delete $('fmtbox').dataset.modes; return; }   // 探测失败/竞态: 下拍重试
-    if (host === curHost) { fillModeSel(r.modes); clog(`modes: ${r.modes.length} 档 ✓`); }   // 自证: 连接沿必现此行
+    if (host === curHost) { fillModeSel(r.modes); clog(`modes: ${r.modes.length} ✓`); }   // 自证: 连接沿必现此行
     try {                                              // 回写缓存(按主机, 板各异)
       const all = JSON.parse(localStorage.getItem('rkModes') || '{}');
       all[host] = r.modes;
@@ -516,7 +515,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1014b (modeSel + rkModes cache)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1015 (all-EN display, note cleanup)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

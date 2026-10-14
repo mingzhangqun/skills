@@ -86,9 +86,12 @@ function startStream() {
 // VCM 持握: 长驻 channel 按住节点保持供电(否则 v4l2-ctl 短命写 → close 即断电弹回)
 function vcmHold(on) {
   if (on && session.vcmNode && !session.vcmHoldChan && session.conn) {
+    const conn = session.conn;   // 回调竞态锚: exec 回调晚于断开到达时会话已换, 迟到句柄丢弃(残留会挡住下次 hold)
     session.conn.exec(`exec 3< ${session.vcmNode}; sleep 100000`, (err, ch) => {
-      if (!err) { session.vcmHoldChan = ch; slog(`[vcm] holding ${session.vcmNode} (chip kept powered)`, 'ok'); }
-      else slog(`[vcm] hold failed: ${err.message}`, 'warn');
+      if (err) { slog(`[vcm] hold failed: ${err.message}`, 'warn'); return; }
+      if (session.conn !== conn) { try { ch.destroy(); } catch {} return; }
+      session.vcmHoldChan = ch;
+      slog(`[vcm] holding ${session.vcmNode} (chip kept powered)`, 'ok');
     });
   } else if (!on && session.vcmHoldChan) {
     try { session.vcmHoldChan.destroy(); } catch {}
@@ -149,7 +152,7 @@ async function sessionConnect(opts) {
     if (pr.bpl !== session.fmt.w * 2)
       throw Error(`layout mismatch: BpL ${pr.bpl} ≠ unpacked ${session.fmt.w * 2}`
         + ` (compact_test sysfs write failed — stream would be garbled)`);
-    boardInfoPoll(conn, session.state, 1).catch(() => {});
+    boardInfoPoll(conn, session.state, 1, () => session.conn === conn).catch(() => {});
     await stop3A(conn);
     slog('[3A] raw-only: 3A stopped (sensor direct control)');
     await execOnce(conn,
@@ -158,8 +161,8 @@ async function sessionConnect(opts) {
       + `[ -n "$D" ] && [ "$(v4l2-ctl -d ${session.subdev} --get-ctrl=vertical_blanking 2>/dev/null | grep -o '[0-9]*$')" != "$D" ] `
       + `&& v4l2-ctl -d ${session.subdev} -c vertical_blanking=$D 2>/dev/null; true`, 15000);
     ensureModes()      // 模式表预热: 流起动前的静默窗口探测(空闲 ~0.1s), 结果进 log 可观测
-      .then(() => slog(`[modes] 档位表预热 ok (${session.modes.length} 档)`),
-            e => slog(`[modes] 档位表预热失败: ${e.message}, 首调 /api/modes 兜底`, 'warn'));
+      .then(() => slog(`[modes] mode table warmup ok (${session.modes.length} modes)`),
+            e => slog(`[modes] mode table warmup failed: ${e.message}, first /api/modes call will retry`, 'warn'));
     startStream();
     const info = await boardInfoOnce(conn);
     return { host: session.host, fmt: fmtLine(),
@@ -176,7 +179,8 @@ const json = (res, obj, code = 200) => {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(b) });
   res.end(b);
 };
-const readBody = req => new Promise(r => { let b = ''; req.on('data', d => b += d); req.on('end', () => r(b)); });
+const readBody = req => new Promise((r, j) => { let b = '';
+  req.on('data', d => b += d); req.on('end', () => r(b)); req.on('error', j); });   // 客户端中断: 上抛而非悬死 route
 
 // 模式表懒探(modes/mode 两路由共用)
 async function ensureModes() {
@@ -287,10 +291,12 @@ async function route(req, res) {
 
 // 模式切换: 全断→独立连接切档(3A 在跑则重启适配)→重连
 async function apiMode(req, res) {
-  const req2 = JSON.parse((await readBody(req)) || '{}');
-  await ensureModes();
-  const m = session.modes.find(x => x.size === req2.size);
   if (!session.conn || !session.sensorEntity) return json(res, { error: 'not connected' }, 503);
+  let req2;
+  try { req2 = JSON.parse((await readBody(req)) || '{}'); }
+  catch (e) { throw Object.assign(e, { httpCode: 400 }); }  // 坏 JSON=客户端错(apiSubdevSet 同款)
+  await ensureModes();                       // 会话先验再触板: 断开态不再空探
+  const m = session.modes.find(x => x.size === req2.size);
   if (!m) return json(res, { error: `unknown mode ${req2.size}` }, 400);
   if (m.size === session.modeSize) return json(res, { ok: true, note: 'already current mode' });
   const opts = session.connectOpts;
@@ -363,6 +369,7 @@ async function apiSubdevSet(req, res) {
 }
 
 const srv = http.createServer((req, res) => {
+  res.on('error', () => {});                       // 客户端中断后的残余写无从补救, 吞掉防 unhandled 'error' 崩进程
   route(req, res).catch(e => {                     // 唯一兜底: 此前 /api/modes 无兜底, 抛错=崩进程
     slog(`[http] ${e.message}`, 'err');
     if (!res.headersSent) json(res, { ok: false, error: e.message }, e.httpCode || 502);
@@ -371,5 +378,5 @@ const srv = http.createServer((req, res) => {
 
 const port = parseInt(arg('--port', '8092'));
 srv.listen(port, '0.0.0.0', async () => {
-  console.log(`\n  ==> JS 控制台(raw 预览 + sensor 直控): http://localhost:${port} — 左侧面板选板连接\n`);
+  console.log(`\n  ==> JS console (raw preview + sensor direct control): http://localhost:${port} — pick a board in the left panel\n`);
 });

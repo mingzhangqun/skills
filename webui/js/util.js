@@ -55,7 +55,7 @@ function execOnce(conn, cmd, timeoutMs = 5000) {
     conn.exec(cmd, (err, chan) => {
       if (err) return reject(err);
       let out = '';
-      const t = setTimeout(() => { chan.close(); reject(new Error('exec 超时')); }, timeoutMs);
+      const t = setTimeout(() => { chan.close(); reject(new Error('exec timeout')); }, timeoutMs);
       chan.on('data', d => { out += d.toString(); });
       chan.on('close', () => { clearTimeout(t); resolve(out); });
       chan.stderr.on('data', d => { out += d.toString(); });
