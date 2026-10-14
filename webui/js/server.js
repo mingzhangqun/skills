@@ -55,15 +55,13 @@ const session = { conn: null, src: null, hub: new Hub(),
                   ispSize: null,                  // ISP 输出分辨率(null=档位全幅); ISP 缩放出流, 不动 sensor
                   decW: 0, decH: 0,               // 解码输出尺寸(raw=半分辨率, isp=全分辨率; snapshot 标注)
                   modes: [], sensorEntity: null,
-                  modeSize: null, media: null, vcmNode: null };
+                  modeSize: null, media: null, devs: null, vcmNode: null };
 
 // 预览源跨 server 重启持久化(/tmp): 重启后首连直连所选源, 免 raw 首连搅动管线
 const SRC_FILE = '/tmp/rkcam-console-source';
 try { const v = JSON.parse(fs.readFileSync(SRC_FILE, 'utf8'));
       if (v) { if (v.source === 'isp' || v.source === 'raw') session.source = v.source;
-               if (/^\d+x\d+$/.test(v.ispSize || '')) session.ispSize = v.ispSize; } } catch {
-  try { const v = fs.readFileSync(SRC_FILE, 'utf8').trim();      // 旧版纯文本兼容
-        if (v === 'isp' || v === 'raw') session.source = v; } catch {} }
+               if (/^\d+x\d+$/.test(v.ispSize || '')) session.ispSize = v.ispSize; } } catch {}
 const saveSource = () => { try {
   fs.writeFileSync(SRC_FILE, JSON.stringify({ source: session.source, ispSize: session.ispSize }));
 } catch {} };
@@ -79,7 +77,7 @@ const fmtLine = () => session.fmt
 function startStream() {
   const f = session.fmt;
   const openChannel = ssh2Channel(session.conn, f.dev, f.w, f.h, f.id);
-  session.src = new SshRawSource({ w: f.w, h: f.h, fmt: f.id, stride: f.bpl,
+  session.src = new SshRawSource({ h: f.h, fmt: f.id, stride: f.bpl,
                                    frameBytes: f.frameBytes, openChannel });
   const isp = f.id === 'NV12';                       // ISP 源已成像=全分辨率; bayer 源=半分辨率
   const outW = isp ? f.w : f.w >> 1, outH = isp ? f.h : f.h >> 1;
@@ -132,14 +130,14 @@ function sessionDisconnect() {
   if (session.conn) { try { session.conn.end(); } catch {} session.conn = null; }
   session.host = null; session.fmt = null;
   session.modes = []; session.sensorEntity = null;
-  session.modeSize = null; session.media = null; session.vcmNode = null;
+  session.modeSize = null; session.media = null; session.devs = null; session.vcmNode = null;
   session.hub = new Hub();
   session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
 }
 
 // 源格式建立(连接/换源共用): 节点/格式发现 → 档位尺寸 → set-fmt 协商回读核验
 async function setupStreamFmt(conn) {
-  const devs = await enumVideoDevs(conn);
+  const devs = session.devs || (session.devs = await enumVideoDevs(conn));   // 节点分组随会话缓存(驱动重载=重连)
   const isp = session.source === 'isp';
   const f = isp ? await probeIspFmt(conn, devs)
                 : await probeFormats(conn, devs, { w: W, h: H });
@@ -179,11 +177,13 @@ async function setupStreamFmt(conn) {
 
 // 3A 零操作: webui 对 rkaiq 不做任何 stop/start——任何 3A 侧操作都可能搅坏管线态(2026-10-14 板测)
 
-// ISP 输出分辨率梯子: 当前档位的 1/8 1/4 1/2 1(最小 32, 奇数+1 保 NV12 偶对齐; 去重保序)
+// ISP 输出分辨率梯子: 基准=模式表最大档(=boot 默认档=rkaiq 引擎准备档, 与当前 sensor 档无关)
+// 的 1/8 1/4 1/2 1(最小 32, 奇数+1 保 NV12 偶对齐; 去重保序)
 const ispSizeOptions = () => {
-  const m = (session.modeSize || '').match(/(\d+)x(\d+)/);
-  if (!m) return [];
-  const [w, h] = [+m[1], +m[2]], seen = new Set(), out = [];
+  const b = (session.modes.length ? session.modes[session.modes.length - 1].size
+            : session.modeSize || '').match(/(\d+)x(\d+)/);
+  if (!b) return [];
+  const [w, h] = [+b[1], +b[2]], seen = new Set(), out = [];
   for (const d of [8, 4, 2, 1]) {
     const sw = Math.max(32, Math.round(w / d)), sh = Math.max(32, Math.round(h / d));
     const size = `${sw + (sw & 1)}x${sh + (sh & 1)}`;
@@ -191,6 +191,42 @@ const ispSizeOptions = () => {
   }
   return out;
 };
+
+// sensor pad 换档(流须已停): 保 mbus 只换尺寸, Invalid/failed 隔 3s 重试 1 次
+async function sensorSetMode(conn, size) {
+  const cifDev = cifMedia(session.media);
+  const entity = session.sensorEntity;
+  const code = await execOnce(conn,
+    `media-ctl -d ${cifDev} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
+  const mbus = (code.match(/fmt:([A-Z0-9_]+)\//) || [])[1] || 'SRGGB10_1X10';
+  let setR = '';
+  for (let i = 0; i < 2; i++) {
+    setR = await execOnce(conn,
+      `media-ctl -d ${cifDev} --set-v4l2 '"${entity}":0[fmt:${mbus}/${size}]' 2>&1`);
+    if (!/Invalid|failed/i.test(setR)) return;
+    await sleep(3000);
+  }
+  throw Error(`media-ctl set ${size} rejected: ${setR.trim().slice(0, 80)}`);
+}
+
+// ISP 基准档复位: 引擎只按 boot 档出流——sensor 不在基准档时 media-ctl 复位(流须已停)
+async function ensureIspBase(conn) {
+  const base = ispSizeOptions().pop();
+  if (!base || !session.sensorEntity || session.modeSize === base) return;
+  try { await sensorSetMode(conn, base); }
+  catch (e) { throw Error(`sensor restore to ${base} failed (ISP requires base mode): ${e.message}`); }
+  session.modeSize = base;
+  slog(`[isp] sensor restored to ${base} (base mode for ISP)`, 'warn');
+}
+
+// vblank 归位: 换档/重连会复位 sensor 寄存器, 控件拉回驱动默认值(raw 专用修复; isp 零额外干预)
+async function vblankDefault(conn) {
+  await execOnce(conn,
+    `D=$(v4l2-ctl -d ${session.subdev} -l 2>/dev/null | grep vertical_blanking`
+    + ` | grep -o 'default=[0-9]*' | cut -d= -f2); `
+    + `[ -n "$D" ] && [ "$(v4l2-ctl -d ${session.subdev} --get-ctrl=vertical_blanking 2>/dev/null | grep -o '[0-9]*$')" != "$D" ] `
+    + `&& v4l2-ctl -d ${session.subdev} -c vertical_blanking=$D 2>/dev/null; true`, 15000);
+}
 
 // 连接: 图发现 → 格式协商 → 拉流 (尺寸以 sensor 档位回读为准; 板重启回全幅直接连入再切小)
 async function sessionConnect(opts) {
@@ -204,7 +240,6 @@ async function sessionConnect(opts) {
                             : await connectDirect(opts);
     session.conn = conn;
     session.host = opts.alias || opts.host;
-    session.connectOpts = opts;
     session.media = await probeMedia(conn);
     session.subdev = (session.media.cif && session.media.cif.sensorNode) || '/dev/v4l-subdev2';
     session.vcmNode = (session.media.vcm && session.media.vcm.node) || null;
@@ -216,21 +251,16 @@ async function sessionConnect(opts) {
         `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${session.sensorEntity}":0[fmt]' 2>/dev/null`);
       session.modeSize = (cur.match(/(\d+x\d+)/) || [])[1] || `${W}x${H}`;
     }
-    if (session.source === 'isp') {                 // ISP 输出默认最小档: 高帧率低带宽(全幅 DMA 瓶颈 2.9fps→1/8 14fps);
-      const opts = ispSizeOptions();                // 持久值不在当前梯子(换档后)也回落最小
+    await ensureModes().catch(e =>            // 模式表: 梯子基准要用(表最大档), 直等; 失败→梯子回落当前档
+      slog(`[modes] mode table probe failed: ${e.message}`, 'warn'));
+    if (session.source === 'isp') {           // ISP: 先复位基准档(引擎只认 boot 档), 再定输出分辨率
+      await ensureIspBase(conn);              // (默认最小档: 全幅 DMA 瓶颈 2.9fps → 1/8 14fps; 失效值回落最小)
+      const opts = ispSizeOptions();
       if (!opts.includes(session.ispSize)) { session.ispSize = opts[0] || null; saveSource(); }
     }
     await setupStreamFmt(conn);
     boardInfoPoll(conn, session.state, 1, () => session.conn === conn).catch(() => {});
-    if (session.source === 'raw') {               // vblank 归位(raw 专用修复; isp 零额外干预)
-      await execOnce(conn,
-        `D=$(v4l2-ctl -d ${session.subdev} -l 2>/dev/null | grep vertical_blanking`
-        + ` | grep -o 'default=[0-9]*' | cut -d= -f2); `
-        + `[ -n "$D" ] && [ "$(v4l2-ctl -d ${session.subdev} --get-ctrl=vertical_blanking 2>/dev/null | grep -o '[0-9]*$')" != "$D" ] `
-        + `&& v4l2-ctl -d ${session.subdev} -c vertical_blanking=$D 2>/dev/null; true`, 15000);
-    }
-    ensureModes().catch(e =>            // 模式表预热(静默, 失败才留痕: 首 /api/modes 调用会重试)
-      slog(`[modes] mode table probe failed: ${e.message}`, 'warn'));
+    if (session.source === 'raw') await vblankDefault(conn);   // vblank 归位(raw 专用; isp 零额外干预)
     startStream();
     const info = await boardInfoOnce(conn);
     return { host: session.host, fmt: fmtLine(),
@@ -249,6 +279,10 @@ const json = (res, obj, code = 200) => {
 };
 const readBody = req => new Promise((r, j) => { let b = '';
   req.on('data', d => b += d); req.on('end', () => r(b)); req.on('error', j); });   // 客户端中断: 上抛而非悬死 route
+const readJson = async req => {              // 坏 JSON=客户端错(400); 其余原样上抛走入口兜底
+  try { return JSON.parse((await readBody(req)) || '{}'); }
+  catch (e) { throw Object.assign(e, { httpCode: 400 }); }
+};
 
 // 模式表懒探(modes/mode 两路由共用)
 async function ensureModes() {
@@ -315,7 +349,7 @@ async function route(req, res) {
     return json(res, { sensor: session.sensorEntity, modes: session.modes });
   }
 
-  // ---- 模式切换(全断→独立连接操作→重连) ----
+  // ---- 模式切换(停流→media-ctl 换档→重协商起流, 不重建会话) ----
   if (u.pathname === '/api/mode' && req.method === 'POST') return apiMode(req, res);
 
   // ---- 预览源切换(raw=rkcif 直解 / isp=mainpath NV12): 原地换流, 不重建会话 ----
@@ -366,12 +400,27 @@ async function route(req, res) {
   res.writeHead(404); res.end('not found');
 }
 
-// 模式切换: 全断→独立连接切档→重连(3A 零操作)
+// 原地换流公共骨架: 停流 → 帧清零 → 余裕等待 → mid(换流前置) → 重协商 → 起流
+// (mode/source/ispsize 三路共用; 会话/ssh/VCM/3A 全不动)
+async function rekeyStream(waitMs, mid) {
+  if (session.src) { session.src.stop(); session.src = null; }
+  session.hub = new Hub();                   // 帧清零: 旧流 JPEG 不再外流/混入 snapshot
+  await sleep(waitMs);
+  if (mid) await mid();
+  await setupStreamFmt(session.conn);
+  startStream();
+}
+// 尽力恢复预览(回滚态已写回 session, 重协商起流; 再失败仅留痕, 502 已带原因)
+async function recoverStream(tag) {
+  try { await setupStreamFmt(session.conn); startStream(); }
+  catch (e) { slog(`${tag} stream restore failed: ${e.message}`, 'err'); }
+}
+
+// 模式切换: 停流 → media-ctl 原地换档 → 重协商起流(不重建会话, 3A 零操作); 失败回滚旧档
 async function apiMode(req, res) {
-  if (!session.conn || !session.sensorEntity) return json(res, { error: 'not connected' }, 503);
-  let req2;
-  try { req2 = JSON.parse((await readBody(req)) || '{}'); }
-  catch (e) { throw Object.assign(e, { httpCode: 400 }); }  // 坏 JSON=客户端错(apiSubdevSet 同款)
+  if (!session.conn || !session.sensorEntity || session.busy)
+    return json(res, { error: session.busy ? 'connecting' : 'not connected' }, 503);
+  const req2 = await readJson(req);
   await ensureModes();                       // 会话先验再触板: 断开态不再空探
   const m = session.modes.find(x => x.size === req2.size);
   if (!m) return json(res, { error: `unknown mode ${req2.size}` }, 400);
@@ -379,61 +428,62 @@ async function apiMode(req, res) {
   if (session.source === 'isp')                     // rkaiq 引擎只按 boot 档准备一次: 非_boot 档 ISP 流 0 帧
     return json(res, { error: 'mode switch requires Sensor source (ISP preview locks to boot-mode resolution;'
                            + ' switch Sensor to change mode, ISP recovers when switched back to boot mode)' }, 409);
-  const opts = session.connectOpts;
-  const entity = session.sensorEntity;
-  const cifDev = cifMedia(session.media);
-  sessionDisconnect();
-  await sleep(2000);
-  const mconn = opts.alias ? await connectBoard(opts.alias) : await connectDirect(opts);
+  const prev = session.modeSize;
+  let applied = false;                       // sensor 已落新档?(回滚判定)
   try {
-    const code = await execOnce(mconn,
-      `media-ctl -d ${cifDev} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
-    const mbus = (code.match(/fmt:([A-Z0-9_]+)\//) || [])[1] || 'SRGGB10_1X10';
-    let setR = '';
-    for (let i = 0; i < 2; i++) {
-      setR = await execOnce(mconn,
-        `media-ctl -d ${cifDev} --set-v4l2 '"${entity}":0[fmt:${mbus}/${m.size}]' 2>&1`);
-      if (!/Invalid|failed/i.test(setR)) break;
-      await sleep(3000);
-    }
-    if (/Invalid|failed/i.test(setR)) {
-      await sessionConnect(opts).catch(() => {});
-      return json(res, { ok: false, error: `mode switch failed: ${setR.trim().slice(0, 80)}` });
-    }
-  } finally { try { mconn.end(); } catch {} }
-  await sessionConnect(opts);
-  slog(`[mode] sensor → ${m.size}, session rebuilt`);
-  return json(res, { ok: true, mode: m.size, fmtline: fmtLine() });
+    await rekeyStream(1200, async () => {    // 流停余裕: 换源 600ms 板测定型, 换档写寄存器加宽一档
+      await sensorSetMode(session.conn, m.size);
+      applied = true;
+      session.modeSize = m.size;             // 先于协商: setupStreamFmt 以档位回读定尺寸
+      await vblankDefault(session.conn);     // 换档复位寄存器 → vblank 归位(原 sessionConnect 顺带做对的事)
+    });
+    slog(`[mode] sensor → ${m.size}, stream re-keyed in place`);
+    return json(res, { ok: true, mode: m.size, fmtline: fmtLine() });
+  } catch (e) {                              // 失败回滚: 已落档先回旧档(vblank 再归位), 再恢复预览
+    slog(`[mode] switch to ${m.size} failed: ${e.message}, rolling back to ${prev}`, 'err');
+    session.modeSize = prev;
+    if (applied && session.conn)
+      await sensorSetMode(session.conn, prev)
+        .then(() => vblankDefault(session.conn))
+        .catch(e2 => slog(`[mode] rollback to ${prev}: ${e2.message}`, 'err'));
+    await recoverStream('[mode]');
+    return json(res, { ok: false, error: e.message }, 502);
+  }
 }
 
 // 预览源切换: 停旧流 → 源格式协商 → 起新流(会话/3A/VCM 全不动; 两节点异名无占用冲突)
+// raw 落地默认最小档: 全幅直解低帧率, 同 ISP 默认最小档的帧率优先策略
 async function apiSource(req, res) {
   if (!session.conn || session.busy)
     return json(res, { error: session.busy ? 'connecting' : 'not connected' }, 503);
-  let req2;
-  try { req2 = JSON.parse((await readBody(req)) || '{}'); }
-  catch (e) { throw Object.assign(e, { httpCode: 400 }); }  // 坏 JSON=客户端错(同款约定)
+  const req2 = await readJson(req);
   const s = req2.source;
   if (s !== 'raw' && s !== 'isp') return json(res, { error: `unknown source ${s}` }, 400);
   if (s === session.source) return json(res, { ok: true, note: `already ${s}` });
   const prev = session.source;
   session.source = s;
-  if (session.src) { session.src.stop(); session.src = null; }
-  session.hub = new Hub();                        // 换源帧清零: 旧源 JPEG 不再外流/混入 snapshot
   try {
-    await sleep(600);                             // 旧板上 v4l2-ctl 退出留余裕(异节点本无冲突, 稳妥)
-    await setupStreamFmt(session.conn);
-    startStream();
+    await rekeyStream(600, s === 'isp' ? async () => {    // 旧板上 v4l2-ctl 退出留余裕(异节点本无冲突, 稳妥)
+      await ensureIspBase(session.conn);          // sensor 复位基准档(引擎只认 boot 档出流)
+      const opts = ispSizeOptions();              // 持久/遗留值不在梯子 → 回落最小
+      if (!opts.includes(session.ispSize)) session.ispSize = opts[0] || null;
+    } : async () => {                             // 回 raw: 进 ISP 时 sensor 被顶到基准档(全幅), 落回最小档
+      try { if (!session.modes.length) await ensureModes(); } catch {}   // 表缺→保持当前档
+      const small = session.modes[0];             // 模式表升序, 首个=最小
+      if (small && session.sensorEntity && session.modeSize !== small.size) {
+        await sensorSetMode(session.conn, small.size);
+        session.modeSize = small.size;
+        await vblankDefault(session.conn);        // 换档复位寄存器 → vblank 归位
+        slog(`[source] sensor → ${small.size} (smallest mode, raw default)`, 'warn');
+      }
+    });
     saveSource();
     slog(`[source] preview → ${s} (${session.fmt.dev} · ${session.fmt.id} ${session.fmt.w}x${session.fmt.h})`, 'ok');
     return json(res, { ok: true, source: s, fmtline: fmtLine() });
   } catch (e) {                                   // 换源失败: 回滚旧源尽力恢复预览
     slog(`[source] switch to ${s} failed: ${e.message}, rolling back to ${prev}`, 'err');
     session.source = prev;
-    try {
-      await setupStreamFmt(session.conn);
-      startStream();
-    } catch (e2) { slog(`[source] rollback to ${prev} failed too: ${e2.message}`, 'err'); }
+    await recoverStream('[source]');
     return json(res, { ok: false, error: e.message }, 502);
   }
 }
@@ -444,9 +494,7 @@ async function apiIspSize(req, res) {
     return json(res, { error: session.busy ? 'connecting' : 'not connected' }, 503);
   if (session.source !== 'isp')
     return json(res, { error: 'isp size applies to ISP source (radio) only' }, 409);
-  let req2;
-  try { req2 = JSON.parse((await readBody(req)) || '{}'); }
-  catch (e) { throw Object.assign(e, { httpCode: 400 }); }
+  const req2 = await readJson(req);
   const opts = ispSizeOptions();
   if (!opts.includes(req2.size))
     return json(res, { error: `size must be one of: ${opts.join(', ')}` }, 400);
@@ -454,20 +502,15 @@ async function apiIspSize(req, res) {
     return json(res, { ok: true, note: 'already current size' });
   const prev = session.ispSize;
   session.ispSize = req2.size;
-  if (session.src) { session.src.stop(); session.src = null; }
-  session.hub = new Hub();
   try {
-    await sleep(600);                             // 旧 v4l2-ctl 退出留余裕
-    await setupStreamFmt(session.conn);
-    startStream();
+    await rekeyStream(600);                     // 旧 v4l2-ctl 退出留余裕
     saveSource();
     slog(`[ispsize] ISP output → ${session.fmt.w}x${session.fmt.h}`, 'ok');
     return json(res, { ok: true, size: `${session.fmt.w}x${session.fmt.h}`, fmtline: fmtLine() });
-  } catch (e) {                                   // 失败回滚旧尺寸
+  } catch (e) {                                 // 失败回滚旧尺寸
     slog(`[ispsize] switch to ${req2.size} failed: ${e.message}, rolling back`, 'err');
     session.ispSize = prev;
-    try { await setupStreamFmt(session.conn); startStream(); }
-    catch (e2) { slog(`[ispsize] rollback failed: ${e2.message}`, 'err'); }
+    await recoverStream('[ispsize]');
     return json(res, { ok: false, error: e.message }, 502);
   }
 }
@@ -475,9 +518,7 @@ async function apiIspSize(req, res) {
 // subdev/VCM 控件写: 值校验 → 写 → 读回; grabbed 拒绝时借停流窗口重试
 async function apiSubdevSet(req, res) {
   if (!session.conn) return json(res, { error: 'not connected' }, 503);
-  let req2;
-  try { req2 = JSON.parse((await readBody(req)) || '{}'); }
-  catch (e) { throw Object.assign(e, { httpCode: 400 }); }  // 坏 JSON=客户端错; ssh 错走兜底 502
+  const req2 = await readJson(req);
   const { name, value } = req2;
   const dev = req2.vcm ? session.vcmNode : session.subdev;
   if (req2.vcm && !dev) return json(res, { error: 'no VCM node (not found in media graph)' }, 400);
@@ -492,9 +533,10 @@ async function apiSubdevSet(req, res) {
   const readOnce = () => execOnce(session.conn,
     `v4l2-ctl -d ${dev} --get-ctrl=${name} 2>/dev/null`, 10000);
   const clean = s => s.split('\n').map(x => x.trim()).filter(x => x && !/^VIDIOC_/.test(x)).join(' ');
+  const gotOf = s => (s.match(/:\s*(-?\d+)/) || [])[1];   // 读回值解析
   await writeOnce();
   let cur = await readOnce();
-  let got = (cur.match(/:\s*(-?\d+)/) || [])[1];
+  let got = gotOf(cur);
   if ((got === undefined || +got !== v) && c.grabbed && session.src && !session.src.paused) {
     slog(`[subdev] ${name}=${v} rejected (grabbed), retrying in stream-pause window`, 'warn');
     session.src.pause();
@@ -502,7 +544,7 @@ async function apiSubdevSet(req, res) {
     try {
       await writeOnce();
       cur = await readOnce();
-      got = (cur.match(/:\s*(-?\d+)/) || [])[1];
+      got = gotOf(cur);
     } finally { session.src.resume(); }
   }
   const out = { ok: got !== undefined && +got === v, current: clean(cur) || 'readback failed' };

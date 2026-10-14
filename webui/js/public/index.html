@@ -151,6 +151,8 @@ function appendLog(text, cls, forceScroll) {
 function clog(text, cls) {
   appendLog(`${new Date().toTimeString().slice(0, 8)} ${text}`, cls, true);
 }
+const post = (url, body) => fetch(url, { method: 'POST',
+  headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const img = $('img');
 // MJPEG 保活: error/load 事件驱动重连(浏览器会 abort 长流, 500ms 重设 src 接续)。
 // 仅连接时自旋——未连接 /stream 恒 503, 自旋是纯空转(由 refresh() 按 connected 切换)。
@@ -220,16 +222,14 @@ async function toggleConn() {
   btn.disabled = true;
   clog(`Connecting to ${body.host || body.alias}… (probe ~5s)`);
   try {
-    const go = (b) => fetch('/api/connect', { method: 'POST',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
-    const r = await (await go(body)).json();
+    const r = await post('/api/connect', body);
     if (!r.ok) clog(r.error || 'Connect failed', 'err');   // 成功由服务端 slog 进 log
     else if (body.host) try { localStorage.setItem('rkManual', JSON.stringify(body)); } catch {}  // 连上才存(密码明文)
   } catch (e) { clog(`Connect failed: ${e}`, 'err'); }
   btn.disabled = false; refresh();
 }
 
-// ---- 分辨率(模式)下拉: /api/modes 填充(设备枚举档全可选), 切换 POST /api/mode(全断重连 ~10s);
+// ---- 分辨率(模式)下拉: /api/modes 填充(设备枚举档全可选), 切换 POST /api/mode(原地换流 ~2s);
 //      localStorage 按主机缓存档位表: 连接沿即时回填, 在线拉取后校正(首调探测可能撞流起动拥塞窗口, 缓存兜底) ----
 let curMode = null, modeBusy = false, curHost = null, modeOpts = [], curSource = 'raw';  // modeOpts=raw 档位清单; curSource=modeChanged 分发键
 function fillModeSel(modes) {                          // 选项填充(缓存/在线两路共用)
@@ -270,20 +270,16 @@ function modeChanged() {
   if (curSource === 'isp') {                          // ISP 输出分辨率梯子: 原地换流, 不重建会话(~2s)
     modeBusy = true; sel.disabled = true;
     clog(`ISP size → ${size}…`);
-    fetch('/api/ispsize', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ size }) })
-      .then(r => r.json())
+    post('/api/ispsize', { size })
       .then(r => { if (!r.ok && r.error) clog(r.error, 'err');
                    else if (r.note) clog(r.note); })
       .catch(e => clog(`ISP size failed: ${e}`, 'err'))
       .finally(() => { modeBusy = false; refresh(); });
     return;
   }
-  modeBusy = true; sel.disabled = true;               // 全断重连期间锁定(refresh 沿接管解锁)
-  clog(`Mode → ${size}… (full reconnect, ~10s)`);
-  fetch('/api/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                       body: JSON.stringify({ size }) })
-    .then(r => r.json())
+  modeBusy = true; sel.disabled = true;               // 换流在途锁定(finally 沿解锁)
+  clog(`Mode → ${size}… (in-place rekey)`);
+  post('/api/mode', { size })
     .then(r => { if (!r.ok && r.error) clog(r.error, 'err');   // 成功/进度由服务端 slog 进 log
                  else if (r.note) clog(r.note); })             // "already current mode" 无 slog, 本地补
     .catch(e => clog(`Mode switch failed: ${e}`, 'err'))
@@ -297,9 +293,7 @@ function sourceChanged() {
   if (!rd || srcBusy) return;
   srcBusy = true;
   clog(`Preview source → ${rd.value}…`);
-  fetch('/api/source', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                         body: JSON.stringify({ source: rd.value }) })
-    .then(r => r.json())
+  post('/api/source', { source: rd.value })
     .then(r => { if (!r.ok && r.error) clog(r.error, 'err');   // 成功由服务端 slog 进 log
                  else if (r.note) clog(r.note); })             // "already ..." 无 slog, 本地补
     .catch(e => clog(`Source switch failed: ${e}`, 'err'))
@@ -452,9 +446,7 @@ function sensSet(name, value, isGain, vcm) {
   clearTimeout(sensTimers[key]);
   sensTimers[key] = setTimeout(async () => {
     try {
-      const r = await (await fetch('/api/subdev-set', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, value, vcm: !!vcm }) })).json();
+      const r = await post('/api/subdev-set', { name, value, vcm: !!vcm });
       if (r.ctrls) renderSensCtrls(r.ctrls, $('sensCtrls'), false);   // vblank → 曝光上限变化, 重绘 sensor 滑块
     } catch {}                                  // 失败/成功均已由服务端 slog 进 log 窗
   }, 300);
@@ -563,7 +555,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1016j (ISP source: output size ladder 1/8-1/1)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1016k (mode switch: in-place rekey, no reconnect)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

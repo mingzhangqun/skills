@@ -5,9 +5,9 @@
 const { sleep } = require('./util');
 
 class SshRawSource {
-  // openChannel: async () => Readable(板端裸字节流)
-  constructor({ w, h, fmt = 'RG10U', stride, frameBytes, openChannel }) {
-    this.w = w; this.h = h; this.fmt = fmt; this.openChannel = openChannel;
+  // openChannel: async () => Readable(板端裸字节流); h/fmt 仅构造期消费(帧长推算), 不留存
+  constructor({ h, fmt = 'RG10U', stride, frameBytes, openChannel }) {
+    this.openChannel = openChannel;
     if (!/^(?:(?:RG|BA|GB|BG)10U|NV12)$/.test(fmt)) throw new Error(`unsupported format ${fmt}`);
     // stride 必传 probeBpl 实测值: 无推算兜底(替补掩盖解析失败; 0 → frameBytes=0 热空转)
     if (!stride) throw new Error('stride required (probeBpl measured BpL)');
