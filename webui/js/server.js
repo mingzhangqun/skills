@@ -157,7 +157,9 @@ async function sessionConnect(opts) {
       + ` | grep -o 'default=[0-9]*' | cut -d= -f2); `
       + `[ -n "$D" ] && [ "$(v4l2-ctl -d ${session.subdev} --get-ctrl=vertical_blanking 2>/dev/null | grep -o '[0-9]*$')" != "$D" ] `
       + `&& v4l2-ctl -d ${session.subdev} -c vertical_blanking=$D 2>/dev/null; true`, 15000);
-    ensureModes().catch(() => {});   // 模式表预热: 流起动前的静默窗口探测(空闲 ~0.1s), 免首调 /api/modes 撞流起动拥塞
+    ensureModes()      // 模式表预热: 流起动前的静默窗口探测(空闲 ~0.1s), 结果进 log 可观测
+      .then(() => slog(`[modes] 档位表预热 ok (${session.modes.length} 档)`),
+            e => slog(`[modes] 档位表预热失败: ${e.message}, 首调 /api/modes 兜底`, 'warn'));
     startStream();
     const info = await boardInfoOnce(conn);
     return { host: session.host, fmt: fmtLine(),
@@ -189,7 +191,8 @@ async function route(req, res) {
   if (u.pathname === '/') {
     const page = (typeof __INDEX_HTML__ !== 'undefined' ? __INDEX_HTML__ : null)
                || fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(page) });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+                         'Content-Length': Buffer.byteLength(page) });   // no-store: 无此头浏览器启发式缓存, 旧标签页跨修复存活
     return res.end(page);
   }
 
@@ -206,7 +209,8 @@ async function route(req, res) {
   }
   if (u.pathname === '/api/status') {
     return json(res, { ...session.hub.status(), ...session.state,
-                       host: session.host, connected: !!session.conn,
+                       host: session.host,
+                       connected: !!session.conn && !session.busy,  // busy=连接序列进行中: conn 早已就位但会话未建成, 早报 true 会让前端连接沿提前触发
                        mode: session.modeSize,          // 当前档(前端 modeSel 回显/对齐)
                        fmtline: fmtLine() });
   }
@@ -230,7 +234,8 @@ async function route(req, res) {
 
   // ---- 模式 ----
   if (u.pathname === '/api/modes') {
-    if (!session.conn) return json(res, { error: 'not connected' }, 503);
+    if (!session.conn || session.busy)   // 半建成会话 sensorEntity 未定, ensureModes 会把空表当成功回 → 前端填 0 档且不再重试
+      return json(res, { error: session.busy ? 'connecting' : 'not connected' }, 503);
     await ensureModes();
     return json(res, { sensor: session.sensorEntity, modes: session.modes });
   }

@@ -255,7 +255,7 @@ async function loadModes() {
   try {
     const r = await (await fetch('/api/modes')).json();
     if (!Array.isArray(r.modes)) { delete $('fmtbox').dataset.modes; return; }   // 探测失败/竞态: 下拍重试
-    if (host === curHost) fillModeSel(r.modes);
+    if (host === curHost) { fillModeSel(r.modes); clog(`modes: ${r.modes.length} 档 ✓`); }   // 自证: 连接沿必现此行
     try {                                              // 回写缓存(按主机, 板各异)
       const all = JSON.parse(localStorage.getItem('rkModes') || '{}');
       all[host] = r.modes;
@@ -449,7 +449,9 @@ function applyOrient() {          // 镜像/翻转纯显示层, 偏好存 localS
 // ---- 状态轮询: 1s 刷新连接态/板况/面板可见性, 流自旋沿 ----
 setInterval(refresh, 1000);
 async function refresh() {
-  let s; try { s = await (await fetch('/api/status')).json(); } catch { return; }
+  // 服务不可达(重启空窗/进程死)视同未连接: 走断开沿复位会话态——
+  // 否则旧页的 dataset.modes 残留 '1', 新 server 连上后 loadModes 永不再发
+  let s; try { s = await (await fetch('/api/status')).json(); } catch { s = { connected: false }; }
   const btn = $('btnConn'), di = $('devinfo'), fb = $('fmtbox'), ib = $('imgbox');
   btn.classList.toggle('on', !!s.connected);
   btn.textContent = s.connected ? 'Disconnect' : 'Connect';
@@ -514,6 +516,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
+  clog('UI 1014b (modeSel + rkModes cache)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

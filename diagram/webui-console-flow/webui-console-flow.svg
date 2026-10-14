@@ -32,13 +32,13 @@
   <rect width="1960" height="1560" fill="url(#grid)"/>
 
   <text x="40" y="58" class="t">webui/js 控制台 — 架构与数据通路</text>
-  <text x="40" y="82" class="sub">raw-only · node 单运行时 · 6 模块 + 单文件前端 (~1310 行) · 2026-10 · 详文 webui/js/architecture.md</text>
+  <text x="40" y="82" class="sub">raw-only · node 单运行时 · 6 模块 + 单文件前端 (~1320 行) · 2026-10 · 详文 webui/js/architecture.md</text>
 
   <!-- ═══════════ A. 三层框图 ═══════════ -->
   <text x="40" y="134" class="sec">① 三层框图 — 浏览器 / node / 板端</text>
 
   <rect x="40" y="148" width="620" height="208" rx="6" class="box"/>
-  <text x="54" y="172" class="bt">浏览器 — public/index.html (526 行)</text>
+  <text x="54" y="172" class="bt">浏览器 — public/index.html (529 行)</text>
   <text x="54" y="194" class="bd">Connection  hostSel 下拉(localStorage 缓存) / Manual IP+password</text>
   <text x="54" y="213" class="bd">Preview     img /stream (MJPEG) · modeSel 分辨率 · Snapshot · Mirror/Flip</text>
   <text x="54" y="232" class="bd">Sensor 直控 /api/subdev-ctrls 动态枚举 → 滑块/勾选/下拉 + 只读底行</text>
@@ -52,7 +52,7 @@
   <text x="366" y="372" class="dim">fetch /api/* (JSON) · img /stream (multipart) · 1s 轮询 status/log</text>
 
   <rect x="40" y="382" width="620" height="226" rx="6" class="box"/>
-  <text x="54" y="406" class="bt">node 进程 — server.js (370 行, 单进程)</text>
+  <text x="54" y="406" class="bt">node 进程 — server.js (375 行, 单进程)</text>
   <text x="54" y="428" class="bd">路由层(11 端点): connect/disconnect/status/modes/mode</text>
   <text x="54" y="447" class="bd">  subdev-ctrls/subdev-set/snapshot/ssh-hosts/log[/clear]/stream</text>
   <text x="54" y="466" class="bd">会话层: sessionConnect → probeMedia → 档位回读定尺寸 → 停 3A</text>

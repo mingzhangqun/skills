@@ -9,7 +9,7 @@
 
 ```
 ┌─────────────────────────── 浏览器 ────────────────────────────┐
-│ public/index.html (526 行, 单文件前端)                          │
+│ public/index.html (529 行, 单文件前端)                          │
 │                                                                │
 │  ┌─ Connection ─┐  ┌─ Preview ────┐  ┌─ Sensor 直控 ────────┐  │
 │  │ hostSel 下拉  │  │ <img> MJPEG │  │ /api/subdev-ctrls    │  │
@@ -26,7 +26,7 @@
     fetch /api/* (JSON)        <img src=/stream>      1s 轮询
                             (multipart MJPEG)    /api/status /api/log
 ┌──────▼─────────────────────────────▼───────────────────▼──────┐
-│                    server.js (370 行, 单进程)                   │
+│                    server.js (375 行, 单进程)                   │
 │                                                                │
 │  HTTP 路由层(11 端点) ── 会话层 ────────────── 流循环            │
 │  ├ /api/connect     ├ session{conn,src,hub…}  ├ SshRawSource   │
@@ -291,11 +291,11 @@ log: [mode] sensor → 1536x864, session rebuilt
 
 | 端点 | 方法 | 请求示例 | 响应示例 |
 |---|---|---|---|
-| `/` | GET | — | index.html（dist 构建时 `__INDEX_HTML__` 内嵌，`Buffer.byteLength` 算长度） |
+| `/` | GET | — | index.html（dist 构建时 `__INDEX_HTML__` 内嵌，`Buffer.byteLength` 算长度；`Cache-Control: no-store`——无此头浏览器启发式缓存，旧标签页跨修复存活） |
 | `/api/ssh-hosts` | GET | — | `["<别名1>","<别名2>",…]` 全量即时返回（`ssh -G` 解析，无探活） |
 | `/api/connect` | POST | `{"alias":"<别名>"}` 或 `{"host":"192.168.x.x","user":"root","password":"…"}` | `{"ok":true,"host":"<别名>","fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}` |
-| `/api/status` | GET | — | `{"fps":27.5,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"mode":"1920x1080","fmtline":"/dev/video0 · RG10U 1920x1080"}` |
-| `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864},…]}` |
+| `/api/status` | GET | — | `{"fps":27.5,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"mode":"1920x1080","fmtline":"/dev/video0 · RG10U 1920x1080"}`（`connected` 加 `!busy` 门控：连接序列期间 conn 虽已置位但不早报，否则前端连接沿提前触发拿到空档位表卡死） |
+| `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864},…]}`（busy 中 503 `connecting`——半建成会话 sensorEntity 未定，回空表会被前端当真值填 0 档） |
 | `/api/mode` | POST | `{"size":"1536x864"}` | `{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}` |
 | `/api/subdev-ctrls` | GET | — | `{"subdev":"/dev/v4l-subdev2","ctrls":[…],"vcm":{"node":"/dev/v4l-subdev3","ctrls":[{name:'focus_absolute',min:0,max:1023,…}]}}` |
 | `/api/subdev-set` | POST | `{"name":"exposure","value":1200}` / `{"name":"focus_absolute","value":600,"vcm":true}` | `{"ok":true,"current":"exposure: 1200"}`（vblank 写附 `"ctrls":[…]`） |
