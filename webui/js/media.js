@@ -2,8 +2,7 @@
 // media.js — 板端探测层(无状态, 显式传参): server.js 持会话与策略, 这里只"给连接问板子要事实"
 //   ① 发现: enumVideoDevs / probeMedia / cifMedia / sensorEntityOf
 //   ② 格式: probeFormats / probeModes / ensureUnpacked / probeBpl
-//   ③ 控制: enumSubdevCtrls(3A server 全程不动——2026-10-14 demo 实锤: rkaiq 活着+最小干预
-//      拉 video11 = 自适应画质可用; 任何 stop/start/重启 webui 侧 3A 操作都可能毒化管线态)
+//   ③ 控制: enumSubdevCtrls(3A: webui 零操作, 任何 3A 侧操作都可能搅坏管线态)
 const { execOnce, sleep } = require('./util');
 
 // ============================================================================
@@ -75,8 +74,7 @@ async function probeFormats(conn, devs, size) {
   return { id: `${fourcc}U`, dev: s.nodes[0], w: size.w, h: size.h };
 }
 
-// ISP 预览通路: rkisp mainpath 首节点 + NV12(2026-10-14 板测有效, 推翻旧"全零"论);
-// 尺寸不在此定(=sensor 档位回读), 只发现节点/格式
+// ISP 通路: rkisp mainpath 首节点 + NV12(尺寸由档位回读定, 此处只发现节点/格式)
 async function probeIspFmt(conn, devs) {
   const s = devs.find(x => /rkisp_mainpath/.test(x.name) && x.nodes.length);
   if (!s) return null;
@@ -108,9 +106,7 @@ async function ensureUnpacked(conn) {
     + '[ -n "$P" ] && echo 0 0 0 0 > $P || true');
 }
 
-// 协商后读回 {宽,高,BpL,SizeImage} 核验; 宽不符重试一次(防僵尸占用留陈旧格式)。
-// h/sz 为 ISP 源(NV12)消费: sizeimage=帧长, 布局核验在 server 侧做。
-// sel=false 跳过 set-selection(NV12 最小干预; raw 仍需全幅 crop 复位)
+// 协商后读回 {宽,高,BpL,SizeImage}; 宽不符重试一次; sel=false 免 selection(NV12 最小干预)
 async function probeBpl(conn, dev, w, h, fourcc, sel = true) {
   const neg = () => execOnce(conn,
     `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} >/dev/null 2>&1`
@@ -154,10 +150,7 @@ async function enumSubdevCtrls(conn, dev) {
   return ctrls;
 }
 
-// --- 3A: webui 零操作(见文件头③注) ---
-
-// 停 3A 已退役(2026-10-14 demo 对照定论): 同一 boot 上 webui 的"停 3A+复位+流循环"全灭,
-// 而"3A 原样不动+仅 set-fmt video11+单次拉流"出图——webui 对 rkaiq 零操作。
+// --- 3A: webui 零操作(停 3A 函数已退役, 语义见文件头③注) ---
 
 module.exports = { enumVideoDevs, probeMedia, cifMedia, sensorEntityOf,
                    probeFormats, probeIspFmt, probeModes, ensureUnpacked, probeBpl,

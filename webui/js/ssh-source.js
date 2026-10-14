@@ -77,11 +77,9 @@ class SshRawSource {
   }
 }
 
-// ssh2 channel 工厂: 板上 v4l2-ctl 裸流(连接复用)。
-// raw 协商永远显式 set-selection 全幅: set-fmt 只缩 crop 不放 crop——残留小 crop +
-// 大 set-fmt = 矛盾态(get-fmt 报请求尺寸, BpL 按 crop 宽算, 2026-10-13 实证)。
-// NV12 跳过 selection(demo 对齐最小干预, 2026-10-14 实锤可用)。
-// 设置命令 stdout 全静默防污染裸流。
+// ssh2 channel 工厂: 板上 v4l2-ctl 裸流(连接复用, 设置命令 stdout 全静默防污染)。
+// raw 显式 set-selection 全幅(残留小 crop + 大 set-fmt = 矛盾态, 2026-10-13);
+// NV12 免 selection(最小干预)。
 function ssh2Channel(conn, dev, w, h, fmt) {
   const isp = fmt === 'NV12';
   const fourcc = fmt.replace(/U$/, '');   // RG10U→板上 fourcc RG10(无 U 后缀); NV12 原样

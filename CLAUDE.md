@@ -9,8 +9,9 @@ Rockchip camera 技能集（Claude skills）的开发真身：两个 skill（bri
 ```
 rk-sensor-bringup/   skill①：sensor 点亮→出图（8 阶段流程 + references）
 rk-isp-tune/         skill③：实时调参知识（IQ 参数地图/调参手册/协议文档）
-webui/               raw-only 控制台（js/，node 单运行时，根目录独立产品，单文件 dist 发布）：
-                     server.js raw 预览+sensor 直控；isp 调参层已裁剪(git 历史捡回)
+webui/               预览控制台（js/，node 单运行时，根目录独立产品，单文件 dist 发布）：
+                     server.js 双源预览（raw=rkcif 直解+sensor 直控 / isp=mainpath NV12 直解，
+                     3A 零操作）+ radio 原地切换
 mkrelease.sh         发布版生成器（自举：release/ 平时不占位，需要时一键重建独立 git 仓库；
                      .gitignore 的锚定 /release/ 规则保留，重建后仍生效）
 diagram/             架构图（随发布拷入 release/diagram/）

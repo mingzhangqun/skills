@@ -19,11 +19,9 @@ function rg10uHalf(srcBuf, w, h, stride, out) {
   return out;
 }
 
-// NV12 全分辨率(BT.601 limited-range): 连续单 plane, Y 平面 stride×h + UV 交错平面紧随(行距同 stride)。
-// 4:2:0 索引: 像素 (x,y) 取色度样本 (x>>1, y>>1)——UV 字节偏移 = (x>>1)×2(=x&~1), 不是 x×2!
-// (2026-10-14 用户参考图逐像素对拍抓出的历史 bug: x×2 = 色度 2 倍速横扫, 右半幅读进下一行,
-//  颜色系统错位; 分布类统计(均值/值域)对此盲, 只有逐像素对拍能抓)
-// 范围: 数据实为 limited(Y16-235/C16-240), 节点 get-fmt 报 Full Range 是谎报(ffmpeg 对拍定论)
+// NV12 全分辨率(BT.601 limited-range, 连续单 plane): Y 平面 stride×h + UV 交错平面紧随(行距同 stride)。
+// 4:2:0 索引: 像素 x 取色度样本 x>>1(字节对 (x>>1)<<1); 数据实为 limited(Y16-235),
+// 节点 Full Range 上报不实(ffmpeg 对拍定论, 2026-10-14)
 function nv12ToRgb(srcBuf, w, h, stride, out) {
   const uvOff = stride * h;
   let p = 0;

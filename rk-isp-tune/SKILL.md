@@ -16,38 +16,39 @@ description: >-
 
 | 场景 | 工具 |
 |---|---|
-| 看图 + sensor 直控（随时） | **web 控制台** `webui/js/server.js`（仓库根，node，8092，raw-only） |
+| 看图 + sensor 直控（随时） | **web 控制台** `webui/js/server.js`（仓库根，node，8092，raw/ISP 双源） |
 | 固化画质 / 按 ISO 精调 | IQ 文件静态调参（references/iq-params-map.md §5 流程） |
-| uapi 实时调参 | **已退役**（2026-10-13 随 webui raw-only 裁剪，git 历史 aiq-client.js；协议知识在本 skill 保留，稳定后捡回） |
+| uapi 实时调参 | **已退役**（2026-10-13 裁剪；2026-10-14 复测本板仍不可用，见 §2） |
 
 ⚠ 前置：web 控制台需要 node + `npm install`（webui/js，依赖 ssh2/sharp）；§3 运行时操作只需 ssh。
 
-## 1. Web 控制台（raw 预览 + sensor 直控，node）
+## 1. Web 控制台（raw/ISP 双源预览 + sensor 直控，node）
 
 ```bash
 cd webui/js && npm install        # 首次
 node server.js                             # 浏览器 http://localhost:8092(面板选板连接)
 ```
 
-- **raw-only**（2026-10-13 裁剪）：连接即停 3A，预览 = host ←ssh2← 板
-  `v4l2-ctl --stream-to=-`（rkcif RG10U 非紧凑）→ half-res RGB → sharp JPEG → MJPEG，
-  板上零依赖。isp 阶段（NV12 + aiq 调参通道）整体退役，git 历史捡回。
+- **双源**（2026-10-14）：**3A 零操作**（webui 全程不碰 rkaiq），预览 = host ←ssh2← 板
+  `v4l2-ctl --stream-to=-`（raw=rkcif RG10U 非紧凑 half-res / isp=mainpath NV12 全分辨率）
+  → RGB → sharp JPEG → MJPEG，板上零依赖；radio 原地换源（`/api/source`）。
 - 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ 分辨率切换
   （modeSel 下拉，`/api/modes` 设备枚举档全可选）/ Focus（VCM）/
   快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。
 - **sensor 直控** = 唯一本板安全可用的实时调参：滑块直写 subdev（白名单+读回校验，
   grabbed 控件自动进流暂停窗口重写）。**不碰 uapi AE**。
 - sensor 档位切换：`/api/mode`（modeSel 下拉/API 双入口；全断重连切档）。
-  超档拦截已退役（2026-10-14）：档位真值=设备枚举/回读，全幅 raw 停 3A 已板测安全，
+  超档拦截已退役（2026-10-14）：档位真值=设备枚举/回读，全幅直连已板测安全，
   板重启回全幅直接连入再切小即可。
 
 ## 2. uapi 实时调参（已退役，协议知识保留）
 
 > 2026-10-13 随 webui raw-only 裁剪退役（客户端 aiq-client.js 在 git 历史）。
-> 本板实锤：uapi 读写都 SEGV 3A（READ 直接崩；SET 内含 readback，本板 ISP 流
-> 从未跑起 → algo ctx 未初始化，awb/cp 写必崩）——即使捡回客户端，本板也不可用；
-> ISP 出图正常的板子按 `references/tool-server-protocol.md`（封包/命令表/单位换算
-> 三口径/通道互斥/unix 直连通道）重建即可。锁曝光/增益一律走 sensor 直写。
+> 本板实锤（2026-10-14 复测维持）：**READ 必崩 3A**；**SET 包可送达但触发引擎重初始化**
+> （AE 崩最小曝光/服务自重启出残废态）——本板 uapi 仍不可用。旧归因"ISP 流从未跑起
+> → algo ctx 未初始化"已被推翻（流正常跑着复测仍如此），真因未明。ISP 出图正常的
+> 板子按 `references/tool-server-protocol.md`（封包/命令表/单位换算三口径/通道互斥/
+> unix 直连通道）重建即可。锁曝光/增益一律走 sensor 直写。
 
 ## 3. rkaiq 运行时（3A server / tool server / IQ 文件链）
 

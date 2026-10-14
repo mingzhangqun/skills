@@ -56,8 +56,7 @@ const session = { conn: null, src: null, hub: new Hub(),
                   modes: [], sensorEntity: null,
                   modeSize: null, media: null, vcmNode: null };
 
-// 预览源跨 server 重启持久化(/tmp, 不进仓库): 重启后首连即直连所选源——
-// raw 首连会碰 video0+subdev 写, 在"3A 活着"的脆弱管线态下是已知毒化路径
+// 预览源跨 server 重启持久化(/tmp): 重启后首连直连所选源, 免 raw 首连搅动管线
 const SRC_FILE = '/tmp/rkcam-console-source';
 try { const v = fs.readFileSync(SRC_FILE, 'utf8').trim();
       if (v === 'isp' || v === 'raw') session.source = v; } catch {}
@@ -81,7 +80,7 @@ function startStream() {
   session.decW = outW; session.decH = outH;
   const out = Buffer.allocUnsafe(outW * outH * 3);
   const src = session.src;
-  let blackChecked = false;                          // 首帧黑帧检测只跑一次(3A 中途 start 的已知病)
+  let blackChecked = false;                          // 首帧黑帧检测只跑一次
   (async () => {
     for await (const frame of src.frames(msg => slog(msg, msg.startsWith('[src]') ? 'warn' : 'info'))) {
       if (src !== session.src) return;
@@ -92,8 +91,7 @@ function startStream() {
           let s = 0, n = 0;
           for (let i = 0; i < out.length; i += 997) { s += out[i]; n++; }   // 抽样均值(跨通道)
           if (s / n < 2)
-            slog('[isp] first frame is black — mid-session 3A start likely wedged on this mode'
-               + ' (known board quirk); recovery: toggle Sensor/ISP once, or reboot board', 'warn');
+            slog('[isp] first frame is black (stale 3A/pipeline state) — reconnect, or reboot board', 'warn');
         }
       } else rg10uHalf(frame, f.w, f.h, src.stride, out);
       session.hub.set(await sharp(out, { raw: { width: outW, height: outH, channels: 3 } })
@@ -103,10 +101,10 @@ function startStream() {
 }
 
 // ============================================================================
-// ③ 会话生命周期: 连接 → 图发现 → 停 3A → 拉流; 断开全回收
+// ③ 会话生命周期: 连接 → 图发现 → 格式协商 → 拉流; 断开全回收
 // ============================================================================
 
-// VCM 持握: 长驻 channel 按住节点保持供电(否则 v4l2-ctl 短命写 → close 即断电弹回)
+// VCM 持握: 长驻 channel 按住节点保持供电(v4l2-ctl 短命写 close 即断电弹回); 成功不记 log
 function vcmHold(on) {
   if (on && session.vcmNode && !session.vcmHoldChan && session.conn) {
     const conn = session.conn;   // 回调竞态锚: exec 回调晚于断开到达时会话已换, 迟到句柄丢弃(残留会挡住下次 hold)
@@ -114,7 +112,6 @@ function vcmHold(on) {
       if (err) { slog(`[vcm] hold failed: ${err.message}`, 'warn'); return; }
       if (session.conn !== conn) { try { ch.destroy(); } catch {} return; }
       session.vcmHoldChan = ch;
-      slog(`[vcm] holding ${session.vcmNode} (chip kept powered)`, 'ok');
     });
   } else if (!on && session.vcmHoldChan) {
     try { session.vcmHoldChan.destroy(); } catch {}
@@ -146,7 +143,7 @@ async function setupStreamFmt(conn) {
   if (msz) { f.w = +msz[1]; f.h = +msz[2]; }        // 档位回读真值优先; 缺省 --size 兜底
   else if (!f.w) { f.w = W; f.h = H; }
   if (!isp) await ensureUnpacked(conn);             // compact_test 只作用于 rkcif raw 通路
-  const pr = await probeBpl(conn, f.dev, f.w, f.h, f.id.replace(/U$/, ''), !isp);  // NV12 免 selection(demo 对齐)
+  const pr = await probeBpl(conn, f.dev, f.w, f.h, f.id.replace(/U$/, ''), !isp);  // NV12 免 selection
   if (pr.w !== f.w) {
     if (!isp)
       throw Error(`format negotiate failed: got ${pr.w} wide ≠ ${f.w} (video node busy?)`);
@@ -170,12 +167,9 @@ async function setupStreamFmt(conn) {
   session.fmt = f;
 }
 
-// 3A 零操作(2026-10-14 demo 对照定论): 同 boot 上"停 3A+复位+流循环"全灭,
-// "rkaiq 原样+仅 set-fmt video11+单次拉流"出自适应画质——webui 对 rkaiq 不做任何
-// stop/start/restart; 3A 何时跑由板自身(boot 自启)决定。
+// 3A 零操作: webui 对 rkaiq 不做任何 stop/start——任何 3A 侧操作都可能搅坏管线态(2026-10-14 板测)
 
-// 连接: 图发现 → 停 3A → 拉流 (尺寸以 sensor 档位回读为准, 无 --size 拦截——
-//   全幅 raw 停 3A 已板测安全(c93adb2), 板重启回全幅直接连入再经 modeSel 切小)
+// 连接: 图发现 → 格式协商 → 拉流 (尺寸以 sensor 档位回读为准; 板重启回全幅直接连入再切小)
 async function sessionConnect(opts) {
   if (session.busy) throw Error('connect operation in progress');
   session.busy = true;
@@ -201,16 +195,15 @@ async function sessionConnect(opts) {
     }
     await setupStreamFmt(conn);
     boardInfoPoll(conn, session.state, 1, () => session.conn === conn).catch(() => {});
-    if (session.source === 'raw') {               // vblank 归位=raw 前置修复; isp 源零额外干预(demo 对齐)
+    if (session.source === 'raw') {               // vblank 归位(raw 专用修复; isp 零额外干预)
       await execOnce(conn,
         `D=$(v4l2-ctl -d ${session.subdev} -l 2>/dev/null | grep vertical_blanking`
         + ` | grep -o 'default=[0-9]*' | cut -d= -f2); `
         + `[ -n "$D" ] && [ "$(v4l2-ctl -d ${session.subdev} --get-ctrl=vertical_blanking 2>/dev/null | grep -o '[0-9]*$')" != "$D" ] `
         + `&& v4l2-ctl -d ${session.subdev} -c vertical_blanking=$D 2>/dev/null; true`, 15000);
     }
-    ensureModes()      // 模式表预热: 流起动前的静默窗口探测(空闲 ~0.1s), 结果进 log 可观测
-      .then(() => slog(`[modes] mode table warmup ok (${session.modes.length} modes)`),
-            e => slog(`[modes] mode table warmup failed: ${e.message}, first /api/modes call will retry`, 'warn'));
+    ensureModes().catch(e =>            // 模式表预热(静默, 失败才留痕: 首 /api/modes 调用会重试)
+      slog(`[modes] mode table probe failed: ${e.message}`, 'warn'));
     startStream();
     const info = await boardInfoOnce(conn);
     return { host: session.host, fmt: fmtLine(),
@@ -341,7 +334,7 @@ async function route(req, res) {
   res.writeHead(404); res.end('not found');
 }
 
-// 模式切换: 全断→独立连接切档→重连(3A 零操作; isp 源下切档属脆弱操作, 失败按日志指引重启板)
+// 模式切换: 全断→独立连接切档→重连(3A 零操作)
 async function apiMode(req, res) {
   if (!session.conn || !session.sensorEntity) return json(res, { error: 'not connected' }, 503);
   let req2;

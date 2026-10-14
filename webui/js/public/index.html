@@ -529,6 +529,11 @@ function clearLog() {                    // 真清: 本地显示+服务端环(�
 }
 setInterval(async () => {
   let r; try { r = await (await fetch(`/api/log?since=${logNext}`)).json(); } catch { return; }
+  if (r.next !== undefined && r.next < logNext) {   // server 重启: logSeq 归零——本地旧行(可能整屏旧错误)作废
+    $('logbox').innerHTML = '';
+    logNext = 0;
+    return;                                         // 下拍从 0 重拉
+  }
   logNext = r.next || logNext;
   if (!r.lines || !r.lines.length) return;
   for (const l of r.lines) appendLog(`${l.t} ${l.s}`, l.lvl || 'info', false);
@@ -536,7 +541,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1016g (isp: minimal pull, 3A untouched, source persists)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1016h (log auto-heal on server restart; quieter connect)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)
