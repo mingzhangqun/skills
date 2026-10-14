@@ -11,7 +11,7 @@ decode.js           RG10U 非紧凑 → half-res RGB
 media.js            板上探测(图发现/格式/模式梯子/节点/subdev 控件)
 util.js             ssh2 连接(ssh -G 桥接别名)/exec 复用/主机探活
 board-info.js       板端时间/CPU/RAM/网速轮询
-public/index.html   面板(连接/Sensor 直控/Focus/快照/镜像/log 窗)
+public/index.html   面板(连接/分辨率切换/Sensor 直控/Focus/快照/镜像/log 窗)
 ```
 
 架构/流程详图（框图 + 字节级数据示例）：
@@ -24,7 +24,7 @@ public/index.html   面板(连接/Sensor 直控/Focus/快照/镜像/log 窗)
 | 拉流吞吐（全管线） | **27.5+ fps ≈ 114 MB/s**（千兆线速饱和） |
 | JPEG 960x540 q70 | 2.54 ms/帧（sharp） |
 | RAW10U+half 解码 | 1.02 ms/帧（typed array） |
-| 连接建立 | ~2.3s（图发现 + preflight + 停 3A + 首帧） |
+| 连接建立 | ~2.3s（图发现 + 停 3A + 首帧） |
 
 ## 板级限制（2026-10-10 记录；⚠ 2026-10-13 部分翻案，见下）
 

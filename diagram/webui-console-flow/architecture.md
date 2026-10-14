@@ -9,33 +9,35 @@
 
 ```
 ┌─────────────────────────── 浏览器 ────────────────────────────┐
-│ public/index.html (473 行, 单文件前端)                          │
+│ public/index.html (526 行, 单文件前端)                          │
 │                                                                │
 │  ┌─ Connection ─┐  ┌─ Preview ────┐  ┌─ Sensor 直控 ────────┐  │
 │  │ hostSel 下拉  │  │ <img> MJPEG │  │ /api/subdev-ctrls    │  │
-│  │ Manual IP/pw │  │ 📷 Snapshot │  │ 动态枚举→滑块/勾选/  │  │
-│  │ devinfo 板况 │  │ ⇄⇅ 显示翻转 │  │ 下拉; Focus 框(VCM)  │  │
+│  │ Manual IP/pw │  │ modeSel 档位 │  │ 动态枚举→滑块/勾选/  │  │
+│  │ devinfo 板况 │  │ 📷 Snapshot │  │ 下拉; Focus 框(VCM)  │  │
+│  │              │  │ ⇄⇅ 显示翻转 │  │                      │  │
 │  └──────────────┘  └──────────────┘  └──────────────────────┘  │
 │  ┌─ Log 窗 ── 服务端 slog + 本地 clog, 1s 增量轮询 ──────────┐  │
 │  └───────────────────────────────────────────────────────────┘  │
 │  localStorage: rkHost(选中) rkHosts(清单缓存) rkManual(凭据,  │
-│                连接成功才写) rkOrient(镜像)                    │
+│                连接成功才写) rkOrient(镜像) rkModes(档位表,   │
+│                按主机: 连接沿即时回填, 在线校正)               │
 └──────┬─────────────────────────────┬───────────────────┬──────┘
     fetch /api/* (JSON)        <img src=/stream>      1s 轮询
                             (multipart MJPEG)    /api/status /api/log
 ┌──────▼─────────────────────────────▼───────────────────▼──────┐
-│                    server.js (400 行, 单进程)                   │
+│                    server.js (370 行, 单进程)                   │
 │                                                                │
 │  HTTP 路由层(11 端点) ── 会话层 ────────────── 流循环            │
 │  ├ /api/connect     ├ session{conn,src,hub…}  ├ SshRawSource   │
 │  ├ /api/subdev-*    ├ sessionConnect()       ├ → rg10uHalf    │
-│  ├ /api/mode        ├ preflight 超档拦截     ├ → sharp JPEG   │
+│  ├ /api/mode        ├ modeSize 回读定档   ├ → sharp JPEG   │
 │  ├ /api/modes       ├ vcmHold 长驻 fd        ├ → Hub(最新帧)  │
 │  ├ /stream /api/…   └ LOG 环(300 条)                          │
 └──┬─────────┬──────────┬──────────┬──────────┬──────────────────┘
    │         │          │          │          │
  util.js  media.js  ssh-source  decode.js  board-info.js
- (81行)   (162行)   (84行)      (23行)     (65行)
+ (81行)   (160行)   (84行)      (23行)     (65行)
 ```
 
 ## 2. 模块依赖 + 板端命令映射
@@ -95,14 +97,9 @@ POST /api/connect {"alias":"<别名>"}
    conn.exec('exec 3< /dev/v4l-subdev3; sleep 100000')
    长驻 channel 按住 fd → 驱动 open→resume 供电, 镜片不弹回
         ▼
-5. preflight 超档拦截:
-   media-ctl --get-v4l2 '"m00_b_imx708 4-001a":0[fmt]'
-   回包: fmt:SRGGB10_1X10/4608x2592@10000/714286
-        │
-        ├── W×H 以内 → 通过
-        │
-        └── 超档(板重启常回全幅) → throw → 502
-            (抬 --size 重启连入, /api/mode 切回)
+5. preflight 超档拦截(已退役 2026-10-14):
+   档位真值=设备枚举/回读, 全幅 raw 停 3A 已板测安全
+   → 无 --size 拦截, 板重启回全幅直接连入再经 modeSel 切小
         ▼
 6. 格式/尺寸定档:
    enumVideoDevs: v4l2-ctl --list-devices
@@ -247,18 +244,24 @@ v4l2-ctl -d /dev/video0
 ## 6. 流程 ④：模式切换（/api/mode 全断安全序列）
 
 ```
+前端: Preview modeSel 分辨率下拉(localStorage 按主机缓存即时回填, 在线校正)
+        │
+        ▼
 POST /api/mode {"size":"1536x864"}
         │
         ▼
-ensureModes() 懒探测(首调才跑): probeModes 一条枚举命令
-  v4l2-ctl --list-subdev-framesizes=pad=0,code=0x300f
-  (S_CLIENT_CAP 失败但 stdout 可解析) → Size Range 离散档去重
-  结果: [{size:'1536x864',w,h}, …, {size:'4608x2592',w,h}] (fps 不探)
+ensureModes() 档位表: 连接期预热(sessionConnect 流起动前静默窗口
+  fire-and-forget, 空闲 ~0.1s)+首调兜底; probeModes 一条枚举命令
+  v4l2-ctl --list-subdev-framesizes=pad=0,code=0x300f (超时 15s:
+  撞流起动拥塞窗口时小回包被大帧挤压, 5s 默认误杀)
+  (S_CLIENT_CAP 失败但 stdout 可解析) → Size Range 离散档去重(fps 不探);
+  同尺寸多模式(1080p 普通+HDR)留首个 = media-ctl set 命中档
+  结果: [{size:'1536x864',w,h}, …, {size:'4608x2592',w,h}]
         │
         ▼
-┌─ 超档处理 ──────────────────────────────────────────────────┐
-│ 目标档超 --size 上限: 无独立守卫, 重连时 preflight 拒        │
-│ (抬 --size 重启后该档位可用)                                 │
+┌─ 超档拦截退役(2026-10-14) ──────────────────────────────────┐
+│ 档位表=设备枚举真值, 全幅 raw(停 3A)已板测安全 → 任意档可切 │
+│ (板重启回全幅: 直接连入再经 modeSel 切小, 免抬 --size 重启) │
 └──────────────────────────────────────────────────────────────┘
         ▼
 ┌─ 为什么必须全断(2026-10-12 实证) ──────────────────────────┐
@@ -291,9 +294,9 @@ log: [mode] sensor → 1536x864, session rebuilt
 | `/` | GET | — | index.html（dist 构建时 `__INDEX_HTML__` 内嵌，`Buffer.byteLength` 算长度） |
 | `/api/ssh-hosts` | GET | — | `["<别名1>","<别名2>",…]` 全量即时返回（`ssh -G` 解析，无探活） |
 | `/api/connect` | POST | `{"alias":"<别名>"}` 或 `{"host":"192.168.x.x","user":"root","password":"…"}` | `{"ok":true,"host":"<别名>","fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}` |
-| `/api/status` | GET | — | `{"fps":27.5,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"fmtline":"/dev/video0 · RG10U 1920x1080"}` |
+| `/api/status` | GET | — | `{"fps":27.5,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)","net":"↑7.8MB/s ↓1.2KB/s","hostname":"<板>","host":"<别名>","connected":true,"mode":"1920x1080","fmtline":"/dev/video0 · RG10U 1920x1080"}` |
 | `/api/modes` | GET | — | `{"sensor":"m00_b_imx708 4-001a","modes":[{"size":"1536x864","w":1536,"h":864},…]}` |
-| `/api/mode` | POST | `{"size":"1536x864"}` | `{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}`（超档档位重连被 preflight 拒 → 502） |
+| `/api/mode` | POST | `{"size":"1536x864"}` | `{"ok":true,"mode":"1536x864","fmtline":"/dev/video0 · RG10U 1536x864"}` |
 | `/api/subdev-ctrls` | GET | — | `{"subdev":"/dev/v4l-subdev2","ctrls":[…],"vcm":{"node":"/dev/v4l-subdev3","ctrls":[{name:'focus_absolute',min:0,max:1023,…}]}}` |
 | `/api/subdev-set` | POST | `{"name":"exposure","value":1200}` / `{"name":"focus_absolute","value":600,"vcm":true}` | `{"ok":true,"current":"exposure: 1200"}`（vblank 写附 `"ctrls":[…]`） |
 | `/api/snapshot` | GET | — | `{"saved":"/tmp/rkcam_120546.jpg"}`（Hub 当前帧落 host 侧） |

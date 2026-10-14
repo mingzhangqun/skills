@@ -32,19 +32,19 @@
   <rect width="1960" height="1560" fill="url(#grid)"/>
 
   <text x="40" y="58" class="t">webui/js 控制台 — 架构与数据通路</text>
-  <text x="40" y="82" class="sub">raw-only · node 单运行时 · 6 模块 + 单文件前端 (~1360 行) · 2026-10 · 详文 webui/js/architecture.md</text>
+  <text x="40" y="82" class="sub">raw-only · node 单运行时 · 6 模块 + 单文件前端 (~1310 行) · 2026-10 · 详文 webui/js/architecture.md</text>
 
   <!-- ═══════════ A. 三层框图 ═══════════ -->
   <text x="40" y="134" class="sec">① 三层框图 — 浏览器 / node / 板端</text>
 
   <rect x="40" y="148" width="620" height="208" rx="6" class="box"/>
-  <text x="54" y="172" class="bt">浏览器 — public/index.html (473 行)</text>
+  <text x="54" y="172" class="bt">浏览器 — public/index.html (526 行)</text>
   <text x="54" y="194" class="bd">Connection  hostSel 下拉(localStorage 缓存) / Manual IP+password</text>
-  <text x="54" y="213" class="bd">Preview     img src=/stream (MJPEG) · Snapshot · Mirror/Flip(显示层)</text>
+  <text x="54" y="213" class="bd">Preview     img /stream (MJPEG) · modeSel 分辨率 · Snapshot · Mirror/Flip</text>
   <text x="54" y="232" class="bd">Sensor 直控 /api/subdev-ctrls 动态枚举 → 滑块/勾选/下拉 + 只读底行</text>
   <text x="54" y="251" class="bd">Focus(VCM)  media 图发现到 vcmNode 才显示 (focus_absolute 0..1023)</text>
   <text x="54" y="270" class="bd">Log 窗      /api/log?since=N 1s 增量轮询, ok/warn/err 绿黄红着色</text>
-  <text x="54" y="289" class="dim">localStorage: rkHost(选中) rkHosts(清单) rkManual(连上才存) rkOrient</text>
+  <text x="54" y="289" class="dim">localStorage: rkHost/rkHosts/rkManual(连上才存)/rkOrient/rkModes(档位)</text>
   <text x="54" y="308" class="dim">板况 1s: /api/status → hostname / time / CPU / RAM / NET / FPS</text>
   <text x="54" y="332" class="dim">img error/load 500ms 自动重连流; visibilitychange 回前台即重连</text>
 
@@ -52,29 +52,29 @@
   <text x="366" y="372" class="dim">fetch /api/* (JSON) · img /stream (multipart) · 1s 轮询 status/log</text>
 
   <rect x="40" y="382" width="620" height="226" rx="6" class="box"/>
-  <text x="54" y="406" class="bt">node 进程 — server.js (400 行, 单进程)</text>
+  <text x="54" y="406" class="bt">node 进程 — server.js (370 行, 单进程)</text>
   <text x="54" y="428" class="bd">路由层(11 端点): connect/disconnect/status/modes/mode</text>
   <text x="54" y="447" class="bd">  subdev-ctrls/subdev-set/snapshot/ssh-hosts/log[/clear]/stream</text>
-  <text x="54" y="466" class="bd">会话层: sessionConnect → probeMedia → preflight 超档拦截 → 停 3A</text>
+  <text x="54" y="466" class="bd">会话层: sessionConnect → probeMedia → 档位回读定尺寸 → 停 3A</text>
   <text x="54" y="485" class="bd">  → ensureUnpacked → startStream | vcmHold: exec 3&lt; subdev (供电)</text>
   <text x="54" y="504" class="bd">流循环: SshRawSource → rg10uHalf → sharp JPEG → Hub(只存最新帧)</text>
   <text x="54" y="523" class="dim">LOG 环 300 条 (logSeq 单调, /api/log?since= 增量, 清空不重置游标)</text>
   <text x="54" y="546" class="dim">唯一有状态者 = session + LOG + Hub; 探测全部无状态显式传参</text>
 
   <rect x="40" y="618" width="118" height="36" rx="5" class="box"/>
-  <text x="50" y="632" class="chip">util.js (94)</text>
+  <text x="50" y="632" class="chip">util.js (81)</text>
   <text x="50" y="647" class="chip">连接 · execOnce</text>
   <rect x="164" y="618" width="118" height="36" rx="5" class="box"/>
-  <text x="174" y="632" class="chip">media.js (173)</text>
+  <text x="174" y="632" class="chip">media.js (160)</text>
   <text x="174" y="647" class="chip">板端探测</text>
   <rect x="288" y="618" width="118" height="36" rx="5" class="box"/>
-  <text x="298" y="632" class="chip">ssh-source (89)</text>
+  <text x="298" y="632" class="chip">ssh-source (84)</text>
   <text x="298" y="647" class="chip">拉流源</text>
   <rect x="412" y="618" width="118" height="36" rx="5" class="box"/>
-  <text x="422" y="632" class="chip">decode.js (30)</text>
+  <text x="422" y="632" class="chip">decode.js (23)</text>
   <text x="422" y="647" class="chip">RAW→RGB</text>
   <rect x="536" y="618" width="118" height="36" rx="5" class="box"/>
-  <text x="546" y="632" class="chip">board-info (66)</text>
+  <text x="546" y="632" class="chip">board-info (65)</text>
   <text x="546" y="647" class="chip">板况轮询</text>
 
   <path class="flow" d="M 350 608 L 350 616"/>
@@ -146,24 +146,24 @@
   <text x="1374" y="301" class="code">   - entity 8: m01_f_dw9800w 4-000c (0 pad=VCM) → /dev/v4l-subdev3</text>
   <text x="1374" y="320" class="dim">   → media.cif{sensor,sensorNode} + media.vcm{node}</text>
   <text x="1374" y="343" class="bd"><tspan class="blue">4</tspan> vcmHold: exec 3&lt; /dev/v4l-subdev3; sleep 100000 (长驻供电)</text>
-  <text x="1374" y="366" class="bd"><tspan class="blue">5</tspan> preflight: get-v4l2 → fmt:SRGGB10_1X10/4608x2592@…</text>
-  <text x="1374" y="385" class="dim">   超 W×H → throw → 502 (抬 --size 重启连入, /api/mode 切回)</text>
+  <text x="1374" y="366" class="bd"><tspan class="blue">5</tspan> get-v4l2 回读档位 → modeSize → fmt.w/h (尺寸真值=设备)</text>
+  <text x="1374" y="385" class="dim">   无 --size 拦截(2026-10-14 退役): 板重启回全幅直接连入再切小</text>
   <text x="1374" y="427" class="bd"><tspan class="blue">6</tspan> enumVideoDevs + probeFormats → fmt={id:'RG10U',…} (单通路)</text>
   <text x="1374" y="446" class="dim">   ensureUnpacked: compact_test=0 (非紧凑, 板重启后需重设)</text>
-  <text x="1374" y="465" class="dim">   get-v4l2 档位 → fmt.w/h · probeBpl: get-fmt 读回 BpL 核验 =w×2</text>
+  <text x="1374" y="465" class="dim">   probeBpl: get-fmt 读回 BpL 核验 = w×2 (fmt.bpl = stride 唯一来源)</text>
   <text x="1374" y="488" class="bd"><tspan class="blue">7</tspan> boardInfoPoll(conn, state, 1s) 启动 (失联保持旧值)</text>
   <text x="1374" y="511" class="bd"><tspan class="blue">8</tspan> systemctl stop rkaiq_3A  ← raw-only: 此刻无我方流</text>
   <text x="1374" y="530" class="dim">   log: [3A] raw-only: 3A stopped (sensor direct control)</text>
   <text x="1374" y="553" class="bd"><tspan class="blue">9</tspan> startStream() → 流程② ; 响应 ok/host/fmt/time/ram</text>
   <text x="1374" y="580" class="dim">全程板端命令均走 execOnce (同 conn 复用 channel)</text>
-  <text x="1374" y="602" class="dim">板重启回全幅默认档 → 超档拦截 → 抬 --size 重启连入切档</text>
+  <text x="1374" y="602" class="dim">--size 仅初始/兜底尺寸; 档位以 sensor 回读为准(超档拦截已退役)</text>
 
   <rect x="1360" y="640" width="560" height="176" rx="6" class="box"/>
   <text x="1374" y="664" class="bt">实测吞吐 (imx708 板 / RG10U 1920x1080)</text>
   <text x="1374" y="690" class="bd">全管线 <tspan class="green">27.5 fps ≈ 114 MB/s</tspan> (千兆线速)</text>
   <text x="1374" y="712" class="dim">瓶颈 = 千兆链路带宽, 非解析(解码+JPEG 仅 ~3.6ms/帧)</text>
   <text x="1374" y="734" class="dim">解码 1.02 ms/帧 · JPEG(sharp) 2.54 ms/帧</text>
-  <text x="1374" y="756" class="dim">连接 ~2.3s (图发现+preflight+停 3A+首帧)</text>
+  <text x="1374" y="756" class="dim">连接 ~2.3s (图发现+停 3A+首帧; 档位回读定尺寸)</text>
   <text x="1374" y="778" class="dim">模式懒探测后 connect 不再跑 11 档梯子</text>
   <text x="1374" y="800" class="dim">快照: Hub 当前帧 → host /tmp/rkcam_HHMMSS.jpg</text>
 
@@ -203,11 +203,11 @@
   <text x="700" y="884" class="sec">⑤ 模式切换 (/api/mode 全断安全序列)</text>
 
   <rect x="700" y="898" width="620" height="512" rx="6" class="box"/>
-  <text x="714" y="922" class="bd">POST {"size":"1536x864"}</text>
-  <text x="714" y="946" class="bd">ensureModes() 懒探测(首调才跑): probeModes 一条枚举命令</text>
+  <text x="714" y="922" class="bd">Preview modeSel 下拉(档位全可选) → POST {"size":"1536x864"}</text>
+  <text x="714" y="946" class="bd">ensureModes(): 连接期预热(流起动前静默窗口)+首调兜底, probeModes 枚举</text>
   <text x="714" y="965" class="dim">  v4l2-ctl --list-subdev-framesizes (S_CLIENT_CAP 失败但数据可解析)</text>
-  <text x="714" y="984" class="dim">  → [{1536x864},…,{4608x2592}] 离散档去重 (fps 不探)</text>
-  <text x="714" y="1008" class="bd">超 --size 档: 无独立守卫, 重连被 preflight 拒(抬 --size 重启后可用)</text>
+  <text x="714" y="984" class="dim">  → [{1536x864},…,{4608x2592}] 离散档去重留首=命中档 (fps 不探)</text>
+  <text x="714" y="1008" class="bd">无档位拦截(超档守卫已退役): 全幅 raw 停 3A 已板测安全</text>
 
   <rect x="714" y="1042" width="592" height="56" rx="5" fill="#2a1414" stroke="#752a2a" stroke-width="1"/>
   <text x="726" y="1064" class="red">为什么必须全断(实证): 会话连接存在时(流刚停也算)</text>
@@ -241,13 +241,13 @@
   <text x="1374" y="1140" class="code">GET /api/status →</text>
   <text x="1374" y="1159" class="code">{"fps":27.5,"time":"12:33:41","cpu":"4%","ram":"3.1/15.4G (20%)",</text>
   <text x="1374" y="1178" class="code"> "net":"↑7.8MB/s ↓1.2KB/s","host":"&lt;别名&gt;","connected":true,</text>
-  <text x="1374" y="1197" class="code"> "fmtline":"/dev/video0 · RG10U 1920x1080"}</text>
+  <text x="1374" y="1197" class="code"> "mode":"1920x1080","fmtline":"/dev/video0 · RG10U 1920x1080"}</text>
   <text x="1374" y="1220" class="code">POST /api/connect → {"ok":true,"host":"&lt;别名&gt;",</text>
   <text x="1374" y="1239" class="code"> "fmt":"/dev/video0 · RG10U 1920x1080","time":"12:33:41"}</text>
   <text x="1374" y="1262" class="code">POST /api/mode → {"ok":true,"mode":"1536x864",</text>
   <text x="1374" y="1281" class="code"> "fmtline":"/dev/video0 · RG10U 1536x864"}</text>
   <text x="1374" y="1304" class="code">POST /api/subdev-set → {"ok":true,"current":"exposure: 1200"}</text>
-  <text x="1374" y="1327" class="code">GET /api/modes → {"sensor":"m00_b_imx708 4-001a","modes":[{…}]}</text>
+  <text x="1374" y="1327" class="code">GET /api/modes → {"sensor":"m00_b_imx708 4-001a","modes":[{size,w,h}…]}</text>
   <text x="1374" y="1350" class="code">GET /api/log?since=41 → {"next":42,"lines":[{id,lvl,t,s}…]}</text>
   <text x="1374" y="1373" class="code">GET /api/snapshot → {"saved":"/tmp/rkcam_120546.jpg"}</text>
 

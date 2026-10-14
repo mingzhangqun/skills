@@ -14,7 +14,7 @@ const { enumVideoDevs, probeMedia, cifMedia, probeFormats,
 const sharp = require('sharp');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);
+const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);  // 初始/兜底尺寸, 实际档位以 sensor 回读为准
 const QUALITY = parseInt(arg('--quality', '70'));
 
 // ============================================================================
@@ -80,7 +80,7 @@ function startStream() {
 }
 
 // ============================================================================
-// ③ 会话生命周期: 连接 → 图发现 → 安全前置 → 停 3A → 拉流; 断开全回收
+// ③ 会话生命周期: 连接 → 图发现 → 停 3A → 拉流; 断开全回收
 // ============================================================================
 
 // VCM 持握: 长驻 channel 按住节点保持供电(否则 v4l2-ctl 短命写 → close 即断电弹回)
@@ -108,19 +108,8 @@ function sessionDisconnect() {
   session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
 }
 
-// 安全前置: 查当前档位, 超 --size 上限拒绝
-async function preflight() {
-  const entity = session.media.cif && session.media.cif.sensor;
-  if (!entity) return;
-  const cur = await execOnce(session.conn,
-    `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
-  const sz = cur.match(/fmt:(\S+)\/(\d+)x(\d+)/);
-  if (sz && (+sz[2] > W || +sz[3] > H))
-    throw Error(`sensor at ${sz[2]}x${sz[3]} exceeds --size ${W}x${H}`
-      + ` — restart with larger --size, then switch down via /api/mode`);
-}
-
-// 连接: 图发现 → 安全前置(含超档自愈) → 停 3A → 拉流
+// 连接: 图发现 → 停 3A → 拉流 (尺寸以 sensor 档位回读为准, 无 --size 拦截——
+//   全幅 raw 停 3A 已板测安全(c93adb2), 板重启回全幅直接连入再经 modeSel 切小)
 async function sessionConnect(opts) {
   if (session.busy) throw Error('connect operation in progress');
   session.busy = true;
@@ -137,7 +126,6 @@ async function sessionConnect(opts) {
     session.subdev = (session.media.cif && session.media.cif.sensorNode) || '/dev/v4l-subdev2';
     session.vcmNode = (session.media.vcm && session.media.vcm.node) || null;
     vcmHold(true);
-    await preflight();
     const devs = await enumVideoDevs(conn);
     session.fmt = await probeFormats(conn, devs, { w: W, h: H });
     if (!session.fmt) throw Error('no rkcif bayer RAW format found on board');
@@ -169,6 +157,7 @@ async function sessionConnect(opts) {
       + ` | grep -o 'default=[0-9]*' | cut -d= -f2); `
       + `[ -n "$D" ] && [ "$(v4l2-ctl -d ${session.subdev} --get-ctrl=vertical_blanking 2>/dev/null | grep -o '[0-9]*$')" != "$D" ] `
       + `&& v4l2-ctl -d ${session.subdev} -c vertical_blanking=$D 2>/dev/null; true`, 15000);
+    ensureModes().catch(() => {});   // 模式表预热: 流起动前的静默窗口探测(空闲 ~0.1s), 免首调 /api/modes 撞流起动拥塞
     startStream();
     const info = await boardInfoOnce(conn);
     return { host: session.host, fmt: fmtLine(),
@@ -218,6 +207,7 @@ async function route(req, res) {
   if (u.pathname === '/api/status') {
     return json(res, { ...session.hub.status(), ...session.state,
                        host: session.host, connected: !!session.conn,
+                       mode: session.modeSize,          // 当前档(前端 modeSel 回显/对齐)
                        fmtline: fmtLine() });
   }
 

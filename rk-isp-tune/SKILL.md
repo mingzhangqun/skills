@@ -32,13 +32,14 @@ node server.js                             # 浏览器 http://localhost:8092(面
 - **raw-only**（2026-10-13 裁剪）：连接即停 3A，预览 = host ←ssh2← 板
   `v4l2-ctl --stream-to=-`（rkcif RG10U 非紧凑）→ half-res RGB → sharp JPEG → MJPEG，
   板上零依赖。isp 阶段（NV12 + aiq 调参通道）整体退役，git 历史捡回。
-- 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ Focus（VCM）/
+- 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ 分辨率切换
+  （modeSel 下拉，`/api/modes` 设备枚举档全可选）/ Focus（VCM）/
   快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。
 - **sensor 直控** = 唯一本板安全可用的实时调参：滑块直写 subdev（白名单+读回校验，
   grabbed 控件自动进流暂停窗口重写）。**不碰 uapi AE**。
-- preflight 全员强制（超 `--size` 档拒拉流；抬 `--size` 重启后可连入切档）。
-- sensor 档位切换：`/api/mode`（API 入口；超 `--size` 上限的档位重连时被 preflight 拒，
-  抬 `--size` 重启后可用）。
+- sensor 档位切换：`/api/mode`（modeSel 下拉/API 双入口；全断重连切档）。
+  超档拦截已退役（2026-10-14）：档位真值=设备枚举/回读，全幅 raw 停 3A 已板测安全，
+  板重启回全幅直接连入再切小即可。
 
 ## 2. uapi 实时调参（已退役，协议知识保留）
 

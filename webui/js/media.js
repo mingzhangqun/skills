@@ -75,10 +75,12 @@ async function probeFormats(conn, devs, size) {
 }
 
 // sensor 模式表: framesizes 枚举去重, 只取离散档(S_CLIENT_CAP 失败但数据可用; fps 不探)
+// 同尺寸多模式(1080p 普通 66 + HDR 31)去重留首个——与 media-ctl set 按尺寸命中的首档一致
 async function probeModes(conn, media) {
   const subdev = media?.cif?.sensorNode || '/dev/v4l-subdev2';
   const fsz = await execOnce(conn,
-    `v4l2-ctl -d ${subdev} --list-subdev-framesizes=pad=0,code=0x300f 2>&1 | grep 'Size Range'`);
+    `v4l2-ctl -d ${subdev} --list-subdev-framesizes=pad=0,code=0x300f 2>&1 | grep 'Size Range'`,
+    15000);   // 空闲 ~0.1s, 但撞流起动拥塞窗口时小回包被大帧挤压, execOnce 5s 默认会误杀
   const seen = new Map();
   for (const ln of fsz.split('\n')) {
     const m = ln.match(/Size Range:\s*(\d+)x(\d+)\s*-\s*(\d+)x(\d+)/);
