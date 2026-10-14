@@ -101,8 +101,8 @@
     <h2>Preview</h2>
     <div class="row">
       <div id="fmtRadios">
-        <label class="radio"><input type="radio" name="fmt" checked> Sensor</label>
-        <label class="radio" title="ISP phase retired (raw-only trim, 2026-10-13) — coming back"><input type="radio" name="fmt" disabled> ISP</label>
+        <label class="radio" title="rkcif bayer RAW direct decode (video0)"><input type="radio" name="fmt" value="raw" checked onchange="sourceChanged()"> Sensor</label>
+        <label class="radio" title="rkisp mainpath NV12 (video11) — minimal-intervention pull, 3A untouched (adaptive when rkaiq runs)"><input type="radio" name="fmt" value="isp" onchange="sourceChanged()"> ISP</label>
       </div>
       <button id="btnSnap" onclick="snapshot()" disabled>📷 Snapshot</button>
     </div>
@@ -114,7 +114,7 @@
       <label class="chk"><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ Mirror</label>
       <label class="chk"><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ Flip</label>
     </div>
-    <div class="note">Mirror/Flip: display only.</div>
+    <div class="note">Mirror/Flip: display only. Sensor/Focus panels: Sensor source only.</div>
   </div>
   <div id="tunebox">
     <div id="sensorbox" style="display:none">
@@ -274,6 +274,22 @@ function modeChanged() {
                  else if (r.note) clog(r.note); })             // "already current mode" 无 slog, 本地补
     .catch(e => clog(`Mode switch failed: ${e}`, 'err'))
     .finally(() => { modeBusy = false; refresh(); });
+}
+
+// ---- 预览源 radio(Sensor=rkcif 直解 / ISP=mainpath NV12): POST /api/source 原地换流 ----
+let srcBusy = false;                                   // 切换在途: 不回弹 radio(refresh 对齐跳过)
+function sourceChanged() {
+  const rd = document.querySelector('input[name=fmt]:checked');
+  if (!rd || srcBusy) return;
+  srcBusy = true;
+  clog(`Preview source → ${rd.value}…`);
+  fetch('/api/source', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                         body: JSON.stringify({ source: rd.value }) })
+    .then(r => r.json())
+    .then(r => { if (!r.ok && r.error) clog(r.error, 'err');   // 成功由服务端 slog 进 log
+                 else if (r.note) clog(r.note); })             // "already ..." 无 slog, 本地补
+    .catch(e => clog(`Source switch failed: ${e}`, 'err'))
+    .finally(() => { srcBusy = false; refresh(); });
 }
 
 // ---- sensor 直控面板: /api/subdev-ctrls 动态枚举 → 滑块; 写经 /api/subdev-set(白名单+读回校验) ----
@@ -472,6 +488,10 @@ async function refresh() {
     if (!modeBusy && curMode && msel.value !== curMode && [...msel.options].some(o => o.value === curMode))
       msel.value = curMode;                          // 每拍幂等对齐(curl/多标签页切档也同步; 切换在途不回弹)
     msel.disabled = modeBusy;                        // 未连接整个框隐藏, 这里只管切换锁
+    if (!srcBusy && s.source) {                      // 源 radio 幂等对齐(多标签页/服务端回滚也同步; 切换在途不回弹)
+      const rd = document.querySelector(`input[name=fmt][value="${s.source}"]`);
+      if (rd && !rd.checked) rd.checked = true;
+    }
     if (!fb.dataset.modes) { fb.dataset.modes = '1'; loadModes(); }   // 每会话枚举一次
     di.style.display = 'block';
     di.innerHTML = `<div class="t">${s.hostname || '--'}</div>`
@@ -487,9 +507,10 @@ async function refresh() {
       $('modeSel').innerHTML = '';
     }
   }
-  const tb = $('tunebox');                    // raw-only: 连接即 sensor/focus 面板
+  const tb = $('tunebox');                    // sensor/focus 直控面板: 仅 raw 源显示(ISP 源=看 ISP 成像, 直控归 raw 工作台)
   const sb = $('sensorbox'), fcb = $('focusbox');
-  if (s.connected) {
+  const ctl = s.connected && s.source !== 'isp';
+  if (ctl) {
     if (tb.style.display !== 'block') tb.style.display = 'block';
     sb.style.display = 'block';               // 每拍直写(幂等), 断开复位到加载基线
     fcb.style.display = fcb.dataset.has ? 'block' : 'none';   // VCM 框(有才显示)
@@ -515,7 +536,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1015 (all-EN display, note cleanup)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1016g (isp: minimal pull, 3A untouched, source persists)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

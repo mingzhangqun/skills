@@ -2,7 +2,8 @@
 // media.js — 板端探测层(无状态, 显式传参): server.js 持会话与策略, 这里只"给连接问板子要事实"
 //   ① 发现: enumVideoDevs / probeMedia / cifMedia / sensorEntityOf
 //   ② 格式: probeFormats / probeModes / ensureUnpacked / probeBpl
-//   ③ 控制: enumSubdevCtrls / 3A 生命周期(stop3A / restart3AIfActive)
+//   ③ 控制: enumSubdevCtrls(3A server 全程不动——2026-10-14 demo 实锤: rkaiq 活着+最小干预
+//      拉 video11 = 自适应画质可用; 任何 stop/start/重启 webui 侧 3A 操作都可能毒化管线态)
 const { execOnce, sleep } = require('./util');
 
 // ============================================================================
@@ -74,6 +75,15 @@ async function probeFormats(conn, devs, size) {
   return { id: `${fourcc}U`, dev: s.nodes[0], w: size.w, h: size.h };
 }
 
+// ISP 预览通路: rkisp mainpath 首节点 + NV12(2026-10-14 板测有效, 推翻旧"全零"论);
+// 尺寸不在此定(=sensor 档位回读), 只发现节点/格式
+async function probeIspFmt(conn, devs) {
+  const s = devs.find(x => /rkisp_mainpath/.test(x.name) && x.nodes.length);
+  if (!s) return null;
+  const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
+  return /'NV12'/.test(fmts) ? { id: 'NV12', dev: s.nodes[0], w: 0, h: 0 } : null;
+}
+
 // sensor 模式表: framesizes 枚举去重, 只取离散档(S_CLIENT_CAP 失败但数据可用; fps 不探)
 // 同尺寸多模式(1080p 普通 66 + HDR 31)去重留首个——与 media-ctl set 按尺寸命中的首档一致
 async function probeModes(conn, media) {
@@ -98,15 +108,19 @@ async function ensureUnpacked(conn) {
     + '[ -n "$P" ] && echo 0 0 0 0 > $P || true');
 }
 
-// 协商后读回 {宽, BpL} 核验; 宽不符重试一次(防僵尸占用留陈旧格式)
-async function probeBpl(conn, dev, w, h, fourcc) {
+// 协商后读回 {宽,高,BpL,SizeImage} 核验; 宽不符重试一次(防僵尸占用留陈旧格式)。
+// h/sz 为 ISP 源(NV12)消费: sizeimage=帧长, 布局核验在 server 侧做。
+// sel=false 跳过 set-selection(NV12 最小干预; raw 仍需全幅 crop 复位)
+async function probeBpl(conn, dev, w, h, fourcc, sel = true) {
   const neg = () => execOnce(conn,
     `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} >/dev/null 2>&1`
-    + `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1`
-    + `; v4l2-ctl -d ${dev} --get-fmt-video 2>/dev/null | grep -E "Width/Height|Bytes per Line"`, 15000);
+    + (sel ? `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1` : '')
+    + `; v4l2-ctl -d ${dev} --get-fmt-video 2>/dev/null | grep -E "Width/Height|Bytes per Line|Size Image"`, 15000);
   const parse = s => ({
     w: +(s.match(/Width\/Height\s*:\s*(\d+)\//) || [])[1] || 0,
+    h: +(s.match(/Width\/Height\s*:\s*\d+\/(\d+)/) || [])[1] || 0,
     bpl: +(s.match(/Bytes per Line\s*:\s*(\d+)/) || [])[1] || 0,
+    sz: +(s.match(/Size Image\s*:\s*(\d+)/) || [])[1] || 0,
   });
   let r = parse(await neg());
   if (r.w !== w) { await sleep(2500); r = parse(await neg()); }
@@ -140,21 +154,11 @@ async function enumSubdevCtrls(conn, dev) {
   return ctrls;
 }
 
-// --- 3A 生命周期: rkaiq_3A 启停唯一入口(服务名/init.d 回退/站稳时间单一事实源) ---
-const AEC_SVC = 'rkaiq_3A';
-// systemctl 优先, init.d 回退(非 systemd 板); 失败不算错(raw-only 下 3A 本就可能已停)
-const svc3A = v => `systemctl ${v} ${AEC_SVC} 2>/dev/null || /etc/init.d/S40${AEC_SVC} ${v}`;
+// --- 3A: webui 零操作(见文件头③注) ---
 
-// 停 3A(raw-only 前置: 3A 持 sensor subdev, 直控前必须放手)
-async function stop3A(conn) {
-  await execOnce(conn, `${svc3A('stop')} 2>/dev/null; true`, 30000);
-}
-// 重启 3A 并等站稳, 仅在跑时(已停不拉起——模式切换尊重当前状态)
-async function restart3AIfActive(conn) {
-  await execOnce(conn,
-    `systemctl is-active ${AEC_SVC} >/dev/null 2>&1 && { ${svc3A('restart')}; sleep 3; } || echo 3a-inactive`, 60000);
-}
+// 停 3A 已退役(2026-10-14 demo 对照定论): 同一 boot 上 webui 的"停 3A+复位+流循环"全灭,
+// 而"3A 原样不动+仅 set-fmt video11+单次拉流"出图——webui 对 rkaiq 零操作。
 
 module.exports = { enumVideoDevs, probeMedia, cifMedia, sensorEntityOf,
-                   probeFormats, probeModes, ensureUnpacked, probeBpl,
-                   enumSubdevCtrls, stop3A, restart3AIfActive };
+                   probeFormats, probeIspFmt, probeModes, ensureUnpacked, probeBpl,
+                   enumSubdevCtrls };
