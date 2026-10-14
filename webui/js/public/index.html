@@ -114,7 +114,7 @@
       <label class="chk"><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ Mirror</label>
       <label class="chk"><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ Flip</label>
     </div>
-    <div class="note">Mirror/Flip: display only. Sensor/Focus panels: Sensor source only.</div>
+    <div class="note">Mirror/Flip: display only. Sensor modes &amp; controls: Sensor source. ISP: output 1/8–1/1.</div>
   </div>
   <div id="tunebox">
     <div id="sensorbox" style="display:none">
@@ -231,8 +231,10 @@ async function toggleConn() {
 
 // ---- 分辨率(模式)下拉: /api/modes 填充(设备枚举档全可选), 切换 POST /api/mode(全断重连 ~10s);
 //      localStorage 按主机缓存档位表: 连接沿即时回填, 在线拉取后校正(首调探测可能撞流起动拥塞窗口, 缓存兜底) ----
-let curMode = null, modeBusy = false, curHost = null;  // curMode=服务端当前档(refresh 每拍同步), modeBusy=切换在途锁下拉
+let curMode = null, modeBusy = false, curHost = null, modeOpts = [], curSource = 'raw';  // modeOpts=raw 档位清单; curSource=modeChanged 分发键
 function fillModeSel(modes) {                          // 选项填充(缓存/在线两路共用)
+  modeOpts = modes.map(m => m.size);                   // 记录清单供 refresh 双语义重建用
+  if (curSource === 'isp') return;                     // isp 源下拉=输出梯子(refresh 管), 这里只记录清单
   const sel = $('modeSel');
   sel.innerHTML = '';
   for (const m of modes) {
@@ -265,6 +267,18 @@ async function loadModes() {
 function modeChanged() {
   const sel = $('modeSel'), size = sel.value;
   if (!size) return;
+  if (curSource === 'isp') {                          // ISP 输出分辨率梯子: 原地换流, 不重建会话(~2s)
+    modeBusy = true; sel.disabled = true;
+    clog(`ISP size → ${size}…`);
+    fetch('/api/ispsize', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ size }) })
+      .then(r => r.json())
+      .then(r => { if (!r.ok && r.error) clog(r.error, 'err');
+                   else if (r.note) clog(r.note); })
+      .catch(e => clog(`ISP size failed: ${e}`, 'err'))
+      .finally(() => { modeBusy = false; refresh(); });
+    return;
+  }
   modeBusy = true; sel.disabled = true;               // 全断重连期间锁定(refresh 沿接管解锁)
   clog(`Mode → ${size}… (full reconnect, ~10s)`);
   fetch('/api/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -483,11 +497,19 @@ async function refresh() {
     $('fmtcur').textContent = s.fmtline || '--';
     $('btnSnap').disabled = false;
     curMode = s.mode || null;                        // 当前档: 先记下供 loadModes 填充后回显
+    curSource = s.source || 'raw';                   // modeChanged 按源分发(isp=梯子/raw=sensor 档)
     curHost = s.host;                                // 档位缓存键(板各异)
     const msel = $('modeSel');
-    if (!modeBusy && curMode && msel.value !== curMode && [...msel.options].some(o => o.value === curMode))
-      msel.value = curMode;                          // 每拍幂等对齐(curl/多标签页切档也同步; 切换在途不回弹)
-    msel.disabled = modeBusy;                        // 未连接整个框隐藏, 这里只管切换锁
+    const want = curSource === 'isp' ? (s.ispopts || []) : modeOpts;   // 下拉双语义: isp=输出分辨率梯子
+    const have = [...msel.options].map(o => o.value);
+    if (want.length && have.join() !== want.join()) {   // 内容变了才重建(换源沿/首填)
+      msel.innerHTML = '';
+      for (const v of want) msel.appendChild(Object.assign(document.createElement('option'), { value: v, textContent: v }));
+    }
+    const curSel = curSource === 'isp' ? (s.ispsize || curMode) : curMode;
+    if (!modeBusy && curSel && msel.value !== curSel && [...msel.options].some(o => o.value === curSel))
+      msel.value = curSel;                           // 每拍幂等对齐(curl/多标签页切换也同步; 在途不回弹)
+    msel.disabled = modeBusy || (curSource === 'isp' && !want.length);   // 未连接整个框隐藏, 这里只管切换锁
     if (!srcBusy && s.source) {                      // 源 radio 幂等对齐(多标签页/服务端回滚也同步; 切换在途不回弹)
       const rd = document.querySelector(`input[name=fmt][value="${s.source}"]`);
       if (rd && !rd.checked) rd.checked = true;
@@ -541,7 +563,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1016h (log auto-heal on server restart; quieter connect)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1016j (ISP source: output size ladder 1/8-1/1)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

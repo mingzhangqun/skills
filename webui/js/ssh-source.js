@@ -24,11 +24,9 @@ class SshRawSource {
   _closeChan() { if (this._chan) { try { this._chan.destroy(); } catch {} this._chan = null; } }
 
   async *frames(log = () => {}) {
-    let zeroRuns = 0;                            // 连续 0 帧会话数(引擎级故障计数)
     while (!this.stopped) {
       while (this.paused && !this.stopped) { await sleep(300); this._closeChan(); }
       if (this.stopped) return;
-      const before = this.frameCount;
       try {
         yield* this._session(log);
       } catch (e) { log(`[src] ${e.message}`); }
@@ -36,12 +34,6 @@ class SshRawSource {
       // 死流重连必须留痕(2026-10-13 实证: fps=0 时 fuser 空 log 空, 全靠板上手测);
       // pause 窗口是主动停流不记。
       if (!this.paused) log(`[src] stream ended (${this.frameCount} frames so far), retry in ${this._backoff}s`);
-      if (this.frameCount === before && !this.paused) {
-        if (++zeroRuns >= 3) {                   // 起停循环搅动 rkaiq=panic 红线(史#5), 三振停手
-          log(`[src] 3 consecutive 0-frame sessions — giving up (engine-level failure; reconnect or reboot board)`);
-          return;
-        }
-      } else zeroRuns = 0;
       await sleep(this._backoff * 1000);            // 首退避 1.5s: 给板上 v4l2-ctl 自然退出
       this._backoff = Math.min(this._backoff * 2, 10);
     }

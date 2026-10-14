@@ -118,8 +118,10 @@ async function probeBpl(conn, dev, w, h, fourcc, sel = true) {
     bpl: +(s.match(/Bytes per Line\s*:\s*(\d+)/) || [])[1] || 0,
     sz: +(s.match(/Size Image\s*:\s*(\d+)/) || [])[1] || 0,
   });
+  // 重试条件含 BpL 一致性: 换档后偶发"半应用格式态"(宽已新/stride 仍旧), 只查宽度会漏
+  const expBpl = fourcc === 'NV12' ? w : w * 2;
   let r = parse(await neg());
-  if (r.w !== w) { await sleep(2500); r = parse(await neg()); }
+  if (r.w !== w || r.bpl !== expBpl) { await sleep(2500); r = parse(await neg()); }
   return r;
 }
 

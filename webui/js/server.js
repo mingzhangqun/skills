@@ -52,15 +52,21 @@ const session = { conn: null, src: null, hub: new Hub(),
                   state: { time: '--:--:--', cpu: '--', ram: '--', net: '--' },
                   host: null, fmt: null, subdev: '/dev/v4l-subdev2', busy: false,
                   source: 'raw',                  // 预览源('raw'=video0 直解 / 'isp'=mainpath NV12), 跨断连保留
+                  ispSize: null,                  // ISP 输出分辨率(null=档位全幅); ISP 缩放出流, 不动 sensor
                   decW: 0, decH: 0,               // 解码输出尺寸(raw=半分辨率, isp=全分辨率; snapshot 标注)
                   modes: [], sensorEntity: null,
                   modeSize: null, media: null, vcmNode: null };
 
 // 预览源跨 server 重启持久化(/tmp): 重启后首连直连所选源, 免 raw 首连搅动管线
 const SRC_FILE = '/tmp/rkcam-console-source';
-try { const v = fs.readFileSync(SRC_FILE, 'utf8').trim();
-      if (v === 'isp' || v === 'raw') session.source = v; } catch {}
-const saveSource = () => { try { fs.writeFileSync(SRC_FILE, session.source); } catch {} };
+try { const v = JSON.parse(fs.readFileSync(SRC_FILE, 'utf8'));
+      if (v) { if (v.source === 'isp' || v.source === 'raw') session.source = v.source;
+               if (/^\d+x\d+$/.test(v.ispSize || '')) session.ispSize = v.ispSize; } } catch {
+  try { const v = fs.readFileSync(SRC_FILE, 'utf8').trim();      // 旧版纯文本兼容
+        if (v === 'isp' || v === 'raw') session.source = v; } catch {} }
+const saveSource = () => { try {
+  fs.writeFileSync(SRC_FILE, JSON.stringify({ source: session.source, ispSize: session.ispSize }));
+} catch {} };
 
 // 状态栏格式行
 const fmtLine = () => session.fmt
@@ -142,6 +148,10 @@ async function setupStreamFmt(conn) {
   const msz = (session.modeSize || '').match(/(\d+)x(\d+)/);
   if (msz) { f.w = +msz[1]; f.h = +msz[2]; }        // 档位回读真值优先; 缺省 --size 兜底
   else if (!f.w) { f.w = W; f.h = H; }
+  if (isp) {                                       // ISP 输出分辨率档: mainpath 缩放出流, sensor 不动
+    const isz = (session.ispSize || '').match(/(\d+)x(\d+)/);
+    if (isz) { f.w = +isz[1]; f.h = +isz[2]; }
+  }
   if (!isp) await ensureUnpacked(conn);             // compact_test 只作用于 rkcif raw 通路
   const pr = await probeBpl(conn, f.dev, f.w, f.h, f.id.replace(/U$/, ''), !isp);  // NV12 免 selection
   if (pr.w !== f.w) {
@@ -169,6 +179,19 @@ async function setupStreamFmt(conn) {
 
 // 3A 零操作: webui 对 rkaiq 不做任何 stop/start——任何 3A 侧操作都可能搅坏管线态(2026-10-14 板测)
 
+// ISP 输出分辨率梯子: 当前档位的 1/8 1/4 1/2 1(最小 32, 奇数+1 保 NV12 偶对齐; 去重保序)
+const ispSizeOptions = () => {
+  const m = (session.modeSize || '').match(/(\d+)x(\d+)/);
+  if (!m) return [];
+  const [w, h] = [+m[1], +m[2]], seen = new Set(), out = [];
+  for (const d of [8, 4, 2, 1]) {
+    const sw = Math.max(32, Math.round(w / d)), sh = Math.max(32, Math.round(h / d));
+    const size = `${sw + (sw & 1)}x${sh + (sh & 1)}`;
+    if (!seen.has(size)) { seen.add(size); out.push(size); }
+  }
+  return out;
+};
+
 // 连接: 图发现 → 格式协商 → 拉流 (尺寸以 sensor 档位回读为准; 板重启回全幅直接连入再切小)
 async function sessionConnect(opts) {
   if (session.busy) throw Error('connect operation in progress');
@@ -192,6 +215,10 @@ async function sessionConnect(opts) {
       const cur = await execOnce(conn,
         `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${session.sensorEntity}":0[fmt]' 2>/dev/null`);
       session.modeSize = (cur.match(/(\d+x\d+)/) || [])[1] || `${W}x${H}`;
+    }
+    if (session.source === 'isp') {                 // ISP 输出默认最小档: 高帧率低带宽(全幅 DMA 瓶颈 2.9fps→1/8 14fps);
+      const opts = ispSizeOptions();                // 持久值不在当前梯子(换档后)也回落最小
+      if (!opts.includes(session.ispSize)) { session.ispSize = opts[0] || null; saveSource(); }
     }
     await setupStreamFmt(conn);
     boardInfoPoll(conn, session.state, 1, () => session.conn === conn).catch(() => {});
@@ -257,6 +284,8 @@ async function route(req, res) {
                        host: session.host,
                        connected: !!session.conn && !session.busy,  // busy=连接序列进行中: conn 早已就位但会话未建成, 早报 true 会让前端连接沿提前触发
                        mode: session.modeSize,          // 当前档(前端 modeSel 回显/对齐)
+                       ispsize: session.ispSize || session.modeSize,   // ISP 输出分辨率(梯子当前值)
+                       ispopts: ispSizeOptions(),       // ISP 输出分辨率梯子(1/8..1)
                        source: session.source,          // 预览源(前端 radio 回显/对齐)
                        fmtline: fmtLine() });
   }
@@ -291,6 +320,9 @@ async function route(req, res) {
 
   // ---- 预览源切换(raw=rkcif 直解 / isp=mainpath NV12): 原地换流, 不重建会话 ----
   if (u.pathname === '/api/source' && req.method === 'POST') return apiSource(req, res);
+
+  // ---- ISP 输出分辨率梯子(1/8..1, 缩放出流不动 sensor): 原地换流 ----
+  if (u.pathname === '/api/ispsize' && req.method === 'POST') return apiIspSize(req, res);
 
   // ---- subdev 直控 ----
   if (u.pathname === '/api/subdev-ctrls') {
@@ -344,6 +376,9 @@ async function apiMode(req, res) {
   const m = session.modes.find(x => x.size === req2.size);
   if (!m) return json(res, { error: `unknown mode ${req2.size}` }, 400);
   if (m.size === session.modeSize) return json(res, { ok: true, note: 'already current mode' });
+  if (session.source === 'isp')                     // rkaiq 引擎只按 boot 档准备一次: 非_boot 档 ISP 流 0 帧
+    return json(res, { error: 'mode switch requires Sensor source (ISP preview locks to boot-mode resolution;'
+                           + ' switch Sensor to change mode, ISP recovers when switched back to boot mode)' }, 409);
   const opts = session.connectOpts;
   const entity = session.sensorEntity;
   const cifDev = cifMedia(session.media);
@@ -399,6 +434,40 @@ async function apiSource(req, res) {
       await setupStreamFmt(session.conn);
       startStream();
     } catch (e2) { slog(`[source] rollback to ${prev} failed too: ${e2.message}`, 'err'); }
+    return json(res, { ok: false, error: e.message }, 502);
+  }
+}
+
+// ISP 输出分辨率切换: sensor 不动(boot 档), mainpath 缩放器换尺寸原地换流(不重建会话)
+async function apiIspSize(req, res) {
+  if (!session.conn || session.busy)
+    return json(res, { error: session.busy ? 'connecting' : 'not connected' }, 503);
+  if (session.source !== 'isp')
+    return json(res, { error: 'isp size applies to ISP source (radio) only' }, 409);
+  let req2;
+  try { req2 = JSON.parse((await readBody(req)) || '{}'); }
+  catch (e) { throw Object.assign(e, { httpCode: 400 }); }
+  const opts = ispSizeOptions();
+  if (!opts.includes(req2.size))
+    return json(res, { error: `size must be one of: ${opts.join(', ')}` }, 400);
+  if (req2.size === session.ispSize)
+    return json(res, { ok: true, note: 'already current size' });
+  const prev = session.ispSize;
+  session.ispSize = req2.size;
+  if (session.src) { session.src.stop(); session.src = null; }
+  session.hub = new Hub();
+  try {
+    await sleep(600);                             // 旧 v4l2-ctl 退出留余裕
+    await setupStreamFmt(session.conn);
+    startStream();
+    saveSource();
+    slog(`[ispsize] ISP output → ${session.fmt.w}x${session.fmt.h}`, 'ok');
+    return json(res, { ok: true, size: `${session.fmt.w}x${session.fmt.h}`, fmtline: fmtLine() });
+  } catch (e) {                                   // 失败回滚旧尺寸
+    slog(`[ispsize] switch to ${req2.size} failed: ${e.message}, rolling back`, 'err');
+    session.ispSize = prev;
+    try { await setupStreamFmt(session.conn); startStream(); }
+    catch (e2) { slog(`[ispsize] rollback failed: ${e2.message}`, 'err'); }
     return json(res, { ok: false, error: e.message }, 502);
   }
 }
