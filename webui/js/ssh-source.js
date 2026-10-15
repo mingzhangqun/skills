@@ -31,7 +31,7 @@ class SshRawSource {
         yield* this._session(log);
       } catch (e) { log(`[src] ${e.message}`); }
       if (this.stopped) return;
-      // 死流重连必须留痕(2026-10-13 实证: fps=0 时 fuser 空 log 空, 全靠板上手测);
+      // 死流重连必须留痕(fps=0 时 fuser 空 log 空);
       // pause 窗口是主动停流不记。
       if (!this.paused) log(`[src] stream ended (${this.frameCount} frames so far), retry in ${this._backoff}s`);
       await sleep(this._backoff * 1000);            // 首退避 1.5s: 给板上 v4l2-ctl 自然退出
@@ -70,7 +70,7 @@ class SshRawSource {
 }
 
 // ssh2 channel 工厂: 板上 v4l2-ctl 裸流(连接复用, 设置命令 stdout 全静默防污染)。
-// raw 显式 set-selection 全幅(残留小 crop + 大 set-fmt = 矛盾态, 2026-10-13);
+// raw 显式 set-selection 全幅(残留小 crop + 大 set-fmt = 矛盾态);
 // NV12 免 selection(最小干预)。
 function ssh2Channel(conn, dev, w, h, fmt) {
   const isp = fmt === 'NV12';

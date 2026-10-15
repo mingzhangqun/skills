@@ -229,8 +229,8 @@ async function toggleConn() {
   btn.disabled = false; refresh();
 }
 
-// ---- 分辨率(模式)下拉: /api/modes 填充(设备枚举档全可选), 切换 POST /api/mode(原地换流 ~2s);
-//      localStorage 按主机缓存档位表: 连接沿即时回填, 在线拉取后校正(首调探测可能撞流起动拥塞窗口, 缓存兜底) ----
+// ---- 分辨率下拉(双语义): raw=sensor 档(/api/modes, 原地换档) / isp=输出梯子(/api/ispsize, 缩放出流);
+//      选中值不缓存——每拍以 /api/status 回显对齐(服务端唯一真值) ----
 let curMode = null, modeBusy = false, curHost = null, modeOpts = [], curSource = 'raw';  // modeOpts=raw 档位清单; curSource=modeChanged 分发键
 function fillModeSel(modes) {                          // 选项填充(缓存/在线两路共用)
   modeOpts = modes.map(m => m.size);                   // 记录清单供 refresh 双语义重建用
@@ -247,21 +247,12 @@ function fillModeSel(modes) {                          // 选项填充(缓存/�
       { textContent: 'no discrete modes', disabled: true }));
   if (curMode && [...sel.options].some(o => o.value === curMode)) sel.value = curMode;
 }
-async function loadModes() {
-  const sel = $('modeSel');
-  const host = curHost;                                // 快照: 断开沿置 null 后, 迟到的回包不再回填
-  const cached = (() => { try { return JSON.parse(localStorage.getItem('rkModes') || '{}')[host]; } catch { return null; } })();
-  if (cached && cached.length && ![...sel.options].some(o => o.value))   // 即时回填(空表才填, 免盖在线数据)
-    fillModeSel(cached);
+async function loadModes() {                    // 档位表: /api/modes 直取(server 连接序列已在流前静默窗探好, 内存直出)
+  const host = curHost;                         // 快照: 断开沿置 null 后, 迟到的回包不再回填
   try {
     const r = await (await fetch('/api/modes')).json();
     if (!Array.isArray(r.modes)) { delete $('fmtbox').dataset.modes; return; }   // 探测失败/竞态: 下拍重试
     if (host === curHost) { fillModeSel(r.modes); clog(`modes: ${r.modes.length} ✓`); }   // 自证: 连接沿必现此行
-    try {                                              // 回写缓存(按主机, 板各异)
-      const all = JSON.parse(localStorage.getItem('rkModes') || '{}');
-      all[host] = r.modes;
-      localStorage.setItem('rkModes', JSON.stringify(all));
-    } catch {}
   } catch {}
 }
 function modeChanged() {
@@ -555,7 +546,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1016k (mode switch: in-place rekey, no reconnect)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1016l (modes: API direct, no localStorage)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

@@ -21,7 +21,7 @@ function rg10uHalf(srcBuf, w, h, stride, out) {
 
 // NV12 全分辨率(BT.601 limited-range, 连续单 plane): Y 平面 stride×h + UV 交错平面紧随(行距同 stride)。
 // 4:2:0 索引: 像素 x 取色度样本 x>>1(字节对 (x>>1)<<1); 数据实为 limited(Y16-235),
-// 节点 Full Range 上报不实(ffmpeg 对拍定论, 2026-10-14)
+// 节点 Full Range 上报不实(ffmpeg 对拍定论)
 function nv12ToRgb(srcBuf, w, h, stride, out) {
   const uvOff = stride * h;
   let p = 0;

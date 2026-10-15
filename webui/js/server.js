@@ -175,7 +175,7 @@ async function setupStreamFmt(conn) {
   session.fmt = f;
 }
 
-// 3A 零操作: webui 对 rkaiq 不做任何 stop/start——任何 3A 侧操作都可能搅坏管线态(2026-10-14 板测)
+// 3A 零操作: webui 对 rkaiq 不做任何 stop/start——任何 3A 侧操作都可能搅坏管线态
 
 // ISP 输出分辨率梯子: 基准=模式表最大档(=boot 默认档=rkaiq 引擎准备档, 与当前 sensor 档无关)
 // 的 1/8 1/4 1/2 1(最小 32, 奇数+1 保 NV12 偶对齐; 去重保序)
@@ -431,7 +431,7 @@ async function apiMode(req, res) {
   const prev = session.modeSize;
   let applied = false;                       // sensor 已落新档?(回滚判定)
   try {
-    await rekeyStream(1200, async () => {    // 流停余裕: 换源 600ms 板测定型, 换档写寄存器加宽一档
+    await rekeyStream(1200, async () => {    // 流停余裕: 换源 600ms 定型, 换档写寄存器加宽一档
       await sensorSetMode(session.conn, m.size);
       applied = true;
       session.modeSize = m.size;             // 先于协商: setupStreamFmt 以档位回读定尺寸
