@@ -255,26 +255,25 @@ async function loadModes() {                    // 档位表: /api/modes 直取(
     if (host === curHost) { fillModeSel(r.modes); clog(`modes: ${r.modes.length} ✓`); }   // 自证: 连接沿必现此行
   } catch {}
 }
+// 换流请求公共链(mode/source/ispsize 三路共用): 锁控件 → POST → error/note 进 log
+//   → 解锁+refresh(成功路径由服务端 slog 进 log 窗)
+function rekeyUI(url, body, tag, lock, unlock) {
+  lock();
+  clog(tag);
+  post(url, body)
+    .then(r => { if (!r.ok && r.error) clog(r.error, 'err');
+                 else if (r.note) clog(r.note); })   // "already ..." 类无 slog, 本地补
+    .catch(e => clog(`${tag} failed: ${e}`, 'err'))
+    .finally(() => { unlock(); refresh(); });
+}
 function modeChanged() {
   const sel = $('modeSel'), size = sel.value;
   if (!size) return;
-  if (curSource === 'isp') {                          // ISP 输出分辨率梯子: 原地换流, 不重建会话(~2s)
-    modeBusy = true; sel.disabled = true;
-    clog(`ISP size → ${size}…`);
-    post('/api/ispsize', { size })
-      .then(r => { if (!r.ok && r.error) clog(r.error, 'err');
-                   else if (r.note) clog(r.note); })
-      .catch(e => clog(`ISP size failed: ${e}`, 'err'))
-      .finally(() => { modeBusy = false; refresh(); });
-    return;
-  }
-  modeBusy = true; sel.disabled = true;               // 换流在途锁定(finally 沿解锁)
-  clog(`Mode → ${size}… (in-place rekey)`);
-  post('/api/mode', { size })
-    .then(r => { if (!r.ok && r.error) clog(r.error, 'err');   // 成功/进度由服务端 slog 进 log
-                 else if (r.note) clog(r.note); })             // "already current mode" 无 slog, 本地补
-    .catch(e => clog(`Mode switch failed: ${e}`, 'err'))
-    .finally(() => { modeBusy = false; refresh(); });
+  const lock = () => { modeBusy = true; sel.disabled = true; };   // 换流在途锁下拉(finally 沿解锁)
+  const unlock = () => { modeBusy = false; };
+  if (curSource === 'isp')                          // ISP 输出梯子: 原地换流(~2s), sensor 不动
+    return rekeyUI('/api/ispsize', { size }, `ISP size → ${size}…`, lock, unlock);
+  rekeyUI('/api/mode', { size }, `Mode → ${size}… (in-place rekey)`, lock, unlock);
 }
 
 // ---- 预览源 radio(Sensor=rkcif 直解 / ISP=mainpath NV12): POST /api/source 原地换流 ----
@@ -282,13 +281,8 @@ let srcBusy = false;                                   // 切换在途: 不回�
 function sourceChanged() {
   const rd = document.querySelector('input[name=fmt]:checked');
   if (!rd || srcBusy) return;
-  srcBusy = true;
-  clog(`Preview source → ${rd.value}…`);
-  post('/api/source', { source: rd.value })
-    .then(r => { if (!r.ok && r.error) clog(r.error, 'err');   // 成功由服务端 slog 进 log
-                 else if (r.note) clog(r.note); })             // "already ..." 无 slog, 本地补
-    .catch(e => clog(`Source switch failed: ${e}`, 'err'))
-    .finally(() => { srcBusy = false; refresh(); });
+  rekeyUI('/api/source', { source: rd.value }, `Preview source → ${rd.value}…`,
+          () => { srcBusy = true; }, () => { srcBusy = false; });
 }
 
 // ---- sensor 直控面板: /api/subdev-ctrls 动态枚举 → 滑块; 写经 /api/subdev-set(白名单+读回校验) ----
@@ -481,7 +475,7 @@ async function refresh() {
     $('btnSnap').disabled = false;
     curMode = s.mode || null;                        // 当前档: 先记下供 loadModes 填充后回显
     curSource = s.source || 'raw';                   // modeChanged 按源分发(isp=梯子/raw=sensor 档)
-    curHost = s.host;                                // 档位缓存键(板各异)
+    curHost = s.host;                                // host 快照键(loadModes 迟到回包守卫)
     const msel = $('modeSel');
     const want = curSource === 'isp' ? (s.ispopts || []) : modeOpts;   // 下拉双语义: isp=输出分辨率梯子
     const have = [...msel.options].map(o => o.value);
@@ -507,7 +501,7 @@ async function refresh() {
     $('fmtcur').textContent = '--';
     $('btnSnap').disabled = true;
     di.style.display = 'none';
-    if (fb.dataset.modes) {                    // 断开沿: 清旧板选项(下个连接沿缓存即时回填)
+    if (fb.dataset.modes) {                    // 断开沿: 清旧板选项(下个连接沿重拉)
       delete fb.dataset.modes; curMode = null; curHost = null;
       $('modeSel').innerHTML = '';
     }

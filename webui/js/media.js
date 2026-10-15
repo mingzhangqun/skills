@@ -64,14 +64,14 @@ async function sensorEntityOf(conn, media) {
 // ② 格式: 通路/模式/布局
 // ============================================================================
 
-// 预览通路: rkcif 首节点 + 首个 bayer 10bit fourcc(单通路, 无则 null)
-async function probeFormats(conn, devs, size) {
+// 预览通路: rkcif 首节点 + 首个 bayer 10bit fourcc(单通路, 无则 null; 尺寸由档位回读定, 与 probeIspFmt 对称)
+async function probeFormats(conn, devs) {
   const s = devs.find(x => /rkcif/.test(x.name) && x.nodes.length);
   if (!s) return null;
   const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
   const fourcc = (fmts.match(/'((?:RG|BA|GB|BG)10)'/) || [])[1];
   if (!fourcc) return null;
-  return { id: `${fourcc}U`, dev: s.nodes[0], w: size.w, h: size.h };
+  return { id: `${fourcc}U`, dev: s.nodes[0], w: 0, h: 0 };
 }
 
 // ISP 通路: rkisp mainpath 首节点 + NV12(尺寸由档位回读定, 此处只发现节点/格式)

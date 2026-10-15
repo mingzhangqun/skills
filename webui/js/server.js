@@ -140,12 +140,12 @@ async function setupStreamFmt(conn) {
   const devs = session.devs || (session.devs = await enumVideoDevs(conn));   // 节点分组随会话缓存(驱动重载=重连)
   const isp = session.source === 'isp';
   const f = isp ? await probeIspFmt(conn, devs)
-                : await probeFormats(conn, devs, { w: W, h: H });
+                : await probeFormats(conn, devs);
   if (!f) throw Error(isp ? 'no rkisp mainpath NV12 output found on board'
                           : 'no rkcif bayer RAW format found on board');
   const msz = (session.modeSize || '').match(/(\d+)x(\d+)/);
   if (msz) { f.w = +msz[1]; f.h = +msz[2]; }        // 档位回读真值优先; 缺省 --size 兜底
-  else if (!f.w) { f.w = W; f.h = H; }
+  else { f.w = W; f.h = H; }
   if (isp) {                                       // ISP 输出分辨率档: mainpath 缩放出流, sensor 不动
     const isz = (session.ispSize || '').match(/(\d+)x(\d+)/);
     if (isz) { f.w = +isz[1]; f.h = +isz[2]; }
@@ -327,12 +327,12 @@ async function route(req, res) {
   // ---- 连接/断开 ----
   if (u.pathname === '/api/connect' && req.method === 'POST') {
     try {                                          // 失败日志带会话语境, 本地兜底(其余路由走入口兜底)
-      const r = await sessionConnect(JSON.parse((await readBody(req)) || '{}'));
+      const r = await sessionConnect(await readJson(req));
       slog(`[session] connected ${r.host} → ${r.fmt}`, 'ok');
       return json(res, { ok: true, ...r });
     } catch (e) {
       slog(`[session] connect failed: ${e.message}`, 'err');
-      return json(res, { ok: false, error: e.message }, 502);
+      return json(res, { ok: false, error: e.message }, e.httpCode || 502);
     }
   }
   if (u.pathname === '/api/disconnect' && req.method === 'POST') {
