@@ -1,6 +1,6 @@
 'use strict';
-// dist.js — 单文件构建: esbuild bundle(js/server.js + 6 模块) + index.html 内嵌 → dist/rkcam-console.js
-//   dev 态保持 8 模块不变; 本脚本是发布产物生成器, 不参与日常开发。
+// dist.js — 单文件构建: esbuild bundle(js/server.js + 5 模块) + index.html 内嵌 → dist/rkcam-console.js
+//   dev 态保持 js/ 6 个模块文件不变; 本脚本是发布产物生成器, 不参与日常开发。
 //   运行: node ../dist.js  (或 cd webui && node dist.js)
 //   产物依赖: npm i sharp ssh2 (原生二进制无法入包), node dist/rkcam-console.js 即跑。
 const fs = require('fs');

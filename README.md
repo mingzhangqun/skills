@@ -19,7 +19,7 @@ done
 
 ## host 依赖
 
-- node ≥18（web 控制台：`cd rk-isp-tune/scripts/webui/js && npm install`，依赖 ssh2/sharp）
+- node ≥18（web 控制台：`cd webui/js && npm install`，依赖 ssh2/sharp）
 - ssh 免密可达板卡（连接真身 = `~/.ssh/config` 别名，文档统一 `ssh <别名>`）
 
 ## 首次上手
@@ -27,5 +27,5 @@ done
 ```bash
 ssh <别名> 'uname -r; ls /dev/media*'                # 连通 + camera 栈在位
 ssh <别名> 'pgrep -af rkaiq_3A_server; ls /tmp/UNIX.domain*'   # 3A 状态
-cd rk-isp-tune/scripts/webui/js && node server.js    # web 预览+调参 http://localhost:8092
+cd webui/js && node server.js                     # web 双源预览+sensor 直控 http://localhost:8092
 ```

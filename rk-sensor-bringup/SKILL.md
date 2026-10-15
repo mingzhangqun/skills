@@ -74,14 +74,14 @@ ssh <别名> 'media-ctl -d /dev/media0 --links "sensor:0->csi2:0[1],..."; \
   v4l2-ctl -d /dev/videoX --stream-mmap=3 --stream-count=1 --stream-to=/tmp/cap.raw'
 ```
 帧中断计数应随抓取上涨；RAW 图有真实场景梯度 = sensor/MIPI/驱动全通。
-人眼确认（webui 控制台 raw 阶段即此链路）、停 3A 后全黑需先直写曝光、packed/stride 坑、
+人眼确认（webui 控制台 Sensor 源即此链路）、停 3A 后全黑需先直写曝光、packed/stride 坑、
 3A 开关时点总表 → **完整版在 `references/pipeline-debug.md` §2.5/§3**（本节只留骨架防跳步）。
 
 ### 阶段 8 — ISP 出图（3A server + NV12）
 sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 - 确认 `/etc/iqfiles/` 有匹配 sensor 的 IQ 文件（无则先拷一个近似型号的顶上，详见 rk-isp-tune skill）
 - `ssh <别名> '/etc/init.d/S40rkaiq_3A start'`（systemd 镜像：`systemctl start rkaiq_3A`）
-- 从 rkisp mainpath 节点抓 NV12，或直接用 **rk-isp-tune skill 的 web 控制台**实时看图（推荐——阶段 7~8 之间反复用它确认图像质量）
+- 从 rkisp mainpath 节点抓 NV12，或直接用 **webui 控制台**（仓库根独立产品，ISP 源）实时看图（推荐——阶段 7~8 之间反复用它确认图像质量）
 
 ## 2. 何时读哪个 reference
 

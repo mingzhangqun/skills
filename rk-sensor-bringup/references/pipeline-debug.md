@@ -98,7 +98,7 @@ media-ctl 手动使能全链 + v4l2-ctl 直抓。**成功 = 内核/DTS/供电/se
 
 **前置：停 3A server**（`S40rkaiq_3A` 开机自启，别默认它没跑）：
 `ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'`。
-它跑着会抢手动 link/subdev 格式配置（sensor 模式切换必须重启 3A 即是实证），新 sensor 无 IQ 文件时还可能半配置挂死 pipeline，dmesg 亦被其噪声刷屏（§6 清单全是它打的）。tool server 单向依赖 3A（domain socket），顺手一起停。
+它跑着会抢手动 link/subdev 格式配置（ISP 通路归它管——webui ISP 源下 sensor 换档被 409 拦截即此语义；rkcif 直采路径无此冲突），新 sensor 无 IQ 文件时还可能半配置挂死 pipeline，dmesg 亦被其噪声刷屏（§6 清单全是它打的）。tool server 单向依赖 3A（domain socket），顺手一起停。
 
 3A/tool server 全程开关时点（"何时该停、何时该起"总表）：
 
@@ -126,7 +126,7 @@ v4l2-ctl -d /dev/video0 --set-fmt-video=width=3840,height=2160,pixelformat=RG10
 # 4. 抓 1 帧
 v4l2-ctl -d /dev/video0 --stream-mmap=3 --stream-count=1 --stream-to=/tmp/cap.raw
 cat /proc/interrupts | grep rkcifhw'
-# 人眼确认: rk-isp-tune web 控制台连板(raw 阶段即此链路, 快照落 /tmp/rkcam_*.jpg)
+# 人眼确认: webui 控制台连板(Sensor 源即此链路, 快照落 host /tmp/rkcam_*.jpg)
 ```
 
 v4l2 直抓的 RAW10 是 MIPI packed（4 像素 5 字节）；rkcif 直采还有 **256 字节对齐 stride** 的坑

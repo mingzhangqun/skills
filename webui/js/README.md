@@ -9,13 +9,10 @@ server.js           HTTP 服务 + 会话(连接/切档/拉流/换源) + 安全�
 ssh-source.js       ssh2 拉流源(帧组装/死流看门狗/暂停窗口/退避)
 decode.js           RG10U 非紧凑 → half-res RGB；NV12 → 全分辨率 RGB
 media.js            板上探测(图发现/格式/模式梯子/节点/subdev 控件)
-util.js             ssh2 连接(ssh -G 桥接别名)/exec 复用/主机探活
+util.js             ssh2 连接(ssh -G 桥接别名)/exec 复用/主机清单(~/.ssh/config)
 board-info.js       板端时间/CPU/RAM/网速轮询
 public/index.html   面板(连接/分辨率切换/Sensor 直控/Focus/快照/镜像/log 窗)
 ```
-
-架构/流程详图（框图 + 字节级数据示例）：
-`../../diagram/webui-console-flow/`（architecture.md + webui-console-flow.svg）。
 
 ## 实测数字（devkit3588 / imx708 / RG10U 1920x1080 / 同一 rkcif 节点）
 

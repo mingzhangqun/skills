@@ -2,8 +2,9 @@
 name: rk-isp-tune
 description: >-
   Rockchip ISP 调参 + rkaiq 运行时：rkaiq/3A server 启停、日志、IQ 文件匹配与更新（/etc/iqfiles）、
-  rkaiq 源码重编部署；rkaiq 调参协议实时调参（unix 直连 3A / tool_server 5543；AE 曝光/AWB
-  白平衡/降噪/锐化/饱和度）；web 实时预览控制台（仓库根 webui/，独立产品）；IQ 文件静态调参。
+  rkaiq 源码重编部署；rkaiq 调参协议（tool_server 5543 / unix 直连 3A，协议逆向文档；本板
+  uapi 实时调参已退役，锁曝光/增益走 sensor 直写）；web 实时预览控制台（仓库根 webui/，
+  独立产品，raw/ISP 双源）；IQ 文件静态调参。
   适用于"调参/tuning/画质/偏色/噪点/过曝/曝光不动/白平衡/CCM/3DNR/锐化/实时预览/web 看图/
   抓图对比/IQ 文件怎么改/rkaiq 起不来/3A server/tool server/iqfiles 不匹配/rkaiq 重编/
   ISP 没有在跑/调参工具连不上"等场景。
@@ -33,11 +34,12 @@ node server.js                             # 浏览器 http://localhost:8092(面
   `v4l2-ctl --stream-to=-`（raw=rkcif RG10U 非紧凑 half-res / isp=mainpath NV12 全分辨率）
   → RGB → sharp JPEG → MJPEG，板上零依赖；radio 原地换源（`/api/source`）。
 - 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ 分辨率切换
-  （modeSel 下拉，`/api/modes` 设备枚举档全可选）/ Focus（VCM）/
+  （modeSel 双语义：raw=sensor 档原地换档 / isp=ISP 输出梯子缩放出流）/ Focus（VCM）/
   快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。
 - **sensor 直控** = 唯一本板安全可用的实时调参：滑块直写 subdev（白名单+读回校验，
   grabbed 控件自动进流暂停窗口重写）。**不碰 uapi AE**。
-- sensor 档位切换：`/api/mode`（modeSel 下拉/API 双入口；全断重连切档）。
+- sensor 档位切换：`/api/mode`（modeSel 下拉/API 双入口；停流→media-ctl 换档→重协商
+  起流，原地完成不重建会话 ~2s）。
   超档拦截已退役（2026-10-14）：档位真值=设备枚举/回读，全幅直连已板测安全，
   板重启回全幅直接连入再切小即可。
 

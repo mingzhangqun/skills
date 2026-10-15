@@ -7,7 +7,7 @@
 | 症状 | 方向 |
 |---|---|
 | 过曝/欠曝（AE 仍自动） | AE target/ratio（IQ 文件 AEC 段）——先确认 AE 真的在调（`v4l2-ctl -l` 看 gain/exp 变不变；imx708 实测过 AEC 反馈恒 0 的闭源库 bug） |
-| 要锁曝光 | sensor 直写（v4l2-ctl exposure/analogue_gain 或 webui 直控面板；**手动 AE 的 uapi 写会打死 rkaiq+内核 Oops**，红线见 SKILL） |
+| 要锁曝光 | sensor 直写（v4l2-ctl exposure/analogue_gain 或 webui 直控面板；**手动 AE 的 uapi 写会打死 rkaiq+内核 Oops**，风险语义见 rk-isp-tune SKILL §2） |
 | 低照度太暗 | 提增益上限（AE range / sensor Gain2Reg 段覆盖），代价是噪点；或拉 Gamma 暗部 |
 | 强光死白 | AE target 降 / 启用 DRC / HDR |
 | 画面忽明忽暗 | AE 收敛太快: AEC 段 damp/收敛系数放缓 |

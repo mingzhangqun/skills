@@ -2,7 +2,7 @@
   "name": "rkcam-console",
   "version": "0.1.0",
   "private": true,
-  "description": "RK camera console (JS): ssh2 streaming + RAW decode + sensor/VCM direct control + aiq tuning channel",
+  "description": "RK camera console (JS): ssh2 dual-source streaming (rkcif RAW / rkisp NV12) + decode + sensor/VCM direct control",
   "main": "server.js",
   "dependencies": {
     "sharp": "^0.35.5",

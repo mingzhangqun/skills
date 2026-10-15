@@ -55,7 +55,7 @@ PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A se
 |---|---|---|
 | `/uapi/0/ae_uapi/expsw_attr` | AE 总开关/模式/手动曝光增益 ⚠本板 SEGV 雷(§8) | `Enable`、`AecOpType`(RK_AIQ_OP_MODE_MANUAL=2)、`stManual.LinearAE.{ManualTimeEn,ManualGainEn,TimeValue(秒,f32),GainValue(倍数,1~4096),IspDGainValue}` |
 | `/uapi/0/ae_uapi/opmode` | AE 自动/手动模式切换 ⚠同上,协议层"可控"≠本板可写 | `opMode`(OP_AUTO/OP_MANUAL) |
-| `/uapi/0/ae_uapi/expinfo` / `queryExpInfo` | 当前曝光实况（读）⚠读=uapi READ 包,本板禁(见 SKILL 红线①) | — |
+| `/uapi/0/ae_uapi/expinfo` / `queryExpInfo` | 当前曝光实况（读）⚠读=uapi READ 包,本板禁(见 rk-isp-tune SKILL §2) | — |
 | `/uapi/0/awb_uapi/mode` | AWB 模式 | `mode`("OP_AUTO"/"OP_MANUAL"/"OP_SEMI_AUTO") |
 | `/uapi/0/awb_uapi/wbgain` | 手动 WB 增益 | `rgain/grgain/gbgain/bgain` (f32, 0~8) |
 | `/uapi/0/cp_uapi/attr` | 色彩处理（饱和/对比/色相） | `stMan.sta.hw_cpT_{sat,contrast...}_adjStrg`（128=中性） |
@@ -82,13 +82,13 @@ PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A se
 
 ## 6. 客户端实现注意
 
-- 板在 office LAN 后 → 两条路都经 ssh：tcp 通道用 forwardOut 到板 127.0.0.1:5543（等价 `ssh -N -L 45543:127.0.0.1:5543`），unix 通道用 ssh2 `openssh_forwardOutStreamLocal`（等价 `ssh -N -L 45543:/tmp/UNIX.domain0`，sshd≥6.7）；`aiq-client.js` 已内置。
+- 板不在直连网络（跳板/NAT 后）→ 两条路都经 ssh：tcp 通道用 forwardOut 到板 127.0.0.1:5543（等价 `ssh -N -L 45543:127.0.0.1:5543`），unix 通道用 ssh2 `openssh_forwardOutStreamLocal`（等价 `ssh -N -L 45543:/tmp/UNIX.domain0`，sshd≥6.7）；重建客户端时按此实现（退役的 js/aiq-client.js 在 git 历史）。
 - 写后验证靠 get（写无回包）。读超时 3s 合理（3A server 没跑时 tool server 转发失败直接关连接 → 连接错误）。
 - TCP 入站按帧头 8B `RKID` 字段路由（`HandlerTCPMessage`, rkaiq_protocol.cpp:1681）：
   `"ISP_ON"`(TAG_OL_PC_TO_DEVICE, online_protocol.h:12) → **在线协议通道**（HandlerOnLineMessage 大 switch, online_protocol.cpp ~4640：`CMD_TYPE_JSON_WRITE/READ`(0x10/0x11)、`CAPTURE`(0x02) 在线抓 YUV/RAW、`STATUS`(0x80) 状态/RTSP 起停）；`"ISP_OFF"`(TAG_PC_TO_DEVICE) → RAW 抓图通道；`SendFile`(IQ 落盘 /etc/iqfiles/)/`OffRAW`(离线回灌)/`GetAWBp`/`J2SFUNC`/`I2CFUNC`/`IGNORE` → 各专用 handler；**其余（含本协议 R,0xAA,0xFF,K 调参帧）→ MessageForward 纯转发给 3A**。v1 客户端未实现这些通道，需要时按同一方法逆向。
   ⚠ 名字陷阱：`ISP_ON`/`ISP_OFF`（rkaiq_common.h:55/56）不是"开关 ISP"的命令——`ISP_ON` 有双重身份：入站=在线协议通道路由标签，出站=DoAnswer 应答帧头部魔数（`strncpy` 填入）。
 - 二进制透传 `CMD_TYPE_UAPI_SET/GET`（0x00/0x01）**已废弃**：执行体 `rkaiq_manager->IoCtrl()` 被 `#if 0` 注掉（online_protocol.cpp:497/521），收完参数直接丢弃。5543 上实际可用 = JSON 通道(0x10/0x11) + CAPTURE(0x02) + STATUS(0x80) + RKID 附加命令。
-- **"停 3A 引擎"没有 5543 命令**：引擎事件驱动被动跟随（应用 STREAMON → 驱动广播 STREAM_START → 3A 才跑）。想停 3A 算法只能停流或停/杀 3A server——server.js 连接序列即此（无流窗口 systemctl 停 3A；raw-only 后不再起），绝不能流开着动 3A。
+- **"停 3A 引擎"没有 5543 命令**：引擎事件驱动被动跟随（应用 STREAMON → 驱动广播 STREAM_START → 3A 才跑）。想停 3A 算法只能停流或停/杀 3A server（webui 全程 3A 零操作，不停也不起），绝不能流开着动 3A。
 - 多相机时 tool_server 启动交互选 camIndex，被控对象是 `/tmp/UNIX.domainN` 对应的那路引擎（调参不生效先确认没调错相机）。
 - Android 上 domain socket 路径是 `/dev/socket/camera_tool%d`，且实测常年 Permission denied（噪声）。
 
@@ -169,7 +169,7 @@ uAPI2/rk_aiq_user_api2_helper.{cpp,h}（分发/j2s）、uAPI2/rk_aiq_user_api2_a
 set 带 CHECK_USER_API_ENABLE/get 不带）、aiq_core/algo_handlers/RkAiqAeHandle.cpp（waitSignal/
 readback 深层）、ipc_server/command_process.cpp（旧二进制 RPC 路径，5543 JSON 不走它）。
 
-## 9. 直连 unix 通道（2026-10-12 增补，js/aiq-client.js 默认）
+## 9. 直连 unix 通道（2026-10-12 增补；退役客户端 aiq-client.js 的默认通道）
 
 跳过 tool_server，ssh 直达 3A 的 ipc socket。**帧格式与 5543 完全一致**（§1 透传结论），
 只是传输端点不同。板上实测一次通过（sshd `direct-streamlocal@openssh.com`）。
@@ -186,7 +186,7 @@ readback 深层）、ipc_server/command_process.cpp（旧二进制 RPC 路径，
 **互斥（源码钉死）**：3A 侧 `SocketServer::Accepted()`（socket_server.cpp:378-401）是
 `accept → Recvieve() 阻塞服务 → close` 的**单客户端串行**模型（listen backlog 5）。
 tool_server 连着时直连会挂进 backlog"假成功"——connect 正常、写不报错、**全部静默丢**。
-直连前必须 pgrep 确认 tool_server 没跑（aiq-client.js 已内置；注意 pgrep -f 的
+直连前必须 pgrep 确认 tool_server 没跑（重建客户端时记得内置此检查；注意 pgrep -f 的
 `[r]kaiq_tool_server` 括号技巧防自匹配）。反向同理：直连连着时 tool_server 连不上。
 
 socket 命名版本兼容（tool_server.cpp:542-555 同款逻辑）：`/tmp/UNIX.domain`（老）→
