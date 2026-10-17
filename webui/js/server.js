@@ -395,8 +395,13 @@ async function route(req, res) {
       const d = new Date();
       const bak = session.iqLoaded.replace(/\.json$/, '')
         + `.bak-${d.getMonth() + 1}${String(d.getDate()).padStart(2, '0')}`;
-      await execOnce(session.conn, `cp ${session.iqLoaded} ${bak}`, 10000);
+      await execOnce(session.conn, `[ -f ${bak} ] || cp ${session.iqLoaded} ${bak}`, 10000);  // 首次 Push 定基线, 同日后续 Push 不覆盖
       await sftpWrite(session.conn, session.iqLoaded, text);
+      try {                                    // 滚动清理: 仅删本逻辑命名的 .bak-MMDD(-N), 保留最新 3 份
+        await execOnce(session.conn,           // (手工备份如 .bak-1014b 不匹配模式, 永不动); 失败不影响已成功的写回
+          `ls -1 ${session.iqLoaded}.bak-* 2>/dev/null | grep -E "\\.bak-[0-9]{3,4}(-[0-9]+)?$"`
+          + ` | sort -r | tail -n +4 | xargs -r rm -f`, 10000);
+      } catch (e) { slog(`[iq] backup prune failed (non-fatal): ${e.message}`, 'warn'); }
       slog(`[iq] wrote ${session.iqLoaded} (${text.length}B, ${patches.length} patches, backup ${bak.split('/').pop()})`
          + ' — restart 3A to apply: systemctl restart rkaiq_3A', 'ok');
       return json(res, { ok: true, bytes: text.length, backup: bak.split('/').pop() });
@@ -404,6 +409,20 @@ async function route(req, res) {
       slog(`[iq] save failed: ${e.message}`, 'err');
       return json(res, { ok: false, error: e.message }, 400);
     }
+  }
+
+  // ---- IQ 恢复备份: 最近 .bak-MMDD 覆盖现文件(纯文件操作, 重启 3A 生效; 之后 pull 刷新) ----
+  if (u.pathname === '/api/iq/restore' && req.method === 'POST') {
+    if (!session.conn) return json(res, { error: 'not connected' }, 503);
+    if (!session.iqLoaded) return json(res, { error: 'no IQ probed (pull first)' }, 409);
+    const bak = (await execOnce(session.conn,
+      `ls -1 ${session.iqLoaded}.bak-* 2>/dev/null | sort | tail -1`, 10000)).trim();
+    if (!bak)
+      return json(res, { ok: false, error: `no backup for ${session.iqLoaded.split('/').pop()}` }, 404);
+    await execOnce(session.conn, `cp ${bak} ${session.iqLoaded}`, 10000);
+    slog(`[iq] restored ${session.iqLoaded.split('/').pop()} ← ${bak.split('/').pop()}`
+       + ' — restart 3A to apply: systemctl restart rkaiq_3A', 'ok');
+    return json(res, { ok: true, restored: bak.split('/').pop() });
   }
 
   // ---- 快照/流 ----

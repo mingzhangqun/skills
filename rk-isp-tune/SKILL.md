@@ -36,7 +36,7 @@ node server.js                             # 浏览器 http://localhost:8092(面
   → RGB → sharp JPEG → MJPEG，板上零依赖；radio 原地换源（`/api/source`）。
 - 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ 分辨率切换
   （modeSel 双语义：raw=sensor 档原地换档 / isp=ISP 输出梯子缩放出流）/ Focus（VCM）/
-  IQ 编辑（`/api/iq`：journalctl 回溯当前加载文件 + cat 解析，**单层可编辑树**——亮度链
+  IQ 编辑（**主区底部左列工作台**，`/api/iq`：journalctl 回溯当前加载文件 + cat 解析，**单层可编辑树**——亮度链
   sensor_calib/AE + 颜色链 BLC/AWB/CCM/Gamma，按值类型出控件（bool→chk/枚举→radio·select/
   已知范围→slider/数值→editbox/数组→逗号框锁长度），关键子组默认展开；改完 `⇩ 写回板上文件`
   （.bak-月日 备份 + sftp 覆盖，纯文件操作；重启 3A 生效，webui 不代重启）；

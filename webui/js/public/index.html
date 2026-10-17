@@ -32,25 +32,20 @@
   #fmtbox input[type=radio] { width: auto; margin-bottom: 0; accent-color: #2a4a75; }
   #fmtbox .chkrow { gap: 4px; }             /* 两个勾选项同行平分 */
   #fmtcur { font: 11px/1.5 "JetBrains Mono", monospace; color: #8b93a0; }
-  /* ---- IQ 面板(六模块关键参数, 文件解析) ---- */
-  #iqbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
-           display: none; }
+  /* ---- IQ 面板(主区底部左列工作台; 按值类型渲染控件) ---- */
   #iqbox h2 { display: flex; align-items: center; gap: 6px; }
   #iqFile { flex: 1; min-width: 0; font: 10.5px "JetBrains Mono", monospace; color: #8b93a0;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* 文件名超长省略 */
-  #iqbox h2 button { width: auto; margin: 0; padding: 2px 8px; font-size: 11px; opacity: .75; }
   .iqh { font-size: 10.5px; color: #64748b; margin: 6px 0 0; }   /* 分组小标: 亮度链/颜色链 */
-  .iqh .iqraw { color: #4a90d9; margin-left: auto; cursor: pointer; }   /* 分组折叠钮 */
-  .iqh.hasraw { display: flex; align-items: center; gap: 4px; }
-  .iqst { font-size: 10.5px; margin: 2px 0 0; }
-  .iqst.ok { color: #6ecf7e; }                    /* 引擎已加载当前文件 */
-  .iqst.warn { color: #fbbf24; }                  /* 文件比最近一次加载新: 改了没重启 */
-  /* ---- IQ 编辑表单(按值类型渲染控件) ---- */
+  .iqh .iqraw { color: #4a90d9; cursor: pointer; }   /* 分组折叠钮: 紧跟标题文字 */
+  .iqh.hasraw { display: flex; align-items: center; gap: 4px; cursor: pointer; }  /* 整行可点(不只三角) */
+  /* ---- IQ 编辑表单(主区底部左列工作台; 按值类型渲染控件) ---- */
   .iqnode { margin: 2px 0; }
   .iqnhead { font-size: 11px; color: #aab3bf; cursor: pointer; margin-top: 5px; user-select: none; }
   .iqnhead:hover { color: #d7dce3; }
   .iqnbody { margin-left: 9px; border-left: 2px solid #2e333d; padding-left: 6px; }  /* 层级缩进 */
-  .iqe input[type=text], .iqe select { width: 100%; margin-bottom: 0; font-size: 12px; }
+  .iqe input[type=text], .iqe select { width: 100%; margin-bottom: 0; font-size: 12px;
+                                       box-sizing: border-box; }  /* 根治: 100%+padding 不再溢出 */
   .iqe input[type=range] { border: 0; padding: 0; margin-bottom: 0; width: 100%;
                            background: none; accent-color: #2a4a75; }   /* 抵消 #panel input 通用样式 */
   .iqe input[type=radio], .iqe input[type=checkbox] { width: auto; margin-bottom: 0; accent-color: #2a4a75; }
@@ -58,9 +53,7 @@
                  color: #aab3bf; cursor: pointer; margin-right: 12px; }  /* 枚举 radio 行 */
   .iqe.dirty > label { color: #fbbf24; }                        /* 改动高亮(未保存) */
   .iqe.dirty input[type=text], .iqe.dirty select { border-color: #fbbf24; }
-  #iqSaveRow { margin-top: 8px; }
-  #iqSaveRow button { margin-top: 0; }
-  #iqDirtyN { font-size: 11px; color: #64748b; margin: 3px 0; }
+
   /* ---- 调参面板 ---- */
   #tunebox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
              display: none; }
@@ -93,15 +86,31 @@
              align-items: center; min-width: 0; }
   #imgbox { position: relative; background: #000; border: 1px solid #2e333d; border-radius: 6px;
             aspect-ratio: 16/9; width: min(960px, 100%); flex-shrink: 0;
-            max-height: calc(100vh - 220px); overflow: hidden; }
+            max-height: calc(100vh - 340px); overflow: hidden; }  /* 高度预算让一块给底部 IQ 工作台 */
   #imgbox img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #imgbox.off img { visibility: hidden; }              /* 无图: 黑框占位, 保持画幅 */
   #imgbox.off::after { content: 'Not connected'; position: absolute; inset: 0;
             display: flex; align-items: center; justify-content: center;
             color: #2e333d; font-size: 20px; letter-spacing: 4px; }
-  #logbar { width: 96%; display: flex; justify-content: flex-end; margin-top: 10px; }
+  #bottomrow { flex: 1; width: 100%; display: flex; gap: 10px; min-height: 280px; }   /* 底部双列满宽(不受预览 960px 帽限制): IQ 工作台 | log */
+  #iqcol { flex: 0 0 46%; display: none; flex-direction: column; min-width: 0; }  /* IQ 列: 工具行 + 框 */
+  #iqTools { display: flex; justify-content: flex-start; gap: 6px; margin-top: 10px; }  /* 框外左上角动作行 */
+  #iqTools button { width: auto; margin: 0; padding: 2px 10px; font-size: 11px; opacity: .75; }
+  #iqTools button.dirty { background: #75602a; opacity: 1; }   /* Push 有未保存改动 */
+  #iqbox { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 3px;
+           box-sizing: border-box;                            /* 同类预防: padding+border 计入宽度 */
+           padding: 8px 10px; background: #101216; border: 1px solid #2e333d;
+           border-radius: 6px; }  /* flex:1+min-height:0: 高度受 iqcol 约束 → iqBody 才会滚 */
+  #iqBody { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0;   /* 竖滚专用, 横向恒不滚 */
+            scrollbar-gutter: stable; padding-right: 6px; }  /* 滚动条槽常驻+右让位, 不遮内容/不抖动 */
+  #iqBody::-webkit-scrollbar { width: 10px; }                 /* 窄条但可见: thumb 对深底有对比度 */
+  #iqBody::-webkit-scrollbar-thumb { background: #4a5462; border-radius: 5px; }
+  #iqBody::-webkit-scrollbar-thumb:hover { background: #5d6a80; }
+  #iqBody::-webkit-scrollbar-track { background: #16181d; border-radius: 5px; }
+  #logcol { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #logbar { width: 100%; display: flex; justify-content: flex-end; margin-top: 10px; }
   #logbar button { width: auto; margin: 0; padding: 2px 10px; font-size: 11px; opacity: .75; }
-  #logbox { flex: 1; width: 96%; min-height: 0; margin-top: 3px;
+  #logbox { flex: 1; width: 100%; min-height: 0; margin-top: 3px; box-sizing: border-box;  /* 根治: 100%+padding 不再溢出右缘 */
             background: #101216; border: 1px solid #2e333d; border-radius: 6px;
             overflow-y: auto; padding: 6px 10px;
             font: 11px/1.6 "JetBrains Mono", monospace; color: #8b93a0;
@@ -145,14 +154,6 @@
     </div>
     <div class="note">Mirror/Flip: display only. Sensor modes &amp; controls: Sensor source. ISP: output 1/8–1/1.</div>
   </div>
-  <div id="iqbox">                            <!-- IQ 概览: 六模块摘要 + 可编辑表单(文件解析, 写回板上文件) -->
-    <h2>IQ<span id="iqFile"></span><button onclick="loadIq()" title="re-probe (after redeploy + 3A restart)">↻</button></h2>
-    <div id="iqBody"><div class="note">probing…</div></div>
-    <div id="iqSaveRow" style="display:none">
-      <div id="iqDirtyN"></div>
-      <button onclick="iqSave()">⇩ 写回板上文件</button>
-    </div>
-  </div>
   <div id="tunebox">
     <div id="sensorbox" style="display:none">
       <h4 id="sensTitle">Sensor</h4>
@@ -168,8 +169,23 @@
   <div id="imgbox" class="off">
     <img id="img" alt="camera preview">   <!-- 无初始 src: 未连接零请求, 连接沿 rc() 首设 -->
   </div>
-  <div id="logbar"><button onclick="clearLog()">✕ Clear</button></div>
-  <div id="logbox"></div>
+  <div id="bottomrow">                        <!-- 底部双列: IQ 工作台(有数据才现) | log -->
+    <div id="iqcol">
+      <div id="iqTools">                      <!-- 框外右上角动作行 -->
+        <button onclick="loadIq()" title="pull from board (discard unsaved edits)">Pull</button>
+        <button id="iqBtnPush" onclick="iqSave()" title="push unsaved edits to board file (.bak backup)">Push</button>
+        <button onclick="iqRestore()" title="restore board file from latest .bak-MMDD">Restore</button>
+      </div>
+      <div id="iqbox">
+        <h2>IQ<span id="iqFile"></span></h2>
+        <div id="iqBody"><div class="note">probing…</div></div>
+      </div>
+    </div>
+    <div id="logcol">
+      <div id="logbar"><button onclick="clearLog()">✕ Clear</button></div>
+      <div id="logbox"></div>
+    </div>
+  </div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
@@ -592,7 +608,58 @@ function iqLeaf(module, key, val, path, parentKey, box) {   // 标量叶: 按类
   }
   box.appendChild(row);
 }
+// Gamma_curve(49 点, X 轴固定表来自 Tuning Guide §4.7.2.3, 对数疏密) → 可拖拽曲线编辑器
+const GAMMA_X = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64,
+                 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024,
+                 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4095];
+function iqCurveRow(module, key, val, path, box) {
+  const row = document.createElement('div'); row.className = 'ctl iqe';
+  row.innerHTML = `<label>${escHtml(key)}<span class="v">${val.length} pts · 上下拖点编辑</span></label>`;
+  const info = row.querySelector('.v');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 1000 320');
+  svg.setAttribute('preserveAspectRatio', 'none');          // 线性拉伸: 指针↔viewBox 坐标可直线换算
+  svg.style.cssText = 'width:100%;height:130px;background:#101216;'
+                    + 'border:1px solid #2e333d;border-radius:4px;touch-action:none;cursor:crosshair';
+  const W = 1000, H = 320, PAD = 8;
+  const px = i => PAD + (GAMMA_X[i] / 4095) * (W - 2 * PAD);   // X 按固定表真值映射(非均匀索引)
+  const py = v => PAD + (1 - v / 4095) * (H - 2 * PAD);
+  const mk = (tag, attrs) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]); return el; };
+  const poly = mk('polyline', { fill: 'none', stroke: '#6fb3ff', 'stroke-width': 2,
+                                'vector-effect': 'non-scaling-stroke' });
+  const dots = val.map((v, i) => mk('circle', { cx: px(i), cy: py(v), r: 5, fill: '#6fb3ff' }));
+  const redraw = arr => { poly.setAttribute('points', arr.map((v, i) => px(i) + ',' + py(v)).join(' '));
+                          arr.forEach((v, i) => dots[i].setAttribute('cy', py(v))); };
+  redraw(val);
+  svg.appendChild(poly); dots.forEach(d => svg.appendChild(d));
+  const cur = [...val];
+  let dragI = -1;
+  const idxOf = xN => { const x = xN * 4095; let best = 0, bd = 1e9;   // 最近 X 采样点
+    for (let i = 0; i < GAMMA_X.length; i++) { const d = Math.abs(GAMMA_X[i] - x);
+      if (d < bd) { bd = d; best = i; } } return best; };
+  svg.addEventListener('pointerdown', e => {
+    const r = svg.getBoundingClientRect();
+    dragI = idxOf((e.clientX - r.left) / r.width);
+    svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener('pointermove', e => {
+    if (dragI < 0) return;
+    const r = svg.getBoundingClientRect();
+    const v = Math.max(0, Math.min(4095, Math.round((1 - (e.clientY - r.top) / r.height) * 4095)));
+    cur[dragI] = v; redraw(cur);
+    info.textContent = `#${dragI} x=${GAMMA_X[dragI]} → y=${v}`;
+    iqMark(module, path, val, [...cur], row);               // 与其它控件同一条 dirty/push 链
+  });
+  const up = () => { dragI = -1; };
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', up);
+  row.appendChild(svg);
+  box.appendChild(row);
+}
 function iqArrayRow(module, key, val, path, box) { // 基元数组: 逗号框(锁元素个数, 防改崩 schema)
+  if (key === 'Gamma_curve' && val.length === 49 && val.every(x => typeof x === 'number'))
+    return iqCurveRow(module, key, val, path, box);         // 49 点 gamma 走曲线编辑器
   const row = document.createElement('div'); row.className = 'ctl iqe';
   row.innerHTML = `<label>${escHtml(key)}<span class="v">${val.length}</span></label>`;
   const inp = document.createElement('input'); inp.type = 'text';
@@ -646,9 +713,22 @@ function iqToggleEdit(key) {                       // 分组整树折叠(默认�
   $('iqedit-' + key).style.display = iqEditOpen[key] ? 'block' : 'none';
   $('iqebtn-' + key).textContent = iqEditOpen[key] ? '▾' : '▸';
 }
-function iqSaveBar() {
-  if (!$('iqSaveRow')) return;
-  $('iqDirtyN').textContent = iqEdits.size ? `${iqEdits.size} 处改动未保存` : '无未保存改动';
+function iqSaveBar() {                            // push 按钮承载 dirty 态(计数+琥珀高亮)
+  const b = $('iqBtnPush');
+  if (!b) return;
+  b.textContent = iqEdits.size ? `Push·${iqEdits.size}` : 'Push';
+  b.classList.toggle('dirty', !!iqEdits.size);
+}
+async function iqRestore() {                      // 从板上最近 .bak-MMDD 恢复(覆盖现文件, 重启 3A 生效)
+  const file = iqLoadedName.split('/').pop();
+  if (!file) return;
+  if (!confirm(`从最近备份恢复 ${file} ?\n\n板上当前文件将被 .bak 覆盖\n重启 3A 后生效 (systemctl restart rkaiq_3A)`)) return;
+  try {
+    const r = await post('/api/iq/restore', {});
+    if (r.ok) { clog(`iq: 已恢复 ${file} ← ${r.restored} — 重启 3A 生效: systemctl restart rkaiq_3A`, 'ok');
+               loadIq(); }                        // 恢复后重拉(树=备份内容, 本地未保存改动作废)
+    else clog(`iq: 恢复失败 — ${r.error}`, 'err');
+  } catch (e) { clog(`iq: 恢复失败 — ${e}`, 'err'); }
 }
 async function iqSave() {
   if (!iqEdits.size) { clog('iq: 无改动'); return; }
@@ -674,19 +754,14 @@ async function loadIq() {
   file.textContent = (r.loaded || '').split('/').pop() || '(no record)';
   iqLoadedName = r.loaded || '';
   if (!r.raw) {                                   // 未加载/xml/解析失败: 只报清单
-    $('iqSaveRow').style.display = 'none';
+    iqSaveBar();
     body.innerHTML = `<div class="note">${r.note || 'no data'} · ${r.files.length} files in /etc/iqfiles</div>`;
     return;
   }
-  const gh = (title, key) =>                       // 单层: 分组头 + 整树折叠钮(摘要行已并入树)
-    `<div class="iqh hasraw">${title}<span class="iqraw" id="iqebtn-${key}" title="collapse" onclick="iqToggleEdit('${key}')">${iqEditOpen[key] ? '▾' : '▸'}</span></div>`;
-  // 生效状态: 文件 mtime vs 引擎最近一次加载时刻(时刻显示为宿主本地时间)
-  const st = r.stale === true
-    ? `<div class="iqst warn">⚠ 文件比引擎最近一次加载新 — 重启 3A 生效 (systemctl restart rkaiq_3A), 然后 ↻</div>`
-    : (r.loadEpoch ? `<div class="iqst ok">✓ 引擎已加载当前文件 (加载于 ${new Date(r.loadEpoch * 1000).toTimeString().slice(0, 8)})</div>` : '');
+  const gh = (title, key) =>                       // 单层: 分组头整行可折叠(摘要行已并入树)
+    `<div class="iqh hasraw" onclick="iqToggleEdit('${key}')">${title}<span class="iqraw" id="iqebtn-${key}">${iqEditOpen[key] ? '▾' : '▸'}</span></div>`;
   body.innerHTML =
-    st
-    + gh('亮度链 sensor_calib + AE', 'luma')
+    gh('亮度链 sensor_calib + AE', 'luma')
     + `<div id="iqedit-luma" style="display:${iqEditOpen.luma ? 'block' : 'none'}"></div>`
     + gh('颜色链 BLC/AWB/CCM/Gamma', 'color')
     + `<div id="iqedit-color" style="display:${iqEditOpen.color ? 'block' : 'none'}"></div>`;
@@ -704,7 +779,6 @@ async function loadIq() {
   build('luma', ['sensor_calib', 'ae_calib']);
   build('color', ['ablc_calib', 'wb_v21', 'ccm_calib',
                   ...Object.keys(rw).filter(k => /^agamma_calib/.test(k))]);
-  $('iqSaveRow').style.display = 'block';
   iqSaveBar();
   clog(`iq: ${file.textContent} ✓`);
 }
@@ -761,8 +835,8 @@ async function refresh() {
       if (rd && !rd.checked) rd.checked = true;
     }
     if (!fb.dataset.modes) { fb.dataset.modes = '1'; loadModes(); }   // 每会话枚举一次
-    const iqb = $('iqbox');                       // IQ 面板: 双源都显示(与预览源无关), 每会话探一次
-    iqb.style.display = 'block';
+    const iqb = $('iqcol');                       // IQ 列(工具行+框): 双源都显示, 每会话探一次
+    iqb.style.display = 'flex';
     if (!iqb.dataset.iq) { iqb.dataset.iq = '1'; loadIq(); }
     di.style.display = 'block';
     di.innerHTML = `<div class="t">${s.hostname || '--'}</div>`
@@ -777,10 +851,10 @@ async function refresh() {
       delete fb.dataset.modes; curMode = null; curHost = null;
       $('modeSel').innerHTML = '';
     }
-    const iqb = $('iqbox');                     // IQ 面板同步隐藏+复位(下个连接沿重探)
+    const iqb = $('iqcol');                     // IQ 列同步隐藏+复位(下个连接沿重探)
     iqb.style.display = 'none'; delete iqb.dataset.iq;
     $('iqFile').textContent = ''; $('iqBody').innerHTML = '<div class="note">probing…</div>';
-    $('iqSaveRow').style.display = 'none'; iqEdits = new Map();
+    iqEdits = new Map(); iqSaveBar();
   }
   const tb = $('tunebox');                    // sensor/focus 直控面板: 仅 raw 源显示(ISP 源=看 ISP 成像, 直控归 raw 工作台)
   const sb = $('sensorbox'), fcb = $('focusbox');
@@ -816,7 +890,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1017h (IQ save bar back in panel)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1018p (logbox/iqbox border-box → right edge fits)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)
