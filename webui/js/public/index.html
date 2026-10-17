@@ -829,23 +829,24 @@ async function iqSave() {
     const r = await post('/api/iq/save', { patches: [...iqEdits.values()] });
     if (r.ok) {
       clog(`iq: 已写回 ${file} (${r.bytes}B, 备份 ${r.backup}) — 重启 3A 生效: systemctl restart rkaiq_3A`, 'ok');
-      iqEdits.clear();                                   // 已落盘, dirty 态清零(↻ 重探拿权威值)
-      document.querySelectorAll('.iqe.dirty').forEach(x => x.classList.remove('dirty'));
-      iqSaveBar();
+      loadIq();   // 自动重拉: 控件 orig 闭包重置为已写盘值(不清则拖回已 Push 值会被误判 dirty)
     } else clog(`iq: 写回失败 — ${r.error}`, 'err');
   } catch (e) { clog(`iq: 写回失败 — ${e}`, 'err'); }
 }
+let iqProbeSeq = 0;                              // Pull 并发防护: 后发探测算赢, 迟到回包丢弃
 async function loadIq() {
+  const my = ++iqProbeSeq;
   const body = $('iqBody'), file = $('iqFile');
   body.innerHTML = '<div class="note">probing…</div>';
   let r;
   try { r = await (await fetch('/api/iq')).json(); }
-  catch (e) { body.innerHTML = `<div class="note">probe failed: ${e}</div>`; return; }
+  catch (e) { if (my === iqProbeSeq) body.innerHTML = `<div class="note">probe failed: ${e}</div>`; return; }
+  if (my !== iqProbeSeq) return;                 // 已有更新的 Pull, 本回包作废
   if (r.error) { body.innerHTML = `<div class="note">${r.error}</div>`; return; }
   file.textContent = (r.loaded || '').split('/').pop() || '(no record)';
   iqLoadedName = r.loaded || '';
   if (!r.raw) {                                   // 未加载/xml/解析失败: 只报清单
-    iqSaveBar();
+    iqEdits = new Map(); iqSaveBar();
     body.innerHTML = `<div class="note">${r.note || 'no data'} · ${r.files.length} files in /etc/iqfiles</div>`;
     return;
   }
@@ -981,7 +982,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1019a (generic curve groups: DySetpoint/BLC/BackLight/… )');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1019b (logic: pull race guard, auto-pull after push, busy/invalidations)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

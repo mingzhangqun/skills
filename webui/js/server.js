@@ -57,7 +57,8 @@ const session = { conn: null, src: null, hub: new Hub(),
                   decW: 0, decH: 0,               // 解码输出尺寸(raw=半分辨率, isp=全分辨率; snapshot 标注)
                   modes: [], sensorEntity: null,
                   modeSize: null, media: null, devs: null, vcmNode: null,
-                  iqJson: null, iqLoaded: null, iqRoots: null };  // IQ 编辑留驻(/api/iq 探测时建, save 消费)
+                  iqJson: null, iqLoaded: null, iqRoots: null,   // IQ 编辑留驻(/api/iq 探测时建, save 消费)
+                  iqBusy: false };                // 文件操作防重入(双击 Push/双标签页交错 cp+sftp)
 
 // 预览源跨 server 重启持久化(/tmp): 重启后首连直连所选源, 免 raw 首连搅动管线
 const SRC_FILE = '/tmp/rkcam-console-source';
@@ -386,9 +387,11 @@ async function route(req, res) {
   // ---- IQ 编辑写回: patch 应用 → 备份 → sftp 覆盖; 不碰 3A, 重启才生效 ----
   if (u.pathname === '/api/iq/save' && req.method === 'POST') {
     if (!session.conn) return json(res, { error: 'not connected' }, 503);
-    if (!session.iqJson) return json(res, { error: 'no IQ probed (↻ first)' }, 409);
-    const { patches } = await readJson(req);
+    if (session.iqBusy) return json(res, { error: 'IQ file operation in progress' }, 409);
+    if (!session.iqJson) return json(res, { error: 'no IQ probed (pull first)' }, 409);
+    session.iqBusy = true;                        // 防重入: 双击 Push/双标签页交错 cp+sftp
     try {
+      const { patches } = await readJson(req);
       applyPatches(session.iqJson, session.iqRoots, patches || []);
       const text = JSON.stringify(session.iqJson, null, 1);
       if (text.length < 1024) throw Error('serialized json suspiciously small, abort');   // 防半截写废文件
@@ -408,21 +411,26 @@ async function route(req, res) {
     } catch (e) {
       slog(`[iq] save failed: ${e.message}`, 'err');
       return json(res, { ok: false, error: e.message }, 400);
-    }
+    } finally { session.iqBusy = false; }
   }
 
   // ---- IQ 恢复备份: 最近 .bak-MMDD 覆盖现文件(纯文件操作, 重启 3A 生效; 之后 pull 刷新) ----
   if (u.pathname === '/api/iq/restore' && req.method === 'POST') {
     if (!session.conn) return json(res, { error: 'not connected' }, 503);
+    if (session.iqBusy) return json(res, { error: 'IQ file operation in progress' }, 409);
     if (!session.iqLoaded) return json(res, { error: 'no IQ probed (pull first)' }, 409);
-    const bak = (await execOnce(session.conn,
-      `ls -1 ${session.iqLoaded}.bak-* 2>/dev/null | sort | tail -1`, 10000)).trim();
-    if (!bak)
-      return json(res, { ok: false, error: `no backup for ${session.iqLoaded.split('/').pop()}` }, 404);
-    await execOnce(session.conn, `cp ${bak} ${session.iqLoaded}`, 10000);
-    slog(`[iq] restored ${session.iqLoaded.split('/').pop()} ← ${bak.split('/').pop()}`
-       + ' — restart 3A to apply: systemctl restart rkaiq_3A', 'ok');
-    return json(res, { ok: true, restored: bak.split('/').pop() });
+    session.iqBusy = true;
+    try {
+      const bak = (await execOnce(session.conn,
+        `ls -1 ${session.iqLoaded}.bak-* 2>/dev/null | sort | tail -1`, 10000)).trim();
+      if (!bak)
+        return json(res, { ok: false, error: `no backup for ${session.iqLoaded.split('/').pop()}` }, 404);
+      await execOnce(session.conn, `cp ${bak} ${session.iqLoaded}`, 10000);
+      slog(`[iq] restored ${session.iqLoaded.split('/').pop()} ← ${bak.split('/').pop()}`
+         + ' — restart 3A to apply: systemctl restart rkaiq_3A', 'ok');
+      session.iqJson = null; session.iqRoots = null; session.iqLoaded = null;   // 内存副本作废: 不 pull 就 Push 会把 restore 撤销
+      return json(res, { ok: true, restored: bak.split('/').pop() });
+    } finally { session.iqBusy = false; }
   }
 
   // ---- 快照/流 ----
