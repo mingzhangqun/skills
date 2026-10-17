@@ -47,9 +47,37 @@ ssh <别名> 'pgrep -af rkaiq_3A_server && dmesg | grep -iE "iq|rkaiq" | tail -1
 - json 用 `jq . < old > new` 重序列化（实测踩过：某些原始 json 文本里有解析器断掉的 token，重序列化后稳定）。
 - xml 直接编辑后跑 parser 校验。
 
-## 6. 没有 IQ 文件时（新 sensor 第一天）
+## 6. 没有 IQ 文件时（新 sensor 第一天）：搜索源与部署
 
-拿 SDK 里**最近似 sensor + 同分辨率档**的现成文件顶上：改名成新 sensor 的三段式（module/lens 用你 DTS 里的），画质会偏但整条 3A 链能跑通——先把出图链路验证完，再向模组厂/FAE 要正式 IQ。`FakeCamera` 文件也可用于纯软件验证。
+搜索源按优先级：
+
+1. **SDK 源码树**（用户给了 $SDK 路径就优先）：`$SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/`——与板上 rkaiq 版本同源，最权威。
+2. **GitHub Seeed 仓库**：`https://github.com/Seeed-Studio/seeed_armbian_extension`，分支 **`feat/linux6.12-rkaiq`**（注意是分支名；2026-10 实测分支列表：deb_source/dev/feat/linux6.12-rkaiq/main），两个 iqfiles 目录：
+   - `camera_engine_rkaiq_linux6.12/rkaiq/iqfiles/` — **全量** ~365 个 json（isp20/21/32/33/35/351s/39/3x）
+   - `camera_engine_rkaiq/rkaiq/iqfiles/` — Seeed 精选 34 个（isp21/3x/39）
+   - 直下单个文件：`https://raw.githubusercontent.com/Seeed-Studio/seeed_armbian_extension/feat/linux6.12-rkaiq/<目录>/rkaiq/iqfiles/<ispXX>/<file>`
+   - 列远程候选（免翻网页，2026-10 实测）：
+     ```bash
+     git clone -q --depth 1 --branch feat/linux6.12-rkaiq --filter=blob:none --no-checkout \
+       https://github.com/Seeed-Studio/seeed_armbian_extension /tmp/seeed-ext
+     git -C /tmp/seeed-ext ls-tree -r --name-only HEAD | grep -E 'iqfiles/isp3x/[^/]*\.json$'
+     ```
+
+选文件：先按 **ISP 代际**定目录（RK3588=isp3x、RK3576=isp39，见 §2），再按**相似型号**排序（同名 > 同家族前缀如 imx415≈imx464 > 同分辨率档）。
+
+部署（详见 §4）+ 验证：
+
+```bash
+# 目标文件名 = 当前已加载文件名(原地覆盖) 或 新 sensor 三段式
+scp <file> <别名>:/etc/iqfiles/<目标名>.json
+ssh <别名> 'systemctl restart rkaiq_3A || { killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start; }'
+# 验证加载(systemd 镜像; buildroot 用 logread 或 tail /var/log/messages)
+ssh <别名> 'journalctl -b 0 --no-pager | grep rk_aiq_uapi_sysctl_init | tail -2'
+# → "rk_aiq_uapi_sysctl_init success. iq:/etc/iqfiles//<目标名>.json"
+```
+
+画质会偏但整条 3A 链能跑通——先把出图链路验证完，再向模组厂/FAE 要正式 IQ（拿哪个文件顶、
+改哪些参数 → 同目录 iq-json-key-params.md §6）。`FakeCamera` 文件也可用于纯软件验证。
 
 ## 7. camera_profile.ini
 

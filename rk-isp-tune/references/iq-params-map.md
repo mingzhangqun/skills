@@ -39,6 +39,7 @@
 - **按 ISO 分段**是 IQ 文件的核心威力（实时 uapi 只有当前 ISO 档）: NR/Sharp 的强度表 `iso` 数组 + 参数数组一一对应。
 - ISP39 json 是同构的 json 版（段名 `scene_isp39` 一代一个键——代际错配即崩，见同目录 iqfile-guide.md）。
 - 改完必过 `rkisp_parser`（HOST_DIR/bin）校验再推板。
+- json 顶层五段/模块分级/"只求正常出图"的最小参数集与移植清单 → 同目录 iq-json-key-params.md。
 
 ## 4. 单位与常见坑
 

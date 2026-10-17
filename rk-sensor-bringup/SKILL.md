@@ -97,4 +97,5 @@ sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 ## 3. 交接
 
 - 3A server 起不来、IQ 文件匹配、rkaiq 重编 → **rk-isp-tune**（§3 运行时）
+- 点亮后 ISP 侧要"正常出图"（IQ json 关键参数/换 sensor 移植 IQ 文件）→ **rk-isp-tune**（`references/iq-json-key-params.md`）
 - 图像质量问题（偏色/噪点/曝光）、实时调参、web 预览 → **rk-isp-tune**

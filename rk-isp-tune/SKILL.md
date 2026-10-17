@@ -4,10 +4,11 @@ description: >-
   Rockchip ISP 调参 + rkaiq 运行时：rkaiq/3A server 启停、日志、IQ 文件匹配与更新（/etc/iqfiles）、
   rkaiq 源码重编部署；rkaiq 调参协议（tool_server 5543 / unix 直连 3A，协议逆向文档；本板
   uapi 实时调参已退役，锁曝光/增益走 sensor 直写）；web 实时预览控制台（仓库根 webui/，
-  独立产品，raw/ISP 双源）；IQ 文件静态调参。
+  独立产品，raw/ISP 双源）；IQ 文件静态调参；sensor 点亮后只求 ISP 正常出图的最小参数集、
+  换 sensor 移植 IQ 文件清单（json 结构/关键参数分级）。
   适用于"调参/tuning/画质/偏色/噪点/过曝/曝光不动/白平衡/CCM/3DNR/锐化/实时预览/web 看图/
   抓图对比/IQ 文件怎么改/rkaiq 起不来/3A server/tool server/iqfiles 不匹配/rkaiq 重编/
-  ISP 没有在跑/调参工具连不上"等场景。
+  ISP 没有在跑/调参工具连不上/点亮后正常出图/IQ json 参数/换 sensor 改 IQ"等场景。
   支持 RK3588 (ISP30) / RK3576 (ISP39) Linux SDK。sensor 不出图先走 rk-sensor-bringup。
 ---
 
@@ -35,6 +36,11 @@ node server.js                             # 浏览器 http://localhost:8092(面
   → RGB → sharp JPEG → MJPEG，板上零依赖；radio 原地换源（`/api/source`）。
 - 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ 分辨率切换
   （modeSel 双语义：raw=sensor 档原地换档 / isp=ISP 输出梯子缩放出流）/ Focus（VCM）/
+  IQ 编辑（`/api/iq`：journalctl 回溯当前加载文件 + cat 解析，**单层可编辑树**——亮度链
+  sensor_calib/AE + 颜色链 BLC/AWB/CCM/Gamma，按值类型出控件（bool→chk/枚举→radio·select/
+  已知范围→slider/数值→editbox/数组→逗号框锁长度），关键子组默认展开；改完 `⇩ 写回板上文件`
+  （.bak-月日 备份 + sftp 覆盖，纯文件操作；重启 3A 生效，webui 不代重启）；
+  参数语义见 references/iq-json-key-params.md）/
   快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。
 - **sensor 直控** = 唯一本板安全可用的实时调参：滑块直写 subdev（白名单+读回校验，
   grabbed 控件自动进流暂停窗口重写）。**不碰 uapi AE**。
@@ -111,6 +117,7 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 
 ## 4. 静态 IQ 调参
 
+**sensor 点亮后只求正常出图**（不纠结画质）：最小参数集 + 换 sensor 移植清单 → `references/iq-json-key-params.md`。
 模块→路径→IQ 段映射、按 ISO 分段结构、改→校验→推板流程 → `references/iq-params-map.md`。
 调参方向速查（偏色/噪点/过曝/拖影…） → `references/tuning-cookbook.md`。
 官方参数语义深查（Tuning Guide 全模块 / ISP Dev Guide uapi 结构体 / Color Optimization） → `references/isp-docs-map.md`。
@@ -128,6 +135,8 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 | 调参协议封包/命令表/通道互斥 | `references/tool-server-protocol.md` |
 | 3A server 启动流程源码级理解 / 为什么跳过某个 media 设备 | `references/aiq-architecture.md` |
 | IQ 文件格式、匹配规则、xml/json/bin 差异 | `references/iqfile-guide.md` |
+| 板上没有/不匹配 IQ 文件——SDK/GitHub 找候选、部署重启验证 | `references/iqfile-guide.md` §6 |
+| IQ json 内部结构、"正常出图"最小参数集、换 sensor 移植清单 | `references/iq-json-key-params.md` |
 | 改 rkaiq 源码后重编（buildroot 单包 / 独立树） | `references/rebuild.md` |
 | 自定义 3A 算法注册 / 官方 3A 架构文档 | `references/isp-docs-map.md` → 3A Development Guide |
 
