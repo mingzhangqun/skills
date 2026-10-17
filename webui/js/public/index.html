@@ -42,9 +42,6 @@
               font-size: 15px; margin: 4px 0 10px; color: #e6e9ee; }  /* 与 #panel h2(Connection/Preview)同款 */
   #iqFile { flex: 1; min-width: 0; font: 10.5px "JetBrains Mono", monospace; color: #8b93a0;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* 文件名超长省略 */
-  .iqh { font-size: 10.5px; color: #64748b; margin: 6px 0 0; }   /* 分组小标: 亮度链/颜色链 */
-  .iqh .iqraw { color: #4a90d9; cursor: pointer; }   /* 分组折叠钮: 紧跟标题文字 */
-  .iqh.hasraw { display: flex; align-items: center; gap: 4px; cursor: pointer; }  /* 整行可点(不只三角) */
   /* ---- IQ 编辑表单(主区底部左列工作台; 按值类型渲染控件) ---- */
   .iqnode { margin: 2px 0; }
   .iqnhead { font-size: 11px; color: #aab3bf; cursor: pointer; margin-top: 5px; user-select: none; }
@@ -520,81 +517,57 @@ function snapshot() {                    // 结果由服务端 slog 进 log 窗(
 //      分组 edit 开关 → 按值类型渲染可编辑表单(bool→chk / 已知枚举→radio|select / 已知范围→slider /
 //      其余数值→editbox / 数组→逗号框(锁元素个数) / 对象→折叠组); 改动收集 → /api/iq/save 写回板上文件 ----
 let iqEdits = new Map();                          // `${module}|${path}` → {module,path,value}(仅已改动项)
-let iqEditOpen = { luma: true, color: true };
 let iqLoadedName = '';
-// 深层但常调的关键组(模块:相对路径): 默认展开(其余 depth≥2 收起)
+// 默认展开的关键组白名单(模块:相对路径); 其余组默认收起
 const IQ_OPEN = new Set([
   'sensor_calib:resolution', 'sensor_calib:CISExpUpdate/Linear',
   'ae_calib:LinearAeCtrl/Route', 'ae_calib:LinearAeCtrl/DySetpoint', 'ae_calib:LinearAeCtrl/InitExp',
   'ablc_calib:BlcTuningPara/BLC_Data', 'wb_v21:manualPara/cfg',
 ]);
 const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-// 已知数值范围(按叶键, 支持 `父键/叶键` 限定): 有 → slider, 无 → editbox; 全部核对自
-// iq_parser_v2/*_head.h 的 M4_RANGE 描述符(与 Tuning Guide 冲突处以源码为准)
-const IQ_RANGE = {
-  DampOver: [0, 1, .01], DampUnder: [0, 1, .01], DampDark2Bright: [0, 1, .01], DampBright2Dark: [0, 1, .01],
-  SlowRange: [0, 100, 1], SlowDamp: [0, 1, .01],
-  ToleranceIn: [0, 100, 1], ToleranceOut: [0, 100, 1], Evbias: [-500, 500, 1], StrBias: [-500, 500, 1],
-  Gamma_out_offset: [0, 4095, 1], CISMinFps: [1, 100, 1], CISFlip: [0, 3, 1],
-  AecRunInterval: [0, 255, 1], BlackDelay: [0, 255, 1], WhiteDelay: [0, 255, 1], FpsValue: [0, 1024, 1],
-  LumaDistTh: [0, 100, 1], LvLowTh: [0, 100, 1], LvHighTh: [0, 100, 1],
-  OEROILowTh: [0, 255, 1], HighLightTh: [0, 255, 1], LowLightTh: [0, 255, 1], MaxWeight: [0, 20, 1],
-  CCT: [0, 10000, 1], cct: [0, 10000, 1], CCRI: [-2, 2, .01],
-  'CISAgainRange/Min': [1, 64, .1], 'CISAgainRange/Max': [1, 64, .1],   // 模拟增益范围(源码[0,65535]过宽, 取实用段)
-  'CISDgainRange/Min': [1, 256, .1], 'CISDgainRange/Max': [1, 256, .1], // 数字增益范围
-  'Linear/time_update': [0, 10, 1], 'Linear/gain_update': [0, 10, 1],   // 曝光生效延迟(帧)
-  'Linear/dcg_update': [0, 10, 1],
-};
+// IQ 参数 schema(路径→{r:范围, e:枚举, s:步进}; iq_parser_v2 头文件生成, 后端 /api/iq-schema 下发)
+// 路径里数组元素以 '#' 通配(本端把数字下标映射为 '#' 再查); 查不到 → editbox 回落
+const IQ_SCHEMA_P = fetch('/api/iq-schema').then(r => r.json()).catch(() => null);
+let IQ_SCHEMA = null;
+function iqMetaOf(module, path) {
+  const smod = module.includes('/') ? module.split('/').pop() : module;   // 剥场景前缀(normal/ae_calib → ae_calib)
+  const sp = path.map(x => typeof x === 'number' ? '#' : x).join('/');
+  return (IQ_SCHEMA && IQ_SCHEMA[smod] && IQ_SCHEMA[smod][sp]) || null;
+}
 // 已知枚举(键 `父键/叶键` 优先于裸叶键): 下拉(选项短名); 当前值不在清单内回落 editbox
-// 成员核对自 iq_parser_v2/*_head.h 的 typedef enum(不含 INVALID/_MAX 边界占位)
-const IQ_ENUM = {
-  AecOpType: ['RK_AIQ_OP_MODE_AUTO', 'RK_AIQ_OP_MODE_MANUAL'],
-  GainMode: ['EXPGAIN_MODE_NONLINEAR_DB', 'EXPGAIN_MODE_LINEAR'],
-  'AecAntiFlicker/Frequency': ['AECV2_FLICKER_FREQUENCY_OFF', 'AECV2_FLICKER_FREQUENCY_50HZ',
-                               'AECV2_FLICKER_FREQUENCY_60HZ', 'AECV2_FLICKER_FREQUENCY_AUTO'],
-  'AecAntiFlicker/Mode': ['AECV2_ANTIFLICKER_NORMAL_MODE', 'AECV2_ANTIFLICKER_AUTO_MODE'],
-  MeasArea: ['AECV2_MEASURE_AREA_AUTO', 'AECV2_MEASURE_AREA_UP', 'AECV2_MEASURE_AREA_BOTTOM',
-             'AECV2_MEASURE_AREA_LEFT', 'AECV2_MEASURE_AREA_RIGHT', 'AECV2_MEASURE_AREA_CENTER'],
-  StrategyMode: ['AECV2_STRATEGY_MODE_LOWLIGHT', 'AECV2_STRATEGY_MODE_HIGHLIGHT'],
-  ExpRatioType: ['AECV2_HDR_RATIOTYPE_MODE_AUTO', 'AECV2_HDR_RATIOTYPE_MODE_FIX'],
-  'LongFrmMode/mode': ['AECV2_HDR_LONGFRMMODE_DISABLE', 'AECV2_HDR_LONGFRMMODE_AUTO',
-                       'AECV2_HDR_LONGFRMMODE_ENABLE'],
-  line_mode: ['RKAIQ_SENSOR_HDR_MODE_STAGGER', 'RKAIQ_SENSOR_HDR_MODE_DCG'],
-  hdr_mode: ['RK_AIQ_ISP_HDR_MODE_NONE', 'RK_AIQ_ISP_HDR_MODE_2_LINE_HDR', 'RK_AIQ_ISP_HDR_MODE_3_LINE_HDR',
-             'RK_AIQ_ISP_HDR_MODE_2_FRAME_HDR', 'RK_AIQ_ISP_HDR_MODE_3_FRAME_HDR'],
-  'control/mode': ['CALIB_WB_MODE_AUTO', 'CALIB_WB_MODE_MANUAL'],
-  'manualPara/mode': ['CALIB_MWB_MODE_CCT', 'CALIB_MWB_MODE_WBGAIN', 'CALIB_MWB_MODE_SCENE'],
-  scene: ['CALIB_WB_SCENE_INCANDESCENT', 'CALIB_WB_SCENE_FLUORESCENT', 'CALIB_WB_SCENE_WARM_FLUORESCENT',
-          'CALIB_WB_SCENE_DAYLIGHT', 'CALIB_WB_SCENE_CLOUDY_DAYLIGHT', 'CALIB_WB_SCENE_TWILIGHT',
-          'CALIB_WB_SCENE_SHADE'],
-  downScaleMode: ['CALIB_AWB_DS_4X4', 'CALIB_AWB_DS_8X8'],
-  multiwindowMode: ['CALIB_AWB_WIN_USELESS', 'CALIB_AWB_WIN_EXTRAWP', 'CALIB_AWB_WIN_WEIGHTWP'],
-  frameChooseMode: ['CALIB_AWB_HDR_FR_CH_MANUAL', 'CALIB_AWB_HDR_FR_CH_AUTO'],
-  HistStatsMode: ['CAM_HISTV2_MODE_Y', 'CAM_HISTV2_MODE_R', 'CAM_HISTV2_MODE_G', 'CAM_HISTV2_MODE_B', 'CAM_HISTV2_MODE_RGB_COMBINED'],  // 成员核对自 aec_head.h(不含 INVALID/MAX 边界)
-  RawStatsMode: ['CAM_RAWSTATSV2_MODE_Y', 'CAM_RAWSTATSV2_MODE_R', 'CAM_RAWSTATSV2_MODE_G', 'CAM_RAWSTATSV2_MODE_B'],
-  YRangeMode: ['CAM_YRANGEV2_MODE_FULL', 'CAM_YRANGEV2_MODE_LIMITED'],  // json 键为大写 R(源码字段名)
-  dcg_optype: ['RK_AIQ_OP_MODE_AUTO', 'RK_AIQ_OP_MODE_MANUAL'],
-};
 function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原值自动撤销)
   const key = module + '|' + path.join('.');
   if (JSON.stringify(orig) === JSON.stringify(val)) { iqEdits.delete(key); row.classList.remove('dirty'); }
   else { iqEdits.set(key, { module, path, value: val }); row.classList.add('dirty'); }
   iqSaveBar();
 }
-function iqGroup(title, open) {                    // 折叠组(对象/数组元素)
+// 折叠态持久化(localStorage 'rkIqOpen'): 键=组 id(模块|路径 / @顶层键 / aec:*), 值=开合绝对态
+let IQOPEN = {};
+try { const v = JSON.parse(localStorage.getItem('rkIqOpen') || '{}'); if (v && typeof v === 'object') IQOPEN = v; } catch {}
+const iqOpenSave = () => { try { localStorage.setItem('rkIqOpen', JSON.stringify(IQOPEN)); } catch {} };
+
+function iqGroup(title, open, buildFn, id) {       // 折叠组; buildFn=懒构建; id=折叠态持久化键
+  if (id && id in IQOPEN) open = IQOPEN[id];       // 持久态优先于默认
   const el = document.createElement('div'); el.className = 'iqnode';
   const head = document.createElement('div'); head.className = 'iqnhead';
   head.textContent = (open ? '▾ ' : '▸ ') + title;
   const body = document.createElement('div'); body.className = 'iqnbody';
   body.style.display = open ? 'block' : 'none';
-  head.onclick = () => { const o = body.style.display !== 'none';
-    body.style.display = o ? 'none' : 'block'; head.textContent = (o ? '▸ ' : '▾ ') + title; };
+  let built = !buildFn;
+  if (buildFn && open) { built = true; buildFn(); }
+  head.onclick = () => {
+    const o = body.style.display !== 'none';
+    if (o) { body.style.display = 'none'; head.textContent = '▸ ' + title; }
+    else { if (!built) { built = true; buildFn(); } body.style.display = 'block'; head.textContent = '▾ ' + title; }
+    if (id) { IQOPEN[id] = !o; iqOpenSave(); }
+  };
   el.appendChild(head); el.appendChild(body);
   return { el, body };
 }
-function iqLeaf(module, key, val, path, parentKey, box) {   // 标量叶: 按类型出控件
+function iqLeaf(module, key, val, path, box) {               // 标量叶: 按类型出控件
   const row = document.createElement('div'); row.className = 'ctl iqe';
   const mark = v => iqMark(module, path, val, v, row);
+  const meta = iqMetaOf(module, path);            // schema 元数据(函数级作用域: number/string 两分支共用)
   if (typeof val === 'boolean') {
     const lb = document.createElement('label'); lb.className = 'chk';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = val;
@@ -602,7 +575,7 @@ function iqLeaf(module, key, val, path, parentKey, box) {   // 标量叶: 按类
     lb.appendChild(cb); lb.appendChild(document.createTextNode(' ' + key));
     row.appendChild(lb);
   } else if (typeof val === 'number') {
-    const rg = IQ_RANGE[`${parentKey}/${key}`] || IQ_RANGE[key];   // 父键限定优先(通用名 Min/Max 防误伤)
+    const rg = meta && meta.r ? [meta.r[0], meta.r[1], meta.s || (Number.isInteger(val) ? 1 : .01)] : null;
     if (rg) {
       row.innerHTML = `<label>${escHtml(key)}<span class="v">${val}</span></label>`;
       const vs = row.querySelector('.v');
@@ -621,7 +594,7 @@ function iqLeaf(module, key, val, path, parentKey, box) {   // 标量叶: 按类
       row.appendChild(inp);
     }
   } else {                                         // string: 已知枚举 → radio/select, 否则 editbox
-    const opts = IQ_ENUM[`${parentKey}/${key}`] || IQ_ENUM[key];
+    const opts = meta && meta.e;                          // schema: 枚举 → 下拉(选项短名, 悬停看全名)
     row.innerHTML = `<label>${escHtml(key)}</label>`;
     if (opts && opts.includes(val)) {                   // 已知枚举 → 下拉(选项短名, 悬停看全名)
       const short = o => o.replace(/^.*_/, '');
@@ -845,20 +818,26 @@ function iqWeightGrid(module, key, val, path, box) {     // 15×15 测光权重:
   row.appendChild(grid);
   box.appendChild(row);
 }
-let aecBoxOpen = true;                                   // AEC 框折叠态(跨 pull 保持)
-let aecStepOpen = [false, false, false, false, false];   // 五步各自折叠态
+let aecBoxOpen = IQOPEN['aec:box'] !== false;   // AEC 框默认展开(收起过才记 false)               // AEC 框折叠态(持久化, 默认开)
+let aecStepOpen = Array.isArray(IQOPEN['aec:steps']) && IQOPEN['aec:steps'].length === 5
+  ? [...IQOPEN['aec:steps']] : [true, true, true, true, true];   // 五步默认展开(收起过才记)
 function aecToggleBox() {
   aecBoxOpen = !aecBoxOpen;
+  IQOPEN['aec:box'] = aecBoxOpen; iqOpenSave();
   $('aecBody').style.display = aecBoxOpen ? 'block' : 'none';
   $('aecChev').textContent = aecBoxOpen ? '▾' : '▸';
 }
 function buildAecQuick(rw, host) {                       // 五步(Guide §4.1.3 步骤序), 各步独立折叠
-  const ae = rw.ae_calib || {}, sc = rw.sensor_calib || {};
+  const sc0 = rw.main_scene && rw.main_scene[0];                 // 首场景的 ae_calib(模块身份带场景前缀)
+  const ss0 = sc0 && sc0.sub_scene && sc0.sub_scene[0];
+  const ispK = ss0 && Object.keys(ss0).find(x => /^scene_isp/.test(x));
+  const AEM = sc0 ? `${sc0.name}/ae_calib` : 'ae_calib';
+  const ae = (ss0 && ispK && ss0[ispK].ae_calib) || {}, sc = rw.sensor_calib || {};
   const at = (o, ks) => ks.reduce((a, k) => (a == null ? undefined : a[k]), o);
   const leafAt = (mod, root, keys, box) => {             // 按 json 路径出标准控件(与树同款)
     const v = at(root, keys);
     if (v === undefined || v === null || typeof v === 'object') return;
-    iqLeaf(mod, keys[keys.length - 1], v, [...keys], keys.length > 1 ? keys[keys.length - 2] : '', box);
+    iqLeaf(mod, keys[keys.length - 1], v, [...keys], box);
   };
   const steps = [
     { t: '① Sensor 曝光参数 (sensorinfo)', build: box => {
@@ -870,28 +849,29 @@ function buildAecQuick(rw, host) {                       // 五步(Guide §4.1.3
     { t: '② AE 权重表 (15×15 测光)', build: box => {
         const wg = at(ae, ['CommCtrl', 'AecGridWeight']);
         if (Array.isArray(wg) && wg.length === 225 && wg.every(x => typeof x === 'number'))
-          iqWeightGrid('ae_calib', 'AecGridWeight', wg, ['CommCtrl', 'AecGridWeight'], box);
+          iqWeightGrid(AEM, 'AecGridWeight', wg, ['CommCtrl', 'AecGridWeight'], box);
       } },
     { t: '③ AE 曝光分解 (Route)', build: box => {
         for (const k of ['TimeDot', 'GainDot']) {
           const v = at(ae, ['LinearAeCtrl', 'Route', k]);
-          if (Array.isArray(v)) iqArrayRow('ae_calib', k, v, ['LinearAeCtrl', 'Route', k], box);
+          if (Array.isArray(v)) iqArrayRow(AEM, k, v, ['LinearAeCtrl', 'Route', k], box);
         }
       } },
     { t: '④ AE 目标亮度 (DySetpoint)', build: box => {
         const dy = at(ae, ['LinearAeCtrl', 'DySetpoint']);
-        if (dy && typeof dy === 'object') iqCurveGroup('ae_calib', ['LinearAeCtrl', 'DySetpoint'], dy, box);
-        for (const k of ['ToleranceIn', 'ToleranceOut']) leafAt('ae_calib', ae, ['LinearAeCtrl', k], box);
+        if (dy && typeof dy === 'object') iqCurveGroup(AEM, ['LinearAeCtrl', 'DySetpoint'], dy, box);
+        for (const k of ['ToleranceIn', 'ToleranceOut']) leafAt(AEM, ae, ['LinearAeCtrl', k], box);
       } },
     { t: '⑤ AE 收敛速度', build: box => {
-        leafAt('ae_calib', ae, ['CommCtrl', 'AecRunInterval'], box);
+        leafAt(AEM, ae, ['CommCtrl', 'AecRunInterval'], box);
         for (const k of ['DampOver', 'DampUnder', 'DampDark2Bright', 'DampBright2Dark'])
-          leafAt('ae_calib', ae, ['CommCtrl', 'AecSpeed', k], box);
+          leafAt(AEM, ae, ['CommCtrl', 'AecSpeed', k], box);
       } },
   ];
   steps.forEach((st, i) => {
     const g = iqGroup(st.t, aecStepOpen[i]);
-    g.el.firstChild.addEventListener('click', () => { aecStepOpen[i] = !aecStepOpen[i]; });  // 折叠态记忆(重拉不回弹)
+    g.el.firstChild.addEventListener('click', () => { aecStepOpen[i] = !aecStepOpen[i];
+      IQOPEN['aec:steps'] = aecStepOpen; iqOpenSave(); });  // 折叠态持久化
     st.build(g.body);
     host.appendChild(g.el);
   });
@@ -921,40 +901,40 @@ function iqArrayRow(module, key, val, path, box) { // 基元数组: 逗号框(�
   row.appendChild(inp);
   box.appendChild(row);
 }
-function iqTree(module, obj, path, box, depth, skip) {   // 递归渲染(*_len 冗余长度字段不显示; skip=曲线已消费的 Y 键)
+function iqTree(module, obj, path, box, skip) {          // 递归渲染(严格结构; *_len=序列化冗余长度, 隐藏; null/空数组原样可见)
   for (const k of Object.keys(obj)) {
     if (/_len$/.test(k) || (skip && skip.has(k))) continue;
     const v = obj[k];
-    if (v === null) continue;
     const p = [...path, k];
-    const open = depth < 2 || IQ_OPEN.has(module + ':' + p.join('.'));  // 模块+一级默认开; 摘要原覆盖的关键叶组补开
+    if (v === null) {                                     // null 值: 原样可见
+      const n = document.createElement('div'); n.className = 'note';
+      n.textContent = `${k} = null`;
+      box.appendChild(n); continue;
+    }
+    const open = IQ_OPEN.has(module + ':' + p.join('.'));  // 默认收起, 仅关键组白名单展开
     if (Array.isArray(v)) {
-      if (v.length && v.every(x => x === null || typeof x !== 'object')) {
+      if (!v.length) continue;                            // 空数组: 无内容, 隐藏(与 *_len 同策)
+      if (v.every(x => x === null || typeof x !== 'object')) {
         if (v.length === v.filter(x => x !== null).length) { iqArrayRow(module, k, v, p, box); continue; }
       }
-      const g = iqGroup(`${k}[${v.length}]`, open);      // 对象数组: 元素各成子组
+      const g = iqGroup(`${k}[${v.length}]`, open, null, module + '|' + p.join('/'));  // 对象数组: 元素各成子组
       v.forEach((x, i) => {
         if (x !== null && typeof x === 'object') {
-          const g2 = iqGroup(`#${i}`, false);
-          iqTree(module, x, [...p, i], g2.body, depth + 1);
+          const g2 = iqGroup(`#${i}`, false, null, module + '|' + [...p, i].join('/'));
+          iqTree(module, x, [...p, i], g2.body);
           g.body.appendChild(g2.el);
         }
       });
       box.appendChild(g.el);
     } else if (typeof v === 'object') {
-      const g = iqGroup(k, open);
+      const g = iqGroup(k, open, null, module + '|' + p.join('/'));
       const consumed = iqCurveGroup(module, p, v, g.body);   // 曲线组置顶(Y 逗号框被取代)
-      iqTree(module, v, p, g.body, depth + 1, consumed);
+      iqTree(module, v, p, g.body, consumed);
       box.appendChild(g.el);
     } else {
-      iqLeaf(module, k, v, p, path.length ? path[path.length - 1] : '', box);
+      iqLeaf(module, k, v, p, box);
     }
   }
-}
-function iqToggleEdit(key) {                       // 分组整树折叠(默认开, 收起省纵向空间)
-  iqEditOpen[key] = !iqEditOpen[key];
-  $('iqedit-' + key).style.display = iqEditOpen[key] ? 'block' : 'none';
-  $('iqebtn-' + key).textContent = iqEditOpen[key] ? '▾' : '▸';
 }
 function iqSaveBar() {                            // push 按钮承载 dirty 态(计数+琥珀高亮)
   const b = $('iqBtnPush');
@@ -987,6 +967,7 @@ async function iqSave() {
 }
 let iqProbeSeq = 0;                              // Pull 并发防护: 后发探测算赢, 迟到回包丢弃
 async function loadIq() {
+  if (!IQ_SCHEMA) IQ_SCHEMA = await IQ_SCHEMA_P;         // 首次渲染前等 schema(之后走缓存; 失败=null 走回落)
   const my = ++iqProbeSeq;
   const body = $('iqBody'), file = $('iqFile');
   body.innerHTML = '<div class="note">probing…</div>';
@@ -1003,27 +984,48 @@ async function loadIq() {
     body.innerHTML = `<div class="note">${r.note || 'no data'} · ${r.files.length} files in /etc/iqfiles</div>`;
     return;
   }
-  const gh = (title, key) =>                       // 单层: 分组头整行可折叠(三角前置)
-    `<div class="iqh hasraw" onclick="iqToggleEdit('${key}')"><span class="iqraw" id="iqebtn-${key}">${iqEditOpen[key] ? '▾' : '▸'}</span>${title}</div>`;
-  body.innerHTML =
-    gh('亮度链 sensor_calib + AE', 'luma')
-    + `<div id="iqedit-luma" style="display:${iqEditOpen.luma ? 'block' : 'none'}"></div>`
-    + gh('颜色链 BLC/AWB/CCM/Gamma', 'color')
-    + `<div id="iqedit-color" style="display:${iqEditOpen.color ? 'block' : 'none'}"></div>`;
+  body.innerHTML = '';                            // 严格结构镜像: 顶层键 json 原序, 内容全由 DOM 构建挂载
   iqEdits = new Map();                             // 重探=丢弃未保存改动, 权威值重来
-  const rw = r.raw;
-  const build = (key, mods) => {                   // 分组 → 各模块一棵树(模块级默认开)
-    const host = $('iqedit-' + key);
-    for (const m of mods) {
-      if (!rw[m]) continue;
-      const g = iqGroup(m, true);
-      iqTree(m, rw[m], [], g.body, 1);
-      host.appendChild(g.el);
-    }
+  const rw = r.raw;                                // = 整个 json
+  const renderMainScene = () => {                  // main_scene → #i 场景 → sub_scene #j → scene_ispXX → 模块
+    const gMS = iqGroup('main_scene', false, null, 'main_scene|');
+    rw.main_scene.forEach((sc, i) => {
+      const gI = iqGroup(`#${i} ${sc.name}`, false, null, `main_scene|${i}`);
+      iqLeaf('main_scene', 'name', sc.name, [i, 'name'], gI.body);
+      (sc.sub_scene || []).forEach((ss, j) => {
+        const gJ = iqGroup(`sub_scene #${j} ${ss.name}`, false, null, `main_scene|${i}/${j}`);
+        iqLeaf('main_scene', 'name', ss.name, [i, 'sub_scene', j, 'name'], gJ.body);
+        const ispKey = Object.keys(ss).find(x => /^scene_isp/.test(x));
+        if (!ispKey) return;
+        const gIsp = iqGroup(ispKey, false, null, `main_scene|${i}/${j}/${ispKey}`);
+        for (const m of Object.keys(ss[ispKey] || {})) {
+          const mod = `${sc.name}/${m}`;                    // 模块身份带场景前缀(roots/schema 兼容)
+          const g2 = iqGroup(m, false, () => iqTree(mod, ss[ispKey][m], [], g2.body), mod + '|');  // 全部懒+默认收起
+          gIsp.body.appendChild(g2.el);
+        }
+        gJ.body.appendChild(gIsp.el);
+        gI.body.appendChild(gJ.el);
+      });
+      gMS.body.appendChild(gI.el);
+    });
+    body.appendChild(gMS.el);
   };
-  build('luma', ['sensor_calib', 'ae_calib']);
-  build('color', ['ablc_calib', 'wb_v21', 'ccm_calib',
-                  ...Object.keys(rw).filter(k => /^agamma_calib/.test(k))]);
+  for (const k of Object.keys(rw)) {               // 顶层: json 键序原位渲染(main_scene 到位时原位调场景树)
+    if (/_len$/.test(k)) continue;                 // 序列化冗余长度, 隐藏
+    if (k === 'main_scene') { if (Array.isArray(rw[k])) renderMainScene(); continue; }
+    if (rw[k] && typeof rw[k] === 'object' && !Array.isArray(rw[k])) {
+      const g = iqGroup(k, false, null, '@' + k);    // 默认全部收起(持久态覆盖)
+      iqTree(k, rw[k], [], g.body);
+      body.appendChild(g.el);
+    } else if (Array.isArray(rw[k])) {
+      if (!rw[k].length) continue;                 // 空数组隐藏
+      const n = document.createElement('div'); n.className = 'note';
+      n.textContent = `${k}[${rw[k].length}] (顶层数组)`;
+      body.appendChild(n);
+    } else if (rw[k] !== null && typeof rw[k] !== 'object') {
+      iqLeaf(k, k, rw[k], [k], body);
+    }
+  }
   const ab = $('aecBody');                            // 五步面板: Preview 框下(侧栏), 与树同一条 dirty/Push 链
   ab.innerHTML = '';
   buildAecQuick(rw, ab);
@@ -1142,7 +1144,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1021a (enums/ranges audited against iq_parser_v2 M4 descriptors)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1023a (logic pass: dead code purge — digest/staleness/depth/parentKey)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

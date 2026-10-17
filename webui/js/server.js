@@ -10,6 +10,9 @@ const { rg10uHalf, nv12ToRgb } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
 const { probeIq, applyPatches, sftpWrite } = require('./iq');
+// IQ 参数 schema(iq_parser_v2 头文件生成, js/iq-schema-gen.js): dist 内嵌 / dev 读文件, /api/iq-schema 供前端
+const IQ_SCHEMA = (typeof __IQ_SCHEMA__ !== 'undefined' ? __IQ_SCHEMA__ : null)
+               || (() => { try { return require('./iq-schema.json'); } catch { return null; } })();
 const { enumVideoDevs, probeMedia, cifMedia, probeFormats, probeIspFmt,
         ensureUnpacked, probeBpl, probeModes, sensorEntityOf, enumSubdevCtrls } = require('./media');
 const sharp = require('sharp');
@@ -374,6 +377,7 @@ async function route(req, res) {
   if (u.pathname === '/api/subdev-set' && req.method === 'POST') return apiSubdevSet(req, res);
 
   // ---- IQ 状态(六模块关键参数, 文件解析零接触 3A) ----
+  if (u.pathname === '/api/iq-schema') return json(res, IQ_SCHEMA || {});
   if (u.pathname === '/api/iq') {
     if (!session.conn) return json(res, { error: 'not connected' }, 503);
     const r = await probeIq(session.conn);           // 读板三跳只读探测, 探测失败走入口兜底
