@@ -396,7 +396,7 @@ async function route(req, res) {
       const text = JSON.stringify(session.iqJson, null, 1);
       if (text.length < 1024) throw Error('serialized json suspiciously small, abort');   // 防半截写废文件
       const d = new Date();
-      const bak = session.iqLoaded.replace(/\.json$/, '')
+      const bak = session.iqLoaded                                  // 全名+.bak-MMDD(不剥 .json, 与 restore glob/手工惯例一致)
         + `.bak-${d.getMonth() + 1}${String(d.getDate()).padStart(2, '0')}`;
       await execOnce(session.conn, `[ -f ${bak} ] || cp ${session.iqLoaded} ${bak}`, 10000);  // 首次 Push 定基线, 同日后续 Push 不覆盖
       await sftpWrite(session.conn, session.iqLoaded, text);
