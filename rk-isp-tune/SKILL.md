@@ -36,10 +36,12 @@ node server.js                             # 浏览器 http://localhost:8092(面
   → RGB → sharp JPEG → MJPEG，板上零依赖；radio 原地换源（`/api/source`）。
 - 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ 分辨率切换
   （modeSel 双语义：raw=sensor 档原地换档 / isp=ISP 输出梯子缩放出流）/ Focus（VCM）/
-  IQ 编辑（**主区底部左列工作台**，`/api/iq`：journalctl 回溯当前加载文件 + cat 解析，**单层可编辑树**——亮度链
-  sensor_calib/AE + 颜色链 BLC/AWB/CCM/Gamma，按值类型出控件（bool→chk/枚举→radio·select/
-  已知范围→slider/数值→editbox/数组→逗号框锁长度），关键子组默认展开；改完 `⇩ 写回板上文件`
-  （.bak-月日 备份 + sftp 覆盖，纯文件操作；重启 3A 生效，webui 不代重启）；
+  IQ 编辑（**主区底部左列工作台**，`/api/iq`：journalctl 回溯当前加载文件 + cat 解析，**严格 json 结构镜像树**——
+  全文件全模块可编辑（场景三级嵌套、多场景天然支持）；按值类型出控件（bool→chk/枚举→select/
+  范围→slider/数组→逗号框锁长度/**曲线组自动识别为可拖拽曲线**（DySetpoint/BLC/伽马等，ISO 对数横轴）/
+  真矩阵→网格），元数据来自 `iq-schema.json`（`iq-schema-gen.js` 从 iq_parser_v2 头文件 M4 描述符生成）；
+  改完 `Push` = 写回板上文件（.bak-月日 基线备份+滚动保留 3 份）+ **自动重启 3A 生效**
+  （ISP 源走停流→重启→复流序列，"3A 零被动操作"的唯一显式例外），`Pull` 重拉 / `Restore` 回最近备份；
   参数语义见 references/iq-json-key-params.md）/
   快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。
 - **sensor 直控** = 唯一本板安全可用的实时调参：滑块直写 subdev（白名单+读回校验，

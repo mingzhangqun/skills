@@ -182,7 +182,8 @@ async function setupStreamFmt(conn) {
   session.fmt = f;
 }
 
-// 3A 零操作: webui 对 rkaiq 不做任何 stop/start——任何 3A 侧操作都可能搅坏管线态
+// 3A 零被动操作: webui 不做任何环境性的 rkaiq stop/start——被动搅动会坏管线态。
+//   唯一例外: /api/iq/save 显式带 restart(用户 confirm 过的 Push), 走 停流→重启→复流 序列
 
 // ISP 输出分辨率梯子: 基准=模式表最大档(=boot 默认档=rkaiq 引擎准备档, 与当前 sensor 档无关)
 // 的 1/8 1/4 1/2 1(最小 32, 奇数+1 保 NV12 偶对齐; 去重保序)
@@ -395,8 +396,8 @@ async function route(req, res) {
     if (!session.iqJson) return json(res, { error: 'no IQ probed (pull first)' }, 409);
     session.iqBusy = true;                        // 防重入: 双击 Push/双标签页交错 cp+sftp
     try {
-      const { patches } = await readJson(req);
-      applyPatches(session.iqJson, session.iqRoots, patches || []);
+      const body = await readJson(req);
+      applyPatches(session.iqJson, session.iqRoots, body.patches || []);
       const text = JSON.stringify(session.iqJson, null, 1);
       if (text.length < 1024) throw Error('serialized json suspiciously small, abort');   // 防半截写废文件
       const d = new Date();
@@ -409,9 +410,20 @@ async function route(req, res) {
           `ls -1 ${session.iqLoaded}.bak-* 2>/dev/null | grep -E "\\.bak-[0-9]{3,4}(-[0-9]+)?$"`
           + ` | sort -r | tail -n +4 | xargs -r rm -f`, 10000);
       } catch (e) { slog(`[iq] backup prune failed (non-fatal): ${e.message}`, 'warn'); }
-      slog(`[iq] wrote ${session.iqLoaded} (${text.length}B, ${patches.length} patches, backup ${bak.split('/').pop()})`
-         + ' — restart 3A to apply: systemctl restart rkaiq_3A', 'ok');
-      return json(res, { ok: true, bytes: text.length, backup: bak.split('/').pop() });
+      let restarted = false;
+      if (body.restart) {                       // 显式重启(用户 Push confirm 过): 新 IQ 即刻生效
+        const restart3A = () => execOnce(session.conn,
+          'systemctl restart rkaiq_3A 2>/dev/null || { killall rkaiq_3A_server 2>/dev/null;'
+          + ' sleep 1; /etc/init.d/S40rkaiq_3A start; }', 20000);
+        if (session.source === 'isp' && session.src)            // ISP 源: 停流→重启→复流(流开着重启会有黑帧/管线态残留前科)
+          await rekeyStream(600, async () => { await restart3A(); await sleep(1500); });
+        else { await restart3A(); await sleep(500); }           // raw 源(rkcif 直采)与 3A 无关, 直接重启
+        restarted = true;
+        slog('[iq] 3A server restarted — new IQ live', 'ok');
+      }
+      slog(`[iq] wrote ${session.iqLoaded} (${text.length}B, ${(body.patches || []).length} patches,`
+         + ` backup ${bak.split('/').pop()}${restarted ? ', 3A restarted' : ' — restart 3A to apply: systemctl restart rkaiq_3A'})`, 'ok');
+      return json(res, { ok: true, bytes: text.length, backup: bak.split('/').pop(), restarted });
     } catch (e) {
       slog(`[iq] save failed: ${e.message}`, 'err');
       return json(res, { ok: false, error: e.message }, 400);

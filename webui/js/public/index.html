@@ -956,11 +956,11 @@ async function iqRestore() {                      // 从板上最近 .bak-MMDD �
 async function iqSave() {
   if (!iqEdits.size) { clog('iq: 无改动'); return; }
   const file = iqLoadedName.split('/').pop();
-  if (!confirm(`写回 ${file} ?\n\n${iqEdits.size} 处改动\n原文件备份为 .bak-月日\n\n写回后需重启 3A 生效 (systemctl restart rkaiq_3A) — webui 不代重启`)) return;
+  if (!confirm(`写回 ${file} ?\n\n${iqEdits.size} 处改动, 备份 .bak-月日\n\n写回后自动重启 3A 使参数生效(ISP 预览短暂中断 ~3s), 继续?`)) return;
   try {
-    const r = await post('/api/iq/save', { patches: [...iqEdits.values()] });
+    const r = await post('/api/iq/save', { patches: [...iqEdits.values()], restart: true });
     if (r.ok) {
-      clog(`iq: 已写回 ${file} (${r.bytes}B, 备份 ${r.backup}) — 重启 3A 生效: systemctl restart rkaiq_3A`, 'ok');
+      clog(`iq: 已写回 ${file} (${r.bytes}B, 备份 ${r.backup})${r.restarted ? ' + 3A 已重启, 新参数已生效' : ' — 重启 3A 生效: systemctl restart rkaiq_3A'}`, 'ok');
       loadIq();   // 自动重拉: 控件 orig 闭包重置为已写盘值(不清则拖回已 Push 值会被误判 dirty)
     } else clog(`iq: 写回失败 — ${r.error}`, 'err');
   } catch (e) { clog(`iq: 写回失败 — ${e}`, 'err'); }
@@ -1144,7 +1144,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1023a (logic pass: dead code purge — digest/staleness/depth/parentKey)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1023b (Push restarts 3A: stop→restart→rekey stream)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)
