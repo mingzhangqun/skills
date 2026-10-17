@@ -33,7 +33,8 @@
   #fmtbox .chkrow { gap: 4px; }             /* 两个勾选项同行平分 */
   #fmtcur { font: 11px/1.5 "JetBrains Mono", monospace; color: #8b93a0; }
   /* ---- IQ 面板(主区底部左列工作台; 按值类型渲染控件) ---- */
-  #iqbox h2 { display: flex; align-items: center; gap: 6px; }
+  #iqbox h2 { display: flex; align-items: center; gap: 6px;
+              font-size: 15px; margin: 4px 0 10px; color: #e6e9ee; }  /* 与 #panel h2(Connection/Preview)同款 */
   #iqFile { flex: 1; min-width: 0; font: 10.5px "JetBrains Mono", monospace; color: #8b93a0;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* 文件名超长省略 */
   .iqh { font-size: 10.5px; color: #64748b; margin: 6px 0 0; }   /* 分组小标: 亮度链/颜色链 */
@@ -657,6 +658,95 @@ function iqCurveRow(module, key, val, path, box) {
   row.appendChild(svg);
   box.appendChild(row);
 }
+// ---- 通用曲线组: 同父对象下等长数值数组(1 条 X + N 条 Y)→ 多系列可拖拽曲线(Y 系列逗号框被取代, X 框保留) ----
+const IQ_X_KEYS = new Set(['ExpLevel', 'LExpLevel', 'MExpLevel', 'SExpLevel', 'ISO', 'Iso', 'iso',
+                           'OEpdf', 'gains', 'gain', 'lumaValue', 'lumapoint', 'luma_point', 'cct']);
+const IQ_COLORS = ['#6fb3ff', '#6ecf7e', '#fbbf24', '#e07070', '#b48ead', '#67c3e8'];
+function iqCurveInfo(obj) {                       // 直接子数组里挑 X: 已知键名优先, 否则首个严格递增(长度≥6)
+  const arrs = Object.entries(obj).filter(([, v]) =>
+    Array.isArray(v) && v.length >= 4 && v.every(x => typeof x === 'number'));
+  if (arrs.length < 2) return null;
+  let x = arrs.find(([k]) => IQ_X_KEYS.has(k));
+  if (!x) x = arrs.find(([, v]) => v.length >= 6 && v.every((a, i) => i === 0 || a > v[i - 1]));
+  if (!x) return null;
+  const ys = arrs.filter(([k, v]) => k !== x[0] && v.length === x[1].length);
+  return ys.length ? { x, ys } : null;
+}
+function iqCurveGroup(module, path, obj, box) {    // 渲染多系列曲线(拖任意系列的点); 返回已消费的 Y 键集
+  const ci = iqCurveInfo(obj);
+  if (!ci) return null;
+  const [xk, xv] = ci.x;
+  const row = document.createElement('div'); row.className = 'ctl iqe';
+  row.innerHTML = `<label>${escHtml(path.length ? path[path.length - 1] : '')} · x=${escHtml(xk)}<span class="v"></span></label>`;
+  const info = row.querySelector('.v');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 1000 260');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.style.cssText = 'width:100%;height:110px;background:#101216;'
+                    + 'border:1px solid #2e333d;border-radius:4px;touch-action:none;cursor:crosshair';
+  const W = 1000, H = 260, PAD = 8;
+  const xmin = Math.min(...xv), xmax = Math.max(...xv);
+  const useLog = xv.every(v => v > 0) && xmax / xmin > 100;   // ISO 类跨 decade → 对数 X
+  const lg = v => Math.log10(v);
+  const xn = v => useLog ? (lg(v) - lg(xmin)) / (lg(xmax) - lg(xmin) || 1) : (v - xmin) / (xmax - xmin || 1);
+  const px = i => PAD + xn(xv[i]) * (W - 2 * PAD);
+  let ymin = Infinity, ymax = -Infinity;
+  for (const [, v] of ci.ys) for (const y of v) { ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }
+  if (ymin === ymax) { ymin -= 1; ymax += 1; }
+  const pad = (ymax - ymin) * .05; ymin -= pad; ymax += pad;
+  const py = v => PAD + (1 - (v - ymin) / (ymax - ymin)) * (H - 2 * PAD);
+  const mk = (tag, attrs) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]); return el; };
+  const orig = ci.ys.map(([, v]) => v);
+  const cur = ci.ys.map(([, v]) => [...v]);
+  const isInt = orig.every(a => a.every(x => Number.isInteger(x)));
+  const elems = ci.ys.map((sy, si) => {
+    const c = IQ_COLORS[si % IQ_COLORS.length];
+    const poly = mk('polyline', { fill: 'none', stroke: c, 'stroke-width': 2,
+                                  'vector-effect': 'non-scaling-stroke' });
+    const dots = sy[1].map((v, i) => mk('circle', { cx: px(i), cy: py(v), r: 5, fill: c }));
+    return { poly, dots };
+  });
+  const redraw = () => elems.forEach((e, si) => {
+    e.poly.setAttribute('points', cur[si].map((v, i) => px(i) + ',' + py(v)).join(' '));
+    cur[si].forEach((v, i) => e.dots[i].setAttribute('cy', py(v)));
+  });
+  redraw();
+  svg.appendChild(mk('line', { x1: 0, y1: H - PAD, x2: W, y2: H - PAD, stroke: '#2e333d',
+                              'vector-effect': 'non-scaling-stroke' }));   // X 基线
+  for (const e of elems) { svg.appendChild(e.poly); e.dots.forEach(d => svg.appendChild(d)); }
+  let drag = null;                                  // {si, pi}
+  const pick = (cx, cy) => {                        // 全系列最近点(像素距离)
+    const r = svg.getBoundingClientRect();
+    let best = null, bd = 1e9;
+    elems.forEach((e, si) => e.dots.forEach((d, pi) => {
+      const dx = (d.cx.baseVal.value / W) * r.width - cx, dy = (d.cy.baseVal.value / H) * r.height - cy;
+      const dd = dx * dx + dy * dy;
+      if (dd < bd) { bd = dd; best = { si, pi }; }
+    }));
+    return best;
+  };
+  svg.addEventListener('pointerdown', e => {
+    const r = svg.getBoundingClientRect();
+    drag = pick(e.clientX - r.left, e.clientY - r.top);
+    if (drag) svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const r = svg.getBoundingClientRect();
+    let v = ymin + (1 - (e.clientY - r.top) / r.height) * (ymax - ymin);
+    v = Math.max(ymin, Math.min(ymax, isInt ? Math.round(v) : Math.round(v * 1000) / 1000));
+    cur[drag.si][drag.pi] = v; redraw();
+    info.textContent = `${ci.ys[drag.si][0]}[${drag.pi}] x=${xv[drag.pi]} → ${v}`;
+    iqMark(module, [...path, ci.ys[drag.si][0]], orig[drag.si], [...cur[drag.si]], row);
+  });
+  const up = () => { drag = null; };
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', up);
+  row.appendChild(svg);
+  box.appendChild(row);
+  return new Set(ci.ys.map(([k]) => k));
+}
 function iqArrayRow(module, key, val, path, box) { // 基元数组: 逗号框(锁元素个数, 防改崩 schema)
   if (key === 'Gamma_curve' && val.length === 49 && val.every(x => typeof x === 'number'))
     return iqCurveRow(module, key, val, path, box);         // 49 点 gamma 走曲线编辑器
@@ -679,9 +769,9 @@ function iqArrayRow(module, key, val, path, box) { // 基元数组: 逗号框(�
   row.appendChild(inp);
   box.appendChild(row);
 }
-function iqTree(module, obj, path, box, depth) {   // 递归渲染(*_len 冗余长度字段不显示)
+function iqTree(module, obj, path, box, depth, skip) {   // 递归渲染(*_len 冗余长度字段不显示; skip=曲线已消费的 Y 键)
   for (const k of Object.keys(obj)) {
-    if (/_len$/.test(k)) continue;
+    if (/_len$/.test(k) || (skip && skip.has(k))) continue;
     const v = obj[k];
     if (v === null) continue;
     const p = [...path, k];
@@ -701,7 +791,8 @@ function iqTree(module, obj, path, box, depth) {   // 递归渲染(*_len 冗余�
       box.appendChild(g.el);
     } else if (typeof v === 'object') {
       const g = iqGroup(k, open);
-      iqTree(module, v, p, g.body, depth + 1);
+      const consumed = iqCurveGroup(module, p, v, g.body);   // 曲线组置顶(Y 逗号框被取代)
+      iqTree(module, v, p, g.body, depth + 1, consumed);
       box.appendChild(g.el);
     } else {
       iqLeaf(module, k, v, p, path.length ? path[path.length - 1] : '', box);
@@ -758,8 +849,8 @@ async function loadIq() {
     body.innerHTML = `<div class="note">${r.note || 'no data'} · ${r.files.length} files in /etc/iqfiles</div>`;
     return;
   }
-  const gh = (title, key) =>                       // 单层: 分组头整行可折叠(摘要行已并入树)
-    `<div class="iqh hasraw" onclick="iqToggleEdit('${key}')">${title}<span class="iqraw" id="iqebtn-${key}">${iqEditOpen[key] ? '▾' : '▸'}</span></div>`;
+  const gh = (title, key) =>                       // 单层: 分组头整行可折叠(三角前置)
+    `<div class="iqh hasraw" onclick="iqToggleEdit('${key}')"><span class="iqraw" id="iqebtn-${key}">${iqEditOpen[key] ? '▾' : '▸'}</span>${title}</div>`;
   body.innerHTML =
     gh('亮度链 sensor_calib + AE', 'luma')
     + `<div id="iqedit-luma" style="display:${iqEditOpen.luma ? 'block' : 'none'}"></div>`
@@ -890,7 +981,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1018p (logbox/iqbox border-box → right edge fits)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1019a (generic curve groups: DySetpoint/BLC/BackLight/… )');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)
