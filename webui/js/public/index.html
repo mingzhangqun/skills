@@ -32,6 +32,35 @@
   #fmtbox input[type=radio] { width: auto; margin-bottom: 0; accent-color: #2a4a75; }
   #fmtbox .chkrow { gap: 4px; }             /* 两个勾选项同行平分 */
   #fmtcur { font: 11px/1.5 "JetBrains Mono", monospace; color: #8b93a0; }
+  /* ---- IQ 面板(六模块关键参数, 文件解析) ---- */
+  #iqbox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
+           display: none; }
+  #iqbox h2 { display: flex; align-items: center; gap: 6px; }
+  #iqFile { flex: 1; min-width: 0; font: 10.5px "JetBrains Mono", monospace; color: #8b93a0;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* 文件名超长省略 */
+  #iqbox h2 button { width: auto; margin: 0; padding: 2px 8px; font-size: 11px; opacity: .75; }
+  .iqh { font-size: 10.5px; color: #64748b; margin: 6px 0 0; }   /* 分组小标: 亮度链/颜色链 */
+  .iqh .iqraw { color: #4a90d9; margin-left: auto; cursor: pointer; }   /* 分组折叠钮 */
+  .iqh.hasraw { display: flex; align-items: center; gap: 4px; }
+  .iqst { font-size: 10.5px; margin: 2px 0 0; }
+  .iqst.ok { color: #6ecf7e; }                    /* 引擎已加载当前文件 */
+  .iqst.warn { color: #fbbf24; }                  /* 文件比最近一次加载新: 改了没重启 */
+  /* ---- IQ 编辑表单(按值类型渲染控件) ---- */
+  .iqnode { margin: 2px 0; }
+  .iqnhead { font-size: 11px; color: #aab3bf; cursor: pointer; margin-top: 5px; user-select: none; }
+  .iqnhead:hover { color: #d7dce3; }
+  .iqnbody { margin-left: 9px; border-left: 2px solid #2e333d; padding-left: 6px; }  /* 层级缩进 */
+  .iqe input[type=text], .iqe select { width: 100%; margin-bottom: 0; font-size: 12px; }
+  .iqe input[type=range] { border: 0; padding: 0; margin-bottom: 0; width: 100%;
+                           background: none; accent-color: #2a4a75; }   /* 抵消 #panel input 通用样式 */
+  .iqe input[type=radio], .iqe input[type=checkbox] { width: auto; margin-bottom: 0; accent-color: #2a4a75; }
+  .iqe label.r { display: inline-flex; align-items: center; gap: 4px; font-size: 12px;
+                 color: #aab3bf; cursor: pointer; margin-right: 12px; }  /* 枚举 radio 行 */
+  .iqe.dirty > label { color: #fbbf24; }                        /* 改动高亮(未保存) */
+  .iqe.dirty input[type=text], .iqe.dirty select { border-color: #fbbf24; }
+  #iqSaveRow { margin-top: 8px; }
+  #iqSaveRow button { margin-top: 0; }
+  #iqDirtyN { font-size: 11px; color: #64748b; margin: 3px 0; }
   /* ---- 调参面板 ---- */
   #tunebox { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
              display: none; }
@@ -115,6 +144,14 @@
       <label class="chk"><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ Flip</label>
     </div>
     <div class="note">Mirror/Flip: display only. Sensor modes &amp; controls: Sensor source. ISP: output 1/8–1/1.</div>
+  </div>
+  <div id="iqbox">                            <!-- IQ 概览: 六模块摘要 + 可编辑表单(文件解析, 写回板上文件) -->
+    <h2>IQ<span id="iqFile"></span><button onclick="loadIq()" title="re-probe (after redeploy + 3A restart)">↻</button></h2>
+    <div id="iqBody"><div class="note">probing…</div></div>
+    <div id="iqSaveRow" style="display:none">
+      <div id="iqDirtyN"></div>
+      <button onclick="iqSave()">⇩ 写回板上文件</button>
+    </div>
   </div>
   <div id="tunebox">
     <div id="sensorbox" style="display:none">
@@ -442,6 +479,235 @@ function sensSet(name, value, isGain, vcm) {
 function snapshot() {                    // 结果由服务端 slog 进 log 窗(raw 阶段面板提示不可见)
   fetch('/api/snapshot').catch(() => {});
 }
+
+// ---- IQ 面板: /api/iq 文件解析六模块关键参数(亮度链 sensor_calib+AE, 颜色链 BLC/AWB/CCM/Gamma);
+//      语义/调参方向见 rk-isp-tune/references/iq-json-key-params.md;
+//      分组 edit 开关 → 按值类型渲染可编辑表单(bool→chk / 已知枚举→radio|select / 已知范围→slider /
+//      其余数值→editbox / 数组→逗号框(锁元素个数) / 对象→折叠组); 改动收集 → /api/iq/save 写回板上文件 ----
+let iqEdits = new Map();                          // `${module}|${path}` → {module,path,value}(仅已改动项)
+let iqEditOpen = { luma: true, color: true };
+let iqLoadedName = '';
+// 深层但常调的关键组(模块:相对路径): 默认展开(其余 depth≥2 收起)
+const IQ_OPEN = new Set([
+  'sensor_calib:resolution', 'sensor_calib:CISExpUpdate/Linear',
+  'ae_calib:LinearAeCtrl/Route', 'ae_calib:LinearAeCtrl/DySetpoint', 'ae_calib:LinearAeCtrl/InitExp',
+  'ablc_calib:BlcTuningPara/BLC_Data', 'wb_v21:manualPara/cfg',
+]);
+const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// 已知数值范围(按叶键): 有 → slider, 无 → editbox
+const IQ_RANGE = {
+  DampOver: [0, 1, .01], DampUnder: [0, 1, .01], DampDark2Bright: [0, 1, .01], DampBright2Dark: [0, 1, .01],
+  ToleranceIn: [0, 100, 1], ToleranceOut: [0, 100, 1], Evbias: [-200, 200, 1],
+  Gamma_out_offset: [-2048, 2048, 1], CISMinFps: [1, 120, 1], CISFlip: [0, 3, 1],
+};
+// 已知枚举(键 `父键/叶键` 优先于裸叶键): 2 项 → radio, ≥3 项 → select; 当前值不在清单内回落 editbox
+const IQ_ENUM = {
+  AecOpType: ['RK_AIQ_OP_MODE_AUTO', 'RK_AIQ_OP_MODE_MANUAL'],
+  GainMode: ['EXPGAIN_MODE_NONLINEAR_DB', 'EXPGAIN_MODE_LINEAR'],
+  'AecAntiFlicker/Frequency': ['AECV2_FLICKER_FREQUENCY_50HZ', 'AECV2_FLICKER_FREQUENCY_60HZ'],
+  'AecAntiFlicker/Mode': ['AECV2_ANTIFLICKER_NORMAL_MODE', 'AECV2_ANTIFLICKER_AUTO_MODE'],
+  line_mode: ['RKAIQ_SENSOR_HDR_MODE_STAGGER', 'RKAIQ_SENSOR_HDR_MODE_DCG'],
+  hdr_mode: ['RK_AIQ_ISP_HDR_MODE_NONE', 'RK_AIQ_ISP_HDR_MODE_2_LINE_HDR', 'RK_AIQ_ISP_HDR_MODE_3_LINE_HDR',
+             'RK_AIQ_ISP_HDR_MODE_2_FRAME_HDR', 'RK_AIQ_ISP_HDR_MODE_3_FRAME_HDR'],
+  'control/mode': ['CALIB_WB_MODE_AUTO', 'CALIB_WB_MODE_MANUAL'],
+  HistStatsMode: ['CAM_HISTV2_MODE_Y', 'CAM_HISTV2_MODE_R', 'CAM_HISTV2_MODE_G', 'CAM_HISTV2_MODE_B', 'CAM_HISTV2_MODE_RGB'],
+  RawStatsMode: ['CAM_RAWSTATSV2_MODE_Y', 'CAM_RAWSTATSV2_MODE_R', 'CAM_RAWSTATSV2_MODE_G', 'CAM_RAWSTATSV2_MODE_B'],
+  YrangeMode: ['CAM_YRANGEV2_MODE_FULL', 'CAM_YRANGEV2_MODE_LIMITED'],
+  dcg_optype: ['RK_AIQ_OP_MODE_AUTO', 'RK_AIQ_OP_MODE_MANUAL'],
+};
+function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原值自动撤销)
+  const key = module + '|' + path.join('.');
+  if (JSON.stringify(orig) === JSON.stringify(val)) { iqEdits.delete(key); row.classList.remove('dirty'); }
+  else { iqEdits.set(key, { module, path, value: val }); row.classList.add('dirty'); }
+  iqSaveBar();
+}
+function iqGroup(title, open) {                    // 折叠组(对象/数组元素)
+  const el = document.createElement('div'); el.className = 'iqnode';
+  const head = document.createElement('div'); head.className = 'iqnhead';
+  head.textContent = (open ? '▾ ' : '▸ ') + title;
+  const body = document.createElement('div'); body.className = 'iqnbody';
+  body.style.display = open ? 'block' : 'none';
+  head.onclick = () => { const o = body.style.display !== 'none';
+    body.style.display = o ? 'none' : 'block'; head.textContent = (o ? '▸ ' : '▾ ') + title; };
+  el.appendChild(head); el.appendChild(body);
+  return { el, body };
+}
+function iqLeaf(module, key, val, path, parentKey, box) {   // 标量叶: 按类型出控件
+  const row = document.createElement('div'); row.className = 'ctl iqe';
+  const mark = v => iqMark(module, path, val, v, row);
+  if (typeof val === 'boolean') {
+    const lb = document.createElement('label'); lb.className = 'chk';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = val;
+    cb.onchange = () => mark(cb.checked);
+    lb.appendChild(cb); lb.appendChild(document.createTextNode(' ' + key));
+    row.appendChild(lb);
+  } else if (typeof val === 'number') {
+    const rg = IQ_RANGE[key];
+    if (rg) {
+      row.innerHTML = `<label>${escHtml(key)}<span class="v">${val}</span></label>`;
+      const vs = row.querySelector('.v');
+      const inp = document.createElement('input'); inp.type = 'range';
+      inp.min = rg[0]; inp.max = rg[1]; inp.step = rg[2]; inp.value = val;
+      inp.oninput = () => { vs.textContent = inp.value; mark(+inp.value); };
+      row.appendChild(inp);
+    } else {
+      row.innerHTML = `<label>${escHtml(key)}</label>`;
+      const inp = document.createElement('input'); inp.type = 'text'; inp.value = val;
+      inp.onchange = () => {
+        const v = parseFloat(inp.value);
+        if (isNaN(v)) { inp.value = val; clog(`iq: ${key} 非数字, 已还原`, 'err'); return; }
+        mark(v);
+      };
+      row.appendChild(inp);
+    }
+  } else {                                         // string: 已知枚举 → radio/select, 否则 editbox
+    const opts = IQ_ENUM[`${parentKey}/${key}`] || IQ_ENUM[key];
+    row.innerHTML = `<label>${escHtml(key)}</label>`;
+    if (opts && opts.includes(val)) {
+      const short = o => o.replace(/^.*_/, '');
+      if (opts.length === 2) {
+        const rr = document.createElement('div');
+        for (const o of opts) {
+          const lb = document.createElement('label'); lb.className = 'r'; lb.title = o;
+          const rb = document.createElement('input'); rb.type = 'radio';
+          rb.name = 'iqr' + module + path.join('_'); rb.checked = o === val;
+          rb.onchange = () => mark(o);
+          lb.appendChild(rb); lb.appendChild(document.createTextNode(' ' + short(o)));
+          rr.appendChild(lb);
+        }
+        row.appendChild(rr);
+      } else {
+        const sel = document.createElement('select');
+        for (const o of opts) sel.appendChild(Object.assign(document.createElement('option'),
+          { value: o, textContent: short(o), title: o }));
+        sel.value = val;
+        sel.onchange = () => mark(sel.value);
+        row.appendChild(sel);
+      }
+    } else {
+      const inp = document.createElement('input'); inp.type = 'text'; inp.value = val;
+      inp.onchange = () => mark(inp.value.trim());
+      row.appendChild(inp);
+    }
+  }
+  box.appendChild(row);
+}
+function iqArrayRow(module, key, val, path, box) { // 基元数组: 逗号框(锁元素个数, 防改崩 schema)
+  const row = document.createElement('div'); row.className = 'ctl iqe';
+  row.innerHTML = `<label>${escHtml(key)}<span class="v">${val.length}</span></label>`;
+  const inp = document.createElement('input'); inp.type = 'text';
+  inp.value = val.join(',');
+  const isNum = val.every(x => typeof x === 'number');
+  inp.onchange = () => {
+    const parts = inp.value.split(',').map(s => s.trim());
+    if (parts.length !== val.length) {
+      inp.value = val.join(',');
+      clog(`iq: ${key} 元素个数须保持 ${val.length}(只改值不改长)`, 'err'); return;
+    }
+    if (isNum && parts.some(s => s === '' || isNaN(+s))) {
+      inp.value = val.join(','); clog(`iq: ${key} 含非数字, 已还原`, 'err'); return;
+    }
+    iqMark(module, path, val, isNum ? parts.map(Number) : parts, row);
+  };
+  row.appendChild(inp);
+  box.appendChild(row);
+}
+function iqTree(module, obj, path, box, depth) {   // 递归渲染(*_len 冗余长度字段不显示)
+  for (const k of Object.keys(obj)) {
+    if (/_len$/.test(k)) continue;
+    const v = obj[k];
+    if (v === null) continue;
+    const p = [...path, k];
+    const open = depth < 2 || IQ_OPEN.has(module + ':' + p.join('.'));  // 模块+一级默认开; 摘要原覆盖的关键叶组补开
+    if (Array.isArray(v)) {
+      if (v.length && v.every(x => x === null || typeof x !== 'object')) {
+        if (v.length === v.filter(x => x !== null).length) { iqArrayRow(module, k, v, p, box); continue; }
+      }
+      const g = iqGroup(`${k}[${v.length}]`, open);      // 对象数组: 元素各成子组
+      v.forEach((x, i) => {
+        if (x !== null && typeof x === 'object') {
+          const g2 = iqGroup(`#${i}`, false);
+          iqTree(module, x, [...p, i], g2.body, depth + 1);
+          g.body.appendChild(g2.el);
+        }
+      });
+      box.appendChild(g.el);
+    } else if (typeof v === 'object') {
+      const g = iqGroup(k, open);
+      iqTree(module, v, p, g.body, depth + 1);
+      box.appendChild(g.el);
+    } else {
+      iqLeaf(module, k, v, p, path.length ? path[path.length - 1] : '', box);
+    }
+  }
+}
+function iqToggleEdit(key) {                       // 分组整树折叠(默认开, 收起省纵向空间)
+  iqEditOpen[key] = !iqEditOpen[key];
+  $('iqedit-' + key).style.display = iqEditOpen[key] ? 'block' : 'none';
+  $('iqebtn-' + key).textContent = iqEditOpen[key] ? '▾' : '▸';
+}
+function iqSaveBar() {
+  if (!$('iqSaveRow')) return;
+  $('iqDirtyN').textContent = iqEdits.size ? `${iqEdits.size} 处改动未保存` : '无未保存改动';
+}
+async function iqSave() {
+  if (!iqEdits.size) { clog('iq: 无改动'); return; }
+  const file = iqLoadedName.split('/').pop();
+  if (!confirm(`写回 ${file} ?\n\n${iqEdits.size} 处改动\n原文件备份为 .bak-月日\n\n写回后需重启 3A 生效 (systemctl restart rkaiq_3A) — webui 不代重启`)) return;
+  try {
+    const r = await post('/api/iq/save', { patches: [...iqEdits.values()] });
+    if (r.ok) {
+      clog(`iq: 已写回 ${file} (${r.bytes}B, 备份 ${r.backup}) — 重启 3A 生效: systemctl restart rkaiq_3A`, 'ok');
+      iqEdits.clear();                                   // 已落盘, dirty 态清零(↻ 重探拿权威值)
+      document.querySelectorAll('.iqe.dirty').forEach(x => x.classList.remove('dirty'));
+      iqSaveBar();
+    } else clog(`iq: 写回失败 — ${r.error}`, 'err');
+  } catch (e) { clog(`iq: 写回失败 — ${e}`, 'err'); }
+}
+async function loadIq() {
+  const body = $('iqBody'), file = $('iqFile');
+  body.innerHTML = '<div class="note">probing…</div>';
+  let r;
+  try { r = await (await fetch('/api/iq')).json(); }
+  catch (e) { body.innerHTML = `<div class="note">probe failed: ${e}</div>`; return; }
+  if (r.error) { body.innerHTML = `<div class="note">${r.error}</div>`; return; }
+  file.textContent = (r.loaded || '').split('/').pop() || '(no record)';
+  iqLoadedName = r.loaded || '';
+  if (!r.raw) {                                   // 未加载/xml/解析失败: 只报清单
+    $('iqSaveRow').style.display = 'none';
+    body.innerHTML = `<div class="note">${r.note || 'no data'} · ${r.files.length} files in /etc/iqfiles</div>`;
+    return;
+  }
+  const gh = (title, key) =>                       // 单层: 分组头 + 整树折叠钮(摘要行已并入树)
+    `<div class="iqh hasraw">${title}<span class="iqraw" id="iqebtn-${key}" title="collapse" onclick="iqToggleEdit('${key}')">${iqEditOpen[key] ? '▾' : '▸'}</span></div>`;
+  // 生效状态: 文件 mtime vs 引擎最近一次加载时刻(时刻显示为宿主本地时间)
+  const st = r.stale === true
+    ? `<div class="iqst warn">⚠ 文件比引擎最近一次加载新 — 重启 3A 生效 (systemctl restart rkaiq_3A), 然后 ↻</div>`
+    : (r.loadEpoch ? `<div class="iqst ok">✓ 引擎已加载当前文件 (加载于 ${new Date(r.loadEpoch * 1000).toTimeString().slice(0, 8)})</div>` : '');
+  body.innerHTML =
+    st
+    + gh('亮度链 sensor_calib + AE', 'luma')
+    + `<div id="iqedit-luma" style="display:${iqEditOpen.luma ? 'block' : 'none'}"></div>`
+    + gh('颜色链 BLC/AWB/CCM/Gamma', 'color')
+    + `<div id="iqedit-color" style="display:${iqEditOpen.color ? 'block' : 'none'}"></div>`;
+  iqEdits = new Map();                             // 重探=丢弃未保存改动, 权威值重来
+  const rw = r.raw;
+  const build = (key, mods) => {                   // 分组 → 各模块一棵树(模块级默认开)
+    const host = $('iqedit-' + key);
+    for (const m of mods) {
+      if (!rw[m]) continue;
+      const g = iqGroup(m, true);
+      iqTree(m, rw[m], [], g.body, 1);
+      host.appendChild(g.el);
+    }
+  };
+  build('luma', ['sensor_calib', 'ae_calib']);
+  build('color', ['ablc_calib', 'wb_v21', 'ccm_calib',
+                  ...Object.keys(rw).filter(k => /^agamma_calib/.test(k))]);
+  $('iqSaveRow').style.display = 'block';
+  iqSaveBar();
+  clog(`iq: ${file.textContent} ✓`);
+}
 function applyOrient() {          // 镜像/翻转纯显示层, 偏好存 localStorage
   img.classList.toggle('mirror', $('cbMirror').checked);
   img.classList.toggle('flip', $('cbFlip').checked);
@@ -495,6 +761,9 @@ async function refresh() {
       if (rd && !rd.checked) rd.checked = true;
     }
     if (!fb.dataset.modes) { fb.dataset.modes = '1'; loadModes(); }   // 每会话枚举一次
+    const iqb = $('iqbox');                       // IQ 面板: 双源都显示(与预览源无关), 每会话探一次
+    iqb.style.display = 'block';
+    if (!iqb.dataset.iq) { iqb.dataset.iq = '1'; loadIq(); }
     di.style.display = 'block';
     di.innerHTML = `<div class="t">${s.hostname || '--'}</div>`
       + `⏱ ${s.time || '--'}<br>CPU ${s.cpu || '--'}<br>RAM ${s.ram || '--'}<br>`
@@ -508,6 +777,10 @@ async function refresh() {
       delete fb.dataset.modes; curMode = null; curHost = null;
       $('modeSel').innerHTML = '';
     }
+    const iqb = $('iqbox');                     // IQ 面板同步隐藏+复位(下个连接沿重探)
+    iqb.style.display = 'none'; delete iqb.dataset.iq;
+    $('iqFile').textContent = ''; $('iqBody').innerHTML = '<div class="note">probing…</div>';
+    $('iqSaveRow').style.display = 'none'; iqEdits = new Map();
   }
   const tb = $('tunebox');                    // sensor/focus 直控面板: 仅 raw 源显示(ISP 源=看 ISP 成像, 直控归 raw 工作台)
   const sb = $('sensorbox'), fcb = $('focusbox');
@@ -543,7 +816,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1016l (modes: API direct, no localStorage)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1017h (IQ save bar back in panel)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)

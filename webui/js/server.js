@@ -9,6 +9,7 @@ const { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require('./ut
 const { rg10uHalf, nv12ToRgb } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
+const { probeIq, applyPatches, sftpWrite } = require('./iq');
 const { enumVideoDevs, probeMedia, cifMedia, probeFormats, probeIspFmt,
         ensureUnpacked, probeBpl, probeModes, sensorEntityOf, enumSubdevCtrls } = require('./media');
 const sharp = require('sharp');
@@ -55,7 +56,8 @@ const session = { conn: null, src: null, hub: new Hub(),
                   ispSize: null,                  // ISP 输出分辨率(null=档位全幅); ISP 缩放出流, 不动 sensor
                   decW: 0, decH: 0,               // 解码输出尺寸(raw=半分辨率, isp=全分辨率; snapshot 标注)
                   modes: [], sensorEntity: null,
-                  modeSize: null, media: null, devs: null, vcmNode: null };
+                  modeSize: null, media: null, devs: null, vcmNode: null,
+                  iqJson: null, iqLoaded: null, iqRoots: null };  // IQ 编辑留驻(/api/iq 探测时建, save 消费)
 
 // 预览源跨 server 重启持久化(/tmp): 重启后首连直连所选源, 免 raw 首连搅动管线
 const SRC_FILE = '/tmp/rkcam-console-source';
@@ -131,6 +133,7 @@ function sessionDisconnect() {
   session.host = null; session.fmt = null;
   session.modes = []; session.sensorEntity = null;
   session.modeSize = null; session.media = null; session.devs = null; session.vcmNode = null;
+  session.iqJson = null; session.iqLoaded = null; session.iqRoots = null;
   session.hub = new Hub();
   session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
 }
@@ -368,6 +371,40 @@ async function route(req, res) {
     return json(res, out);
   }
   if (u.pathname === '/api/subdev-set' && req.method === 'POST') return apiSubdevSet(req, res);
+
+  // ---- IQ 状态(六模块关键参数, 文件解析零接触 3A) ----
+  if (u.pathname === '/api/iq') {
+    if (!session.conn) return json(res, { error: 'not connected' }, 503);
+    const r = await probeIq(session.conn);           // 读板三跳只读探测, 探测失败走入口兜底
+    session.iqJson = r.full || null;                 // 编辑留驻(full/roots 不发给前端)
+    session.iqLoaded = session.iqJson ? r.loaded : null;
+    session.iqRoots = session.iqJson ? r.roots : null;
+    delete r.full; delete r.roots;
+    return json(res, r);
+  }
+
+  // ---- IQ 编辑写回: patch 应用 → 备份 → sftp 覆盖; 不碰 3A, 重启才生效 ----
+  if (u.pathname === '/api/iq/save' && req.method === 'POST') {
+    if (!session.conn) return json(res, { error: 'not connected' }, 503);
+    if (!session.iqJson) return json(res, { error: 'no IQ probed (↻ first)' }, 409);
+    const { patches } = await readJson(req);
+    try {
+      applyPatches(session.iqJson, session.iqRoots, patches || []);
+      const text = JSON.stringify(session.iqJson, null, 1);
+      if (text.length < 1024) throw Error('serialized json suspiciously small, abort');   // 防半截写废文件
+      const d = new Date();
+      const bak = session.iqLoaded.replace(/\.json$/, '')
+        + `.bak-${d.getMonth() + 1}${String(d.getDate()).padStart(2, '0')}`;
+      await execOnce(session.conn, `cp ${session.iqLoaded} ${bak}`, 10000);
+      await sftpWrite(session.conn, session.iqLoaded, text);
+      slog(`[iq] wrote ${session.iqLoaded} (${text.length}B, ${patches.length} patches, backup ${bak.split('/').pop()})`
+         + ' — restart 3A to apply: systemctl restart rkaiq_3A', 'ok');
+      return json(res, { ok: true, bytes: text.length, backup: bak.split('/').pop() });
+    } catch (e) {
+      slog(`[iq] save failed: ${e.message}`, 'err');
+      return json(res, { ok: false, error: e.message }, 400);
+    }
+  }
 
   // ---- 快照/流 ----
   if (u.pathname === '/api/snapshot') {
