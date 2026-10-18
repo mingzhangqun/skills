@@ -10,6 +10,8 @@ description: >-
   白平衡/CCM/3DNR/锐化/实时预览/web 看图/抓图对比/IQ 文件怎么改/rkaiq 起不来/3A server/
   iqfiles 不匹配/rkaiq 重编/点亮后正常出图/换 sensor 改 IQ"等场景。
   支持 RK3588 (ISP30) / RK3576 (ISP39) Linux SDK。
+  English triggers: rockchip camera sensor bring-up, MIPI CSI, v4l2 RAW capture,
+  rkaiq 3A server, ISP tuning, IQ file, image quality.
 ---
 
 # RK Camera：点亮 → 出图正常 → 调好图
@@ -17,8 +19,6 @@ description: >-
 一颗新 sensor 从硬件上电到画质满意的完整旅程，三幕推进。**核心方法论：分层验证，每层拿到
 确凿证据再进下一层**——I2C 通 → 驱动 probe → media 拓扑完整 → 帧中断涨 → RAW 有数据 →
 ISP 出 NV12 → 画质可量化对比。绝不要跳层（sensor 层没通就开 3A server 排障 = 在错误楼层找钥匙）。
-
-（2026-10-18 由 rk-sensor-bringup + rk-isp-tune 合并而成：旅程本就一条，知识合一。）
 
 ## 0. 环境与工具
 
@@ -41,7 +41,7 @@ node rkcam-console.js         # 浏览器 http://localhost:8092（面板选板�
   直解（第一幕 sensor 层验证用）/ **ISP 源** = mainpath NV12 全分辨率直解（第二三幕画质判定用），
   radio 原地换源。
 - 面板：**sensor 直控**（曝光/增益/翻转/测试图案…subdev 控件全枚举，白名单+读回校验——
-  **本板唯一安全可用的实时调参通道**，不碰 uapi AE）/ 分辨率切换（raw=sensor 档位原地换档 /
+  **唯一安全可用的实时调参通道**，不碰 uapi AE）/ 分辨率切换（raw=sensor 档位原地换档 /
   isp=输出梯子缩放出流）/ Focus（VCM）/ **IQ 编辑**（第三幕主场，见 §3）/ 快照（`/tmp/rkcam_*.jpg`，
   量化用）/ 镜像 / log 窗（分级着色）。
 - 控制台 = `script/rkcam-console.js` 单文件产物（esbuild，index.html + iq-schema 内嵌；运行只要
@@ -131,7 +131,7 @@ sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 ```
 
 - **3A server** = rkaiq 宿主进程：枚举每个 `/dev/mediaX`，找齐 `rkisp-isp-subdev` + `rkisp-input-params` + `rkisp-statistics` + `rkisp_mainpath` 四个实体才算有效链，按绑定的 sensor 实体名从 `/etc/iqfiles/` 配 IQ，`sysctl_init→prepare→start`。
-- **webui 不经任何桥**：ssh2 direct-streamlocal 直达 `/tmp/UNIX.domain0`，板上除 3A server 外零进程零依赖（本板 tool_server 已停用让位直连）。
+- **webui 不经任何桥**：ssh2 direct-streamlocal 直达 `/tmp/UNIX.domain0`，板上除 3A server 外零进程零依赖（tool_server 若在跑会互斥，先停）。
 - Android 上**没有** 3A server——rkaiq 全量编成 librkaiq.so 链进 camera HAL provider 进程（本节 Linux 流程不适用 Android）。
 
 ### 2.2 常用操作

@@ -4,6 +4,17 @@
 // 用法: node server.js [--port 8092] [--size 1920x1080] [--quality 70] [--native|--ssh]
 //   运行模式: 缺省自动识别(device-tree rockchip = 直跑在板上 → native, NativeConn 免 host ssh);
 //   --native 强制本机 / --ssh 强制 ssh 面板(识别误判/板上 ssh 别板的逃生口)。
+// 依赖预检: sharp 必装(原生二进制不入包); ssh2 仅 ssh 模式必装(native 板惰性加载可不装) —
+//   缺失给中文引导而非裸 MODULE_NOT_FOUND(判定先于模块加载, 与下方 NATIVE 同源)
+{
+  const onDev = (() => { try { return /rockchip/.test(require('fs').readFileSync('/proc/device-tree/compatible', 'utf8')); } catch { return false; } })();
+  for (const m of (onDev && !process.argv.includes('--ssh')) ? ['sharp'] : ['sharp', 'ssh2']) {
+    try { require(m); } catch {
+      console.error(`[rkcam-console] 缺少依赖 ${m}(原生二进制不入包)。请在本文件所在目录执行:\n    npm install\n然后重新运行。`);
+      process.exit(1);
+    }
+  }
+}
 const http = require('http');
 const fs = require('fs');
 const path = require('path');

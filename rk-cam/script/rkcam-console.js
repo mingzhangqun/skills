@@ -592,6 +592,16 @@ var require_media = __commonJS({
 
 // webui/js/server.js
 init_define_IQ_SCHEMA();
+for (const m of ["sharp", "ssh2"]) {
+  try {
+    require(m);
+  } catch {
+    console.error(`[rkcam-console] \u7F3A\u5C11\u4F9D\u8D56 ${m}(\u539F\u751F\u4E8C\u8FDB\u5236\u4E0D\u5165\u5305)\u3002\u8BF7\u5728\u672C\u6587\u4EF6\u6240\u5728\u76EE\u5F55\u6267\u884C:
+    npm install
+\u7136\u540E\u91CD\u65B0\u8FD0\u884C\u3002`);
+    process.exit(1);
+  }
+}
 var http = require("http");
 var fs = require("fs");
 var path = require("path");
