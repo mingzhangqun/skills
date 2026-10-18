@@ -170,7 +170,7 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 板上 /etc/iqfiles/   ← 3A server 按实体名匹配 <sensor>_<camera-module-name>_<lens-name>
 ```
 
-- `ispXX` 目录按芯片：RK3588=**isp3x**（ISP30），RK3576=**isp39**，RK356x=isp21，RV1126B=isp35。
+- `ispXX` 目录按芯片：RK3588=**isp3x**（ISP30），RK3576=**isp39**，RK356x=isp21，RV1106=isp32/isp32_lite，RV1103B=isp33，RV1126B=isp35，RK3572=**isp351s**（目录名带 s；对应文档包名却是 ISP351）。
 - **文件名三段必须与 DTS 四件套精确对应**（camera-module-name/lens-name 改了 DTS 就得改文件名）。
 - ISP 代际错配 = 崩溃级故障：**isp39 的 json 给 ISP30 的板 → rkaiq init 段 null → SIGSEGV**（tombstone 栈在 CacAlgoAdaptor::Config）。无匹配文件时 rkaiq 有兜底默认（Warning 日志可见）。
 - 更新板上 IQ：scp 到 /etc/iqfiles/ + 重启 3A（完整序列见 references/iqfile-guide.md §4）。

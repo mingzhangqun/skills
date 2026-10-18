@@ -1,7 +1,13 @@
 # rkaiq_tool_server 协议（5543）— 源码逆向文档
 
-适用: RK3588 (ISP30) / RK3576 (ISP39) Linux SDK 的 `external/camera_engine_rkaiq`（两树结构一致）。
-逆向来源: `rkaiq_tool_server/rkaiq/rkaiq_protocol.cpp`（TCP 分发/转发）、`rkaiq/ipc_server/{MessageParser,socket_server}.cpp`（3A 侧解析/执行）、`rkaiq/uAPI2/rk_aiq_user_api2_helper.cpp`（uapi 路径表）。
+适用: RK3588 (ISP30) / RK3576 (ISP39) Linux SDK 的 `external/camera_engine_rkaiq`。
+逆向来源（linux6.1 树）: `rkaiq_tool_server/rkaiq/rkaiq_protocol.cpp`（TCP 分发/转发）、`rkaiq/ipc_server/{MessageParser,socket_server}.cpp`（3A 侧解析/执行）、`rkaiq/uAPI2/rk_aiq_user_api2_helper.cpp`（uapi 路径表）。
+linux6.12 树（AIQ v6.0x33 统一多 SoC）结构已变（2026-10-18 实核）：消息处理/转发主体 =
+`rkaiq/rkaiq_online_protocol.cpp`（191KB，含 `g_domainTcpClient` 转发与收包 switch），新增
+`rkaiq/rkaiq_raw_protocol.cpp`（离线 raw 处理），`rkaiq_tool_server.cpp` 持主循环与分发调用；
+旧 `rkaiq_protocol.cpp`（73KB）已无 RKAiqProtocol 成员定义（遗留文件）。3A 侧两文件与 uAPI2
+路径不变；包格式（§2）与透传语义实测逐项仍成立（magic=MessageParser.hpp:38、recv 整段一条
+=tcp_socket.hpp:120、AIQ_MSGPARSER_CHECK_HASH 仍注释未启用）。
 
 ## 1. 链路
 
@@ -14,7 +20,7 @@ PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A se
 
 关键结论（都在源码里钉死）：
 - **tool server 对调参 JSON 是纯透传**：`HandlerTCPMessage` 的 else 分支 → `MessageForward` → `g_domainTcpClient.Send(buffer, size)` 原字节转发。
-- `DoChangeAppMode()` 顶部 `return 0`（模式切换是死代码）——不存在"切 tuning 模式"前置动作。
+- 模式切换不可用（两树殊途同归）——不存在"切 tuning 模式"前置动作：6.1 树 `DoChangeAppMode()` 顶部 `return 0`；6.12 树只剩声明（rkaiq_protocol.h）与调用点，全树无定义体。
 - **写（cmd_id=0）无回包**（`rkaiq_params_tuning` 的 WRITE 分支不 send）；**读（cmd_id=1）回一个同格式包**（`rkaiq_ipc_send`）。
 - **两条路线上 3A 看到的字节完全一致**（直连= 透传的上游），帧格式/雷区无差别。
 

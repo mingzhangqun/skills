@@ -1,6 +1,6 @@
 # RK 官方 ISP 文档地图（<文档库>）
 
-Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包（分卷 zip）+ 19 个散装 PDF/xlsx**，约 3.2G。
+Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包（分卷 zip）+ 根目录 9 个散装 PDF/xlsx + `legacy/` 13 个旧平台归档**，约 3.2G。
 本工作站：`extracted/` **12 个包全部已解压**（双层目录 `extracted/<包>/<包>/...`）；`zip/` 分卷原件；`dl/` 下载清单与脚本。
 
 - **只引用不拷贝**：skill/reference 引用本目录路径，PDF 属资料库层。
@@ -42,7 +42,9 @@ Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包�
 
 **邻域参考（低频）**：`Rockchip_Trouble_Shooting_Android_CameraHAL3` / `CameraHa3`（Android HAL 排障）、`Android_Camera_Of_Multichannel`（多摄）、`HDMI_IN_开发指南` ×2（HDMI 输入走 VI）。
 
-**旧平台归档（ISP1.x 时代，基本不查）**：`RK312x_Camera_User_Manual`(3288/3368)、`RK_ISP10_Camera_User_Manual` v2.2/v2.3、`CIF_ISP10/11_Driver_User_Manual` ×4、`Camera_Engine_Cifisp` v1.2、`camera_engine_rkisp_user_manual` v2.0、`RKISP1_IQ_Parameters` v1.0、`RKISP_Driver_User_Manual` v1.3、`SOFIA 3G-R Camera Module AVL`(2016 Marvell 平台)。
+**旧平台归档（`legacy/` 子目录，ISP1.x 时代，基本不查）**：`RK312x_Camera_User_Manual`(3288/3368)、`RK_ISP10_Camera_User_Manual` v2.2/v2.3、`CIF_ISP10/11_Driver_User_Manual` ×4、`Camera_Engine_Cifisp` v1.2、`camera_engine_rkisp_user_manual` v2.0、`RKISP1_IQ_Parameters` v1.0、`RKISP_Driver_User_Manual` v1.3、`SOFIA 3G-R Camera Module AVL`(2016 Marvell 平台)。
+
+**SDK 自带中文文档**（`camera_engine_rkaiq/docs/`，linux6.12 树实测 8 篇）：`RKAIQ版本对应关系`（版本号语义 + 芯片↔ISP 宏/IQ_STRUCT_MARK 全表）、`源码目录说明`、`rkaiq控制通道清单`、`IQ文件调试流程`、`IQ调参指南`、`AE参数结构`、`rkaiq_3A_server源码分析`、`rkisp_demo源码分析`。查架构/版本/通道优先看这层，比 redmine PDF 近。
 
 ## 4. 什么问题查哪本（速查）
 

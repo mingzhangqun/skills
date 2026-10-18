@@ -3,6 +3,7 @@
 源码位置（两个板通用，结构一致）：
 - RK3588: `$SDK/external/camera_engine_rkaiq/`
 - RK3576: 同上 + 独立调参树 `<调参树>`（branch `linux-6.1-stan-rkr6`，已有 build_test/ 配 ISP39/rk3576）
+- linux6.12 SDK（AIQ v6.0x33）：**一棵统一树编所有 SoC**（`RKAIQ_TARGET_SOC`/`ISP_HW_V*` 选路径，RK3588 与 RV1126B 构建报同一版本号）。版本号语义（AIQ `v6.0xAB` ↔ rkisp 驱动 `vA.B`，与内核版本无直接对应）与芯片↔ISP 宏全表见 SDK 自带 `docs/RKAIQ版本对应关系.md`（另有 源码目录说明/rkaiq控制通道清单 等 8 篇中文 md）。顶层较 6.1 树多：`IspFec/`（FEC 鱼眼/畸变校正）、`irfpa_isp/`（红外热成像）、`smart_ir/`、`rk_stream/`、`media_enquiry/`。
 
 ## 1. 目录地图
 

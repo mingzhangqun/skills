@@ -43,7 +43,7 @@ git 提交在仓库根直接 commit（identity 已配 repo-local `mingzq <mingzq
 
 **本机事实源**（skill 对外发布已脱敏为占位，真值只记在此，不随 skill 发布）：占位约定 `$SDK` / `<文档库>` / `<调参树>` / `<别名>`。
 
-- `$SDK`：RK3588=`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk`，RK3576=`/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK`
+- `$SDK`：RK3588=`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk`，RK3576=`/home/mingzq/mnt/srv78/rk/rk3576/Linux_Platform_SDK`，linux6.12 统一树（AIQ v6.0x33，一棵树编所有 SoC）=`/home/mingzq/mnt/srv78/rk/sdk/linux6.12-sdk`
 - `<文档库>` = `~/mnt/srv78/rk/sdk/isp/`（redmine 快照 3.2G，索引 `rk-cam/references/isp-docs-map.md`）
 - `<调参树>` = `/home/mingzq/mnt/srv78/rk/rk3576/camera_engine_rkaiq`（branch `linux-6.1-stan-rkr6`，remote=内网 gerrit）skill 内提炼（标注出处）覆盖日常使用。
 
