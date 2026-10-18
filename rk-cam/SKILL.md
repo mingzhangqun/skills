@@ -1,17 +1,16 @@
 ---
 name: rk-cam
 description: >-
-  Rockchip camera 全旅程：sensor 点亮 bring-up（新 sensor 移植、camera DTS 配置、MIPI CSI 链路验证、
+  Rockchip camera 全旅程：sensor 点亮 bring-up（新 sensor 移植、camera DTS、MIPI CSI 链路验证、
   v4l2 抓 RAW）→ ISP 出图基本正常（rkaiq/3A server 启停、IQ 文件匹配、最小参数集）→
-  按症状描述调整画质（偏色/噪点/过曝/锐化…，web 实时预览量化 + IQ 文件固化）。
-  自带 web 预览控制台（script/ 单文件发布，raw/ISP 双源 + sensor 直控 + IQ 编辑）。
-  适用于"sensor 不出图/黑屏/花屏/无 /dev/media 节点/i2c 不通/camera probe 失败/点亮摄像头/
-  bring-up/新 sensor 移植/MIPI 链路/帧中断为 0"与"调参/tuning/画质/偏色/噪点/过曝/曝光不动/
-  白平衡/CCM/3DNR/锐化/实时预览/web 看图/抓图对比/IQ 文件怎么改/rkaiq 起不来/3A server/
-  iqfiles 不匹配/rkaiq 重编/点亮后正常出图/换 sensor 改 IQ"等场景。
+  按症状描述调画质（偏色/噪点/过曝…，web 实时预览量化 + IQ 文件固化）。
+  自带 web 控制台（script/ 单文件，raw/ISP 双源 + sensor 直控 + IQ 编辑）。
+  适用于"sensor 不出图/黑屏/花屏/无 media 节点/i2c 不通/probe 失败/点亮摄像头/bring-up/
+  新 sensor 移植/MIPI 链路/帧中断为 0"与"调参/tuning/曝光不动/白平衡/CCM/3DNR/锐化/
+  实时预览/web 看图/IQ 文件怎么改/rkaiq 起不来/3A server/iqfiles 不匹配/rkaiq 重编/
+  点亮后正常出图/换 sensor 改 IQ"等场景。
   支持 RK3588 / RK3576 / RK3572 / RV1106 / RV1103B Linux SDK。
-  English triggers: rockchip camera sensor bring-up, MIPI CSI, v4l2 RAW capture,
-  rkaiq 3A server, ISP tuning, IQ file, image quality.
+  English: rockchip sensor bring-up, MIPI CSI, v4l2 RAW, rkaiq, ISP tuning, IQ file.
 ---
 
 # RK Camera：点亮 → 出图正常 → 调好图
