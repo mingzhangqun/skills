@@ -13,7 +13,7 @@ description: >-
   English: rockchip sensor bring-up, MIPI CSI, v4l2 RAW, rkaiq, ISP tuning, IQ file.
 ---
 
-# RK Camera：点亮 → 出图正常 → 调好图
+# RK Camera：点亮 → 出图正常 → 调优
 
 一颗新 sensor 从硬件上电到画质满意的完整旅程，三幕推进。**核心方法论：分层验证，每层拿到
 确凿证据再进下一层**——I2C 通 → 驱动 probe → media 拓扑完整 → 帧中断涨 → RAW 有数据 →
