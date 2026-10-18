@@ -55,7 +55,7 @@ PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A se
 |---|---|---|
 | `/uapi/0/ae_uapi/expsw_attr` | AE 总开关/模式/手动曝光增益 ⚠本板 SEGV 雷(§8) | `Enable`、`AecOpType`(RK_AIQ_OP_MODE_MANUAL=2)、`stManual.LinearAE.{ManualTimeEn,ManualGainEn,TimeValue(秒,f32),GainValue(倍数,1~4096),IspDGainValue}` |
 | `/uapi/0/ae_uapi/opmode` | AE 自动/手动模式切换 ⚠同上,协议层"可控"≠本板可写 | `opMode`(OP_AUTO/OP_MANUAL) |
-| `/uapi/0/ae_uapi/expinfo` / `queryExpInfo` | 当前曝光实况（读）⚠读=uapi READ 包,本板禁(见 rk-isp-tune SKILL §2) | — |
+| `/uapi/0/ae_uapi/expinfo` / `queryExpInfo` | 当前曝光实况（读）⚠读=uapi READ 包,本板禁(见本 skill SKILL §4) | — |
 | `/uapi/0/awb_uapi/mode` | AWB 模式 | `mode`("OP_AUTO"/"OP_MANUAL"/"OP_SEMI_AUTO") |
 | `/uapi/0/awb_uapi/wbgain` | 手动 WB 增益 | `rgain/grgain/gbgain/bgain` (f32, 0~8) |
 | `/uapi/0/cp_uapi/attr` | 色彩处理（饱和/对比/色相） | `stMan.sta.hw_cpT_{sat,contrast...}_adjStrg`（128=中性） |
@@ -94,7 +94,7 @@ PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A se
 
 ## 7. 官方文档对照（Rockchip IQ Tools Guide v3.0.2，ISP33/39）
 
-官方对 ToolServer 的正式说明在 `Rockchip_IQ_Tools_Guide_ISP33_ISP39_CN_v3.0.2.pdf`（~/mnt/srv78/rk/sdk/isp/extracted/ISP39_Doc_250324/，索引见同目录 isp-docs-map.md）。与我们逆向结论互证的要点：
+官方对 ToolServer 的正式说明在 `Rockchip_IQ_Tools_Guide_ISP33_ISP39_CN_v3.0.2.pdf`（<文档库>/extracted/ISP39_Doc_250324/，索引见同目录 isp-docs-map.md）。与我们逆向结论互证的要点：
 
 ### 7.1 官方启动方式与参数
 

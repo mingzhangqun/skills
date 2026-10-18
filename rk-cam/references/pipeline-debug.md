@@ -44,7 +44,7 @@ sensor 实体在，但 link 段缺失/无 ENABLED
      · 花屏/绿屏 → bayer 序列与实际不符（SRGGB10 vs SBGGR10）
      · 图错位/撕裂 → stride/位宽（RAW10 packed vs unpacked）
 RAW 图 OK（阶段 7 过），ISP 不出图
- └→ 转 rk-isp-tune：3A server 起没起、IQ 文件匹配、
+ └→ 转本 skill SKILL §2（第二幕）：3A server 起没起、IQ 文件匹配、
     TX 节点 open 失败（见 §4 报错表）
 ```
 
@@ -150,7 +150,7 @@ compact_test 强制非紧凑避开两者；离线 dump 转换脚本已退役（g
 
 ## 5. 官方 MIPI 错误分类与处理顺序（Camera External FAQ v2.1 提炼）
 
-提炼自 RK 官方 `Camera_Exteranl_FAQ_v2.1.pdf`（§2，全文见 `~/mnt/srv78/rk/sdk/isp/`，索引见 rk-isp-tune/references/isp-docs-map.md）。
+提炼自 RK 官方 `Camera_Exteranl_FAQ_v2.1.pdf`（§2，全文见 `<文档库>/`，索引见 isp-docs-map.md）。
 MIPI 通路 = **DPHY → CSI-2 Controller → VICAP/ISP**，错误也按这三段分层。**处理顺序固定：从物理层往上修——底层错误会派生上层症状，跳层修必翻车**：
 
 ```

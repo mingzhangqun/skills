@@ -1,4 +1,4 @@
-# RK 官方 ISP 文档地图（~/mnt/srv78/rk/sdk/isp）
+# RK 官方 ISP 文档地图（<文档库>）
 
 Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包（分卷 zip）+ 19 个散装 PDF/xlsx**，约 3.2G。
 本工作站：`extracted/` **12 个包全部已解压**（双层目录 `extracted/<包>/<包>/...`）；`zip/` 分卷原件；`dl/` 下载清单与脚本。
@@ -35,7 +35,7 @@ Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包�
 | 文件 | 定位 |
 |---|---|
 | `Rockchip_Driver_Guide_VI_CN_v1.2.0.pdf`（231p） | **VI/vicap 驱动权威**（2025 最新，覆盖 rk3576/RV1126B/RV1103B + kernel 6.1）：DTS 节点/多摄注册/focus-zoom-iris-ircut 马达/抓 RAW 命令/时延优化 |
-| `Camera_Exteranl_FAQ_v2.1.pdf`（67p） | **MIPI/sensor 排障 FAQ**：错误五层分类+处理顺序、Ths-settle 计算、DPHY status 位解读、I2C 不通、HDR 类型表（已提炼进 rk-sensor-bringup/pipeline-debug.md §5） |
+| `Camera_Exteranl_FAQ_v2.1.pdf`（67p） | **MIPI/sensor 排障 FAQ**：错误五层分类+处理顺序、Ths-settle 计算、DPHY status 位解读、I2C 不通、HDR 类型表（已提炼进本 skill references/pipeline-debug.md §5） |
 | `RockChip摄像头模组调试项目信息表.xlsx` | bring-up 需求信息表（已提炼进 sensor-checklist.md §0） |
 | `RK平台MIPI FAQ_v1.0.xlsx` | MIPI FAQ 表格版（与上面 FAQ 互补） |
 | `Rockchip_ISP_Tuning_Guide_for_Thunder_Boot_CN_v0.1.0.pdf` | 雷电靴（快速启动）ISP 调参 |
@@ -60,9 +60,9 @@ Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包�
 | 模组 OTP 个体校正 | OTP Calibration Guide（ISP30/35/351 包） | — |
 | IQ 代际兼容（互不兼容规则） | sensor-selection.md §5 + 各包版本号 | — |
 
-## 5. 与 skills 的交叉引用
+## 5. 与本 skill 各 reference 的交叉引用（找提炼内容）
 
-- rk-sensor-bringup：pipeline-debug.md §5（FAQ 提炼）、sensor-checklist.md §0（信息表提炼）、dts-reference/driver-porting（查 VI Driver Guide）
-- rk-isp-tune：aiq-architecture/rebuild（查 3A Dev Guide）
-- rk-isp-tune：tool-server-protocol.md §7（IQ Tools Guide 提炼）、tuning-cookbook.md §1.1/§5/§7（Tuning Guide 提炼）、iq-params-map（查 ISP Dev Guide）
+- 点亮侧：pipeline-debug.md §5（FAQ 提炼）、sensor-checklist.md §0（信息表提炼）、dts-reference/driver-porting（查 VI Driver Guide）
+- 运行时侧：aiq-architecture/rebuild（查 3A Dev Guide）
+- 调参侧：tool-server-protocol.md §7（IQ Tools Guide 提炼）、tuning-cookbook.md §1.1/§5/§7（Tuning Guide 提炼）、iq-params-map（查 ISP Dev Guide）
 - 芯片→包名映射见本文各条目的包名字段

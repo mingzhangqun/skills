@@ -68,4 +68,4 @@
 
 - 代际定了 → 移植驱动选参考型号看 `driver-porting.md`（驱动兼容表 + SDK 里找现成驱动）
 - 接口定了 → DTS 链路模板看 `dts-reference.md`（DPHY 版本影响 data-lanes/带宽预算）
-- 芯片→ISP→iqfiles 目录映射见 `../../rk-isp-tune/references/iqfile-guide.md`
+- 芯片→ISP→iqfiles 目录映射见 `iqfile-guide.md`

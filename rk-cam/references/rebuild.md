@@ -22,15 +22,15 @@ ssh <别名> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start'
 
 注意事项：
 - so 与 3A server 二进制要**同次构建**配套推（API 版本不匹配会起不来）。
-- srv78 是多用户构建服务器——**起后台构建前 `ps aux | grep make` 看有没有别人的构建**在跑同一棵树。
+- 共享构建服务器上：**起后台构建前 `ps aux | grep make` 看有没有别人的构建**在跑同一棵树。
 - 网络拉取失败按全局规则自动换代理重试。
 
 ## 2. 独立树编译（rk3576 调参工作区）
 
-独立树 `/home/mingzq/mnt/srv78/rk/rk3576/camera_engine_rkaiq`（remote 指 192.168.1.77 内网 gerrit，branch `linux-6.1-stan-rkr6`）：
+独立树 `<调参树>`（remote 为内网 gerrit，branch `linux-6.1-stan-rkr6`）：
 
 ```bash
-cd /home/mingzq/mnt/srv78/rk/rk3576/camera_engine_rkaiq
+cd <调参树>
 mkdir -p build_test && cd build_test   # 树里已有 build_test（配好 rk3576/ISP39），可直接 make
 cmake -D CMAKE_C_COMPILER=<交叉gcc> -D CMAKE_CXX_COMPILER=<交叉g++> \
       -D RKAIQ_TARGET_SOC=rk3576 -D ISP_HW_VERSION=-DISP_HW_V39 ..
@@ -54,7 +54,7 @@ camera_engine (顶层)
 
 ## 4. 改驱动侧（sensor .c）时
 
-不用动 rkaiq：单编 kernel 模块推 `.ko`（见 rk-sensor-bringup SKILL.md 阶段 5）。VCM/驱动改动只影响实体名与 ctrl，rkaiq 侧自动适配。
+不用动 rkaiq：单编 kernel 模块推 `.ko`（见本 skill SKILL.md §1 阶段 5）。VCM/驱动改动只影响实体名与 ctrl，rkaiq 侧自动适配。
 
 ## 5. 常见编译坑
 

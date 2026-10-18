@@ -1,8 +1,8 @@
 # rkaiq 架构源码级说明
 
 源码位置（两个板通用，结构一致）：
-- RK3588: `$SDK/external/camera_engine_rkaiq/`（`/home/mingzq/mnt/srv78/rk/rk3588/linux6.1-sdk/external/camera_engine_rkaiq`）
-- RK3576: 同上 + 独立调参树 `/home/mingzq/mnt/srv78/rk/rk3576/camera_engine_rkaiq`（branch `linux-6.1-stan-rkr6`，已有 build_test/ 配 ISP39/rk3576）
+- RK3588: `$SDK/external/camera_engine_rkaiq/`
+- RK3576: 同上 + 独立调参树 `<调参树>`（branch `linux-6.1-stan-rkr6`，已有 build_test/ 配 ISP39/rk3576）
 
 ## 1. 目录地图
 

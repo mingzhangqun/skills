@@ -34,7 +34,7 @@ limited-range（节点 Full Range 上报不实），4:2:0 色度索引教训见 
 ## 运行
 
 ```bash
-cd webui/js
+cd rk-cam/webui/js   # skill 根相对
 npm install                       # sharp(原生二进制) + ssh2
 node server.js [--port 8092] [--size 1920x1080] [--quality 70] [--native|--ssh]
 # 浏览器 http://localhost:8092

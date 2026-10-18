@@ -7,7 +7,7 @@
 | 症状 | 方向 |
 |---|---|
 | 过曝/欠曝（AE 仍自动） | AE target/ratio（IQ 文件 AEC 段）——先确认 AE 真的在调（`v4l2-ctl -l` 看 gain/exp 变不变；imx708 实测过 AEC 反馈恒 0 的闭源库 bug） |
-| 要锁曝光 | sensor 直写（v4l2-ctl exposure/analogue_gain 或 webui 直控面板；**手动 AE 的 uapi 写会打死 rkaiq+内核 Oops**，风险语义见 rk-isp-tune SKILL §2） |
+| 要锁曝光 | sensor 直写（v4l2-ctl exposure/analogue_gain 或 webui 直控面板；**手动 AE 的 uapi 写会打死 rkaiq+内核 Oops**，风险语义见本 skill SKILL §4） |
 | 低照度太暗 | 提增益上限（AE range / sensor Gain2Reg 段覆盖），代价是噪点；或拉 Gamma 暗部 |
 | 强光死白 | AE target 降 / 启用 DRC / HDR |
 | 画面忽明忽暗 | AE 收敛太快: AEC 段 damp/收敛系数放缓 |
@@ -95,7 +95,7 @@
 
 ## 7. 上游文档（深入）
 
-**完整官方文档地图：`isp-docs-map.md`（同目录）**（~/mnt/srv78/rk/sdk/isp/ 全量索引，按 ISP 代际/问题类型查）。高频：
+**完整官方文档地图：`isp-docs-map.md`（同目录）**（<文档库>/ 全量索引，按 ISP 代际/问题类型查）。高频：
 
 - `Rockchip_Tuning_Guide_ISP30/ISP39`（各代参数语义权威：AEC 公共/线性/HDR 曝光参数、sensorinfo/moduleinfo、NR/Sharp 关键参数+名词解释）
 - `Rockchip_IQ_Tools_Guide_ISP33_ISP39_CN_v3.0.2`（官方 Tuner 用法、ToolServer 参数、在线调试 FAQ）
