@@ -77,5 +77,3 @@ references/    13 篇：点亮侧 / 运行时侧 / 调参侧 + 协议·架构·�
 script/        web 控制台发布位：rkcam-console.js 单文件（esbuild，html+schema 内嵌）
                + package.json（sharp/ssh2 消费者依赖）
 ```
-
-> 官方 Rockchip PDF 有版权条款（不得再分发）：本 skill 内均为**提炼 + 标注出处**，只引用路径，永不拷贝原文；原典请经 redmine 等官方渠道自取。

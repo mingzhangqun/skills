@@ -3,7 +3,6 @@
 Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包（分卷 zip）+ 根目录 9 个散装 PDF/xlsx + `legacy/` 13 个旧平台归档**，约 3.2G。
 本工作站：`extracted/` **12 个包全部已解压**（双层目录 `extracted/<包>/<包>/...`）；`zip/` 分卷原件；`dl/` 下载清单与脚本。
 
-- **只引用不拷贝**：skill/reference 引用本目录路径，PDF 属资料库层。
 - 重新解压某包：`cat zip/<包名>.zip.* > /tmp/p.zip && unzip /tmp/p.zip -d extracted/ && rm /tmp/p.zip`
 - **内核源码备选在线查**（首选 $SDK/kernel，无 SDK 时查驱动/rkmodule 头文件/DTS binding）：`https://github.com/linux-rockchip/linux-rockchip`——Rockchip vendor 内核 git，切到与板内核对应的 vendor 分支（默认分支停在 3.x 老线）。
 
