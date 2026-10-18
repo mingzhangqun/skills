@@ -1,6 +1,6 @@
 # Sensor 驱动移植指南（RK 化驱动）
 
-阶段 3 用。**第一步永远是查现成驱动**：`ls $SDK/kernel/drivers/media/i2c/ | grep -i <型号前缀>`（RK3588 SDK 有 201 个）。有 → 只需 menuconfig + DTS；型号近似（同厂同代）→ 复制改寄存器表；全新 → 按 §2 模板移植。
+阶段 3 用。**第一步永远是查现成驱动**：`ls $SDK/kernel/drivers/media/i2c/ | grep -i <型号前缀>`（现成驱动数百个）。SDK 不在手边时在线查：`https://github.com/linux-rockchip/linux-rockchip`（Rockchip vendor 内核 git——`drivers/media/i2c/` 现成驱动与 rkmodule API 头文件可直接在线 grep；**切到与板内核对应的 vendor 分支，默认分支停在 3.x 老线**；编译仍以 `$SDK/kernel` 为准）。有 → 只需 menuconfig + DTS；型号近似（同厂同代）→ 复制改寄存器表；全新 → 按 §2 模板移植。
 
 ## 1. 启用现成驱动
 

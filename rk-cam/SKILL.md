@@ -28,7 +28,7 @@ ssh <别名> 'uname -r; ls /dev/media*; pgrep -af rkaiq_3A_server'   # 连通 + 
 ```
 
 - 路径占位约定（脱敏；加新板/换机不改文档）：SDK=`$SDK`（示例 RK3588=`~/sdk/rk3588-linux6.1`，RK3576=`~/sdk/rk3576`）；官方文档快照根=`<文档库>`；独立调参树=`<调参树>`。本机实际路径不写进 skill，自行记录在本地（本仓库记于 CLAUDE.md）。
-- sensor 驱动目录：`$SDK/kernel/drivers/media/i2c/`（RK3588 有 201 个现成驱动——**先查有没有现成的**，别急着移植）。
+- sensor 驱动目录：`$SDK/kernel/drivers/media/i2c/`（现成驱动数百个，6.12 树实测 300+——**先查有没有现成的**，别急着移植）。内核源码备选（首选 `$SDK/kernel`，SDK 不在手边时在线查）：`https://github.com/linux-rockchip/linux-rockchip`——切到与板内核对应的 vendor 分支（**默认分支停在 3.x 老线，别直接看**）；编译仍以 `$SDK/kernel` 为准（SDK 可能带板级补丁）。
 
 ### webui 预览控制台（本 skill 自带，全程手眼）
 
