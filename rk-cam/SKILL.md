@@ -4,7 +4,7 @@ description: >-
   Rockchip camera 全旅程：sensor 点亮 bring-up（新 sensor 移植、camera DTS 配置、MIPI CSI 链路验证、
   v4l2 抓 RAW）→ ISP 出图基本正常（rkaiq/3A server 启停、IQ 文件匹配、最小参数集）→
   按症状描述调整画质（偏色/噪点/过曝/锐化…，web 实时预览量化 + IQ 文件固化）。
-  自带 webui 预览控制台（webui/，raw/ISP 双源 + sensor 直控 + IQ 编辑，单文件发布）。
+  自带 web 预览控制台（script/ 单文件发布，raw/ISP 双源 + sensor 直控 + IQ 编辑）。
   适用于"sensor 不出图/黑屏/花屏/无 /dev/media 节点/i2c 不通/camera probe 失败/点亮摄像头/
   bring-up/新 sensor 移植/MIPI 链路/帧中断为 0"与"调参/tuning/画质/偏色/噪点/过曝/曝光不动/
   白平衡/CCM/3DNR/锐化/实时预览/web 看图/抓图对比/IQ 文件怎么改/rkaiq 起不来/3A server/
@@ -33,8 +33,8 @@ ssh <别名> 'uname -r; ls /dev/media*; pgrep -af rkaiq_3A_server'   # 连通 + 
 ### webui 预览控制台（本 skill 自带，全程手眼）
 
 ```bash
-cd webui/js && npm install    # 首次（sharp 原生二进制 + ssh2；离线环境需联网装）
-node server.js                # 浏览器 http://localhost:8092（面板选板连接）
+cd script && npm install      # 首次（sharp 原生二进制 + ssh2；离线环境需联网装）
+node rkcam-console.js         # 浏览器 http://localhost:8092（面板选板连接）
 ```
 
 - **双源**，全程不碰 rkaiq（"3A 零操作"语义）：**Sensor 源** = rkcif RG10U 非紧凑 half-res
@@ -44,9 +44,10 @@ node server.js                # 浏览器 http://localhost:8092（面板选板�
   **本板唯一安全可用的实时调参通道**，不碰 uapi AE）/ 分辨率切换（raw=sensor 档位原地换档 /
   isp=输出梯子缩放出流）/ Focus（VCM）/ **IQ 编辑**（第三幕主场，见 §3）/ 快照（`/tmp/rkcam_*.jpg`，
   量化用）/ 镜像 / log 窗（分级着色）。
-- 发布产物形态：`script/rkcam-console.js`（esbuild 单文件，index.html + iq-schema 内嵌）——
-  使用者 `cd script && npm install && node rkcam-console.js` 即跑（sharp/ssh2 原生依赖不入包，
-  在 script/ 下装，离线环境需联网）；改源码后 `node webui/dist.js` 重建（输出到 script/）。
+- 控制台 = `script/rkcam-console.js` 单文件产物（esbuild，index.html + iq-schema 内嵌；运行只要
+  script/ 下 npm i 的 sharp/ssh2）。源码与构建器在开发仓库根 `webui/`（**skill 目录外，发布
+  天然不含**）：开发态 `cd webui/js && node server.js` 直跑源码，改源码后 `node webui/dist.js`
+  重建 script/ 产物。
 
 ## 1. 第一幕：点亮 sensor（八阶段）
 
