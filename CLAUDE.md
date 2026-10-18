@@ -17,6 +17,8 @@ webui/               预览控制台开发态（仓库根，skill 目录外—�
                      js/ 源码（server.js 双源预览 raw=rkcif 直解+sensor 直控 /
                      isp=mainpath NV12 直解，3A 零操作 + radio 原地切换）
                      dist.js 构建器（esbuild bundle + html/schema 内嵌，产物输出 rk-cam/script/）
+diagram/             rk-cam-journey.svg(+@2x.png) 工作流程与架构图（真身）；
+                     发布副本=rk-cam/diagram.png（README 内嵌引用）——图更新后重建并 cp @2x.png 同步两处
 ```
 
 安装方式是 symlink（`ln -sfn ~/w/skills/<skill> ~/.claude/skills/`），本仓库才是真身；js 的跨目录 require 由 node 的 realpath 解析天然兼容 symlink。

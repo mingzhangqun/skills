@@ -11,6 +11,8 @@ v0.1.0（2026-10-18）· MIT License（见 [LICENSE](LICENSE)）
 - **第三幕·按描述调画质**：你描述症状（"画面偏绿 / 夜间噪点多 / 过曝"），Claude 走 **量化快照 → 症状→参数方向 → 控制台改 IQ → 对比验证** 的闭环。
 - 深水区按需下钻：调参协议（unix 直连）逆向文档、rkaiq 架构源码级说明、rkaiq 重编指引、官方文档地图。
 
+![rk-cam skill 工作流程与架构](diagram.png)
+
 ## 环境要求
 
 | 端 | 要求 |
@@ -51,11 +53,21 @@ ln -sfn /path/to/rk-cam ~/.claude/skills/rk-cam
 
    也可把单文件拷到**板上原生运行**（自动识别 rockchip device-tree → 免 host ssh，板上只需 `npm i sharp`）。
 
-2. 对 Claude 说（示例）：
-   - “帮我点亮 os04c10，板子别名 rk3588”
-   - “rkaiq 起来了但画面偏绿，怎么调？”
-   - “夜间噪点太多，把 3DNR 加强一些”
+2. 对 Claude 说（用法示例见下节）。
 3. Claude 按 skill 三幕主线推进，用控制台快照做量化对比，最终改动固化到板上 IQ 文件。
+
+## 用法示例
+
+对 Claude 自然语言描述，skill 决定推进路径——四类典型场景：
+
+| 场景 | 你对 Claude 说 | Claude 会做什么（skill 指引的行为） |
+|---|---|---|
+| **点亮新 sensor** | “在 rk3588 板上点亮 os04c10” | 按八阶段推进：先查 `$SDK` 有无现成驱动 → 核 DTS 四件套 → 单编 dtb 推板 → `media-ctl` 验证拓扑与帧中断 → 停 3A 抓 RAW 确认数据 → 起 3A 出 NV12；中途报错（probe 失败/无中断/花屏）自动走进排障树逐层定位 |
+| **出图不正常** | “rkaiq 在跑，但画面偏绿” | `ls /tmp/UNIX.domain*` 查 3A 心跳 → 日志回溯 IQ 匹配行 → 发现匹配失败在用默认参数 → 按文件名三段式对照 DTS → 从 SDK 找近似型号 IQ 推板重启 → 验证加载日志 |
+| **按症状调画质** | “夜间噪点太多” | 控制台快照量化（亮度/清晰度）→ 调参手册对症定位 3DNR 模块 → IQ 编辑器改低照 ISO 档降噪参数 → ⚡Live 热应用实时预览 → 满意后 Push 固化（写板文件 + 自动重启 3A 生效） |
+| **换 sensor 移植 IQ** | “sensor 换了，IQ 文件怎么弄” | 判定 ISP 代际选 `ispXX` 目录 → 没有现成文件时给搜索源与相似型号排序 → 部署重启验证；跨代迁移则走 `sensor_calib` 平移 + 目标平台模板重建（不手工改名跨代用） |
+
+排障、深查类问题（“3A server 起不来”“协议封包怎么打”“某个参数什么语义”）也直接问——skill 的 13 篇 references 覆盖排障树、协议逆向文档、参数地图与官方文档索引。
 
 ## 目录
 
@@ -66,8 +78,4 @@ script/        web 控制台发布位：rkcam-console.js 单文件（esbuild，h
                + package.json（sharp/ssh2 消费者依赖）
 ```
 
-## 由来与边界
-
-- 2026-10 由 rk-sensor-bringup + rk-isp-tune 两个 skill 合并而成（旅程本就一条）。
-- 控制台源码与构建器在开发仓库根 `webui/`（发布包不含，改源码后 `node webui/dist.js` 重建 script/ 产物）。
-- 官方 Rockchip PDF 有版权条款（不得再分发）：本 skill 内均为**提炼 + 标注出处**，只引用路径，永不拷贝原文。
+> 官方 Rockchip PDF 有版权条款（不得再分发）：本 skill 内均为**提炼 + 标注出处**，只引用路径，永不拷贝原文；原典请经 redmine 等官方渠道自取。
