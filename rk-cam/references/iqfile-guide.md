@@ -33,7 +33,7 @@
 
 ```bash
 scp imx415_XXX.xml <别名>:/etc/iqfiles/
-ssh <别名> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start; sleep 1'   # systemd 镜像: systemctl restart rkaiq_3A
+ssh <别名> 'systemctl restart rkaiq_3A || { killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start; }'
 ssh <别名> 'pgrep -af rkaiq_3A_server && dmesg | grep -iE "iq|rkaiq" | tail -10'   # 起来没+匹配日志一起看
 ```
 
@@ -67,12 +67,9 @@ ssh <别名> 'pgrep -af rkaiq_3A_server && dmesg | grep -iE "iq|rkaiq" | tail -1
 
 选文件：先按 **ISP 代际**定目录（RK3588=isp3x、RK3576=isp39，见 §2），再按**相似型号**排序（同名 > 同家族前缀如 imx415≈imx464 > 同分辨率档）。
 
-部署（详见 §4）+ 验证：
+部署（序列同 §4；**目标文件名** = 当前已加载文件名原地覆盖，或新 sensor 三段式）+ 验证：
 
 ```bash
-# 目标文件名 = 当前已加载文件名(原地覆盖) 或 新 sensor 三段式
-scp <file> <别名>:/etc/iqfiles/<目标名>.json
-ssh <别名> 'systemctl restart rkaiq_3A || { killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start; }'
 # 验证加载(systemd 镜像; buildroot 用 logread 或 tail /var/log/messages)
 ssh <别名> 'journalctl -b 0 --no-pager | grep rk_aiq_uapi_sysctl_init | tail -2'
 # → "rk_aiq_uapi_sysctl_init success. iq:/etc/iqfiles//<目标名>.json"
