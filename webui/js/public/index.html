@@ -16,6 +16,9 @@
            font-size: 13px; margin-bottom: 6px; }
   #panel select:disabled, #panel input:disabled { opacity: .45; }   /* 已连接锁定目标 */
   #manual { display: none; margin-top: 6px; }  /* 选"手动输入"时展开(row 内 select 无下边距, 间距在这里补) */
+  #nativeBadge { display: none; margin-top: 6px; padding: 5px 8px; border: 1px solid #2d6a4f;
+                 border-radius: 4px; color: #6ecf7e; font-size: 12px; }  /* 设备原生运行标记(绿=Live 同系) */
+  #btnRetry { display: none; }                 /* 自连失败才现的重连按钮(native 专用) */
   button { background: #2a4a75; color: #fff; border: 0; border-radius: 4px;
            padding: 6px 12px; cursor: pointer; margin-top: 4px; font-size: 13px; width: 100%; }
   button:hover { background: #35609b; }
@@ -139,10 +142,12 @@
 <div id="panel">
   <div id="connbox">
     <h2>Connection</h2>
-    <div class="row">
+    <div class="row" id="connRow">
       <select id="hostSel" onchange="selChanged()"></select>
       <button id="btnConn" onclick="toggleConn()">Connect</button>
     </div>
+    <div id="nativeBadge">🖥 On-device (native)</div>
+    <button id="btnRetry" onclick="nativeRetry()">↻ 重连</button>
     <div id="manual">
       <input id="mHost" placeholder="IP / hostname">
       <input id="mUser" placeholder="Username (root)">
@@ -299,6 +304,17 @@ async function toggleConn() {
     else if (body.host) try { localStorage.setItem('rkManual', JSON.stringify(body)); } catch {}  // 连上才存(密码明文)
   } catch (e) { clog(`Connect failed: ${e}`, 'err'); }
   btn.disabled = false; refresh();
+}
+
+// native(设备原生运行)自连失败后的手动重连: Connect 面板已隐藏, 这是唯一入口
+async function nativeRetry() {
+  const b = $('btnRetry');
+  b.disabled = true; clog('Reconnecting (native)…');
+  try {
+    const r = await post('/api/connect', { native: true });
+    if (!r.ok) clog(r.error || 'Reconnect failed', 'err');  // 成功由服务端 slog 进 log
+  } catch (e) { clog(`Reconnect failed: ${e}`, 'err'); }
+  b.disabled = false; refresh();
 }
 
 // ---- 分辨率下拉(双语义): raw=sensor 档(/api/modes, 原地换档) / isp=输出梯子(/api/ispsize, 缩放出流);
@@ -1108,6 +1124,17 @@ async function refresh() {
   // 否则旧页的 dataset.modes 残留 '1', 新 server 连上后 loadModes 永不再发
   let s; try { s = await (await fetch('/api/status')).json(); } catch { s = { connected: false }; }
   const btn = $('btnConn'), di = $('devinfo'), fb = $('fmtbox'), ib = $('imgbox');
+  // native(设备原生运行): Connect/主机面板不显示, 只留 badge; 自连失败(且不在连接中)给 ↻ 重连
+  if (s.native) {
+    $('connRow').style.display = 'none';
+    $('nativeBadge').style.display = 'block';
+    $('btnRetry').style.display = !s.connected && !s.connecting ? 'block' : 'none';
+    $('manual').style.display = 'none';
+  } else {
+    $('connRow').style.display = '';                   // '' 回落样式表 .row flex
+    $('nativeBadge').style.display = 'none';
+    $('btnRetry').style.display = 'none';
+  }
   btn.classList.toggle('on', !!s.connected);
   btn.textContent = s.connected ? 'Disconnect' : 'Connect';
   ib.classList.toggle('off', !s.connected);            // 无图: 黑框占位
@@ -1195,15 +1222,19 @@ setInterval(async () => {
   for (const l of r.lines) appendLog(`${l.t} ${l.s}`, l.lvl || 'info', false);
 }, 1000);
 
-// ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
+// ---- 初始化(所有函数定义后): native 先探(免首拍闪主机面板) + 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1023k (dedupe: CSS merges, nodeAt shared traversal)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
-  let cached = [];
-  try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
+  clog('UI 1024 (native: on-device mode, Connect panel hidden)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  let native = false;
+  try { native = !!(await (await fetch('/api/status')).json()).native; } catch {}
   setLive(iqLive);                                   // ⚡ Live 持久化态
-  fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)
-  refreshHosts();                                   // 清单瞬时, 总是同步一次
-  $('hostSel').addEventListener('focus', refreshHosts);   // 展开下拉 → 重读
+  if (!native) {                                     // ssh 模式才有主机面板(native 无 Connect 可言)
+    let cached = [];
+    try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
+    fillHosts(Array.isArray(cached) ? cached : []);  // 缓存即时填(空则只剩 Manual 项)
+    refreshHosts();                                  // 清单瞬时, 总是同步一次
+    $('hostSel').addEventListener('focus', refreshHosts);   // 展开下拉 → 重读
+  }
   refresh();
 })();
 </script>

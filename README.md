@@ -21,6 +21,8 @@ done
 
 - node ≥18（web 控制台：`cd webui/js && npm install`，依赖 ssh2/sharp）
 - ssh 免密可达板卡（连接真身 = `~/.ssh/config` 别名，文档统一 `ssh <别名>`）
+- 替代：**设备原生运行**——server.js 直跑板上（rockchip 自动识别 → native 模式，
+  免 host ssh；板上只需 `npm i sharp`，详见 `webui/js/README.md`）
 
 ## 首次上手
 

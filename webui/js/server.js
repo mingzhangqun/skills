@@ -1,13 +1,16 @@
 'use strict';
 // server.js — 预览控制台: ssh2 拉流(rkcif RAW 直解 / rkisp mainpath NV12 双源 radio 切换)
 //   + sensor/VCM 直控 + MJPEG
-// 用法: node server.js [--port 8092] [--size 1920x1080] [--quality 70]
+// 用法: node server.js [--port 8092] [--size 1920x1080] [--quality 70] [--native|--ssh]
+//   运行模式: 缺省自动识别(device-tree rockchip = 直跑在板上 → native, NativeConn 免 host ssh);
+//   --native 强制本机 / --ssh 强制 ssh 面板(识别误判/板上 ssh 别板的逃生口)。
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require('./util');
 const { rg10uHalf, nv12ToRgb } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
+const { NativeConn } = require('./native-conn');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
 const { probeIq, applyPatches, nodeAt, sftpWrite } = require('./iq');
 // IQ 参数 schema(iq_parser_v2 头文件生成, js/iq-schema-gen.js): dist 内嵌 / dev 读文件, /api/iq-schema 供前端
@@ -20,6 +23,14 @@ const sharp = require('sharp');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);  // 初始/兜底尺寸, 实际档位以 sensor 回读为准
 const QUALITY = parseInt(arg('--quality', '70'));
+
+// 运行模式(启动定死, /api/status 下发前端): native = 设备上原生运行, conn 装 NativeConn(spawn/fs/net)
+const detectOnDevice = () => {                    // device-tree compatible 含 rockchip = 板上(host 无此文件)
+  try { return /rockchip/.test(fs.readFileSync('/proc/device-tree/compatible', 'utf8')); }
+  catch { return false; }
+};
+const NATIVE = process.argv.includes('--native')
+            || (!process.argv.includes('--ssh') && detectOnDevice());
 
 // ============================================================================
 // ① 基础设施: 日志 / 帧枢纽 / 状态展示
@@ -244,10 +255,12 @@ async function sessionConnect(opts) {
     const hadPrev = !!session.conn || !!session.src;
     sessionDisconnect();
     if (hadPrev) await sleep(1600);
-    const conn = opts.alias ? await connectBoard(opts.alias)
+    if (opts.native && !NATIVE) throw Error('native mode not enabled (run on device, or pass --native)');
+    const conn = opts.native ? new NativeConn()                 // 设备原生运行: 本机适配器(spawn/fs/net)
+                            : opts.alias ? await connectBoard(opts.alias)
                             : await connectDirect(opts);
     session.conn = conn;
-    session.host = opts.alias || opts.host;
+    session.host = opts.native ? 'native' : (opts.alias || opts.host);
     session.media = await probeMedia(conn);
     session.subdev = (session.media.cif && session.media.cif.sensorNode) || '/dev/v4l-subdev2';
     session.vcmNode = (session.media.vcm && session.media.vcm.node) || null;
@@ -324,7 +337,9 @@ async function route(req, res) {
   if (u.pathname === '/api/status') {
     return json(res, { ...session.hub.status(), ...session.state,
                        host: session.host,
-                       connected: !!session.conn && !session.busy,  // busy=连接序列进行中: conn 早已就位但会话未建成, 早报 true 会让前端连接沿提前触发
+                       connected: !!session.conn && !!session.fmt && !session.busy,  // fmt=会话建成判据: 连接序列中途失败(conn 已就位但无流)不误报——native 模式 ↻ 重连按钮依赖此值
+                       connecting: session.busy,        // 前端 ↻ 重连按钮防 boot 自连期闪烁
+                       native: NATIVE,                  // 设备原生运行模式(前端隐藏 Connect/主机面板)
                        mode: session.modeSize,          // 当前档(前端 modeSel 回显/对齐)
                        ispsize: session.ispSize || session.modeSize,   // ISP 输出分辨率(梯子当前值)
                        ispopts: ispSizeOptions(),       // ISP 输出分辨率梯子(1/8..1)
@@ -399,7 +414,9 @@ async function route(req, res) {
     try {
       const HOT = (IQ_SCHEMA && IQ_SCHEMA._meta && IQ_SCHEMA._meta.hot_prefixes) || [];
       const isHot = m => m === 'sensor_calib' || HOT.some(p => m.startsWith(p));   // sensor_calib: 特判通知 AE
-      const ts = (await execOnce(session.conn, 'pgrep -f rkaiq_tool_server 2>/dev/null | head -1', 8000)).trim();
+      const ts = (await execOnce(session.conn,
+        "pgrep -f '[r]kaiq_tool_server' 2>/dev/null | head -1", 8000)).trim();   // [r] 防自匹配: sh -c 自身命令行含裸 pattern 会假阳性(板上实锤)
+
       if (ts) throw Error('tool_server 在跑, 占用 unix socket 单客户端位 — 先停它');
       const sock = (await execOnce(session.conn,
         'ls -1 /tmp/UNIX.domain* 2>/dev/null | head -1', 8000)).trim();
@@ -737,5 +754,14 @@ const srv = http.createServer((req, res) => {
 
 const port = parseInt(arg('--port', '8092'));
 srv.listen(port, '0.0.0.0', async () => {
-  console.log(`\n  ==> JS console (raw/ISP preview + sensor direct control): http://localhost:${port} — pick a board in the left panel\n`);
+  const how = process.argv.includes('--native') ? '--native forced'
+            : process.argv.includes('--ssh') ? '--ssh forced (on-device but ssh panel)'
+            : NATIVE ? 'on-device detected (rockchip device-tree)' : 'ssh (host)';
+  slog(`[boot] mode: ${NATIVE ? 'native (running on device)' : 'ssh'} — ${how}`);
+  console.log(`\n  ==> JS console (raw/ISP preview + sensor direct control): http://localhost:${port}`
+            + `${NATIVE ? ' — native mode (on device), auto-connecting' : ' — pick a board in the left panel'}\n`);
+  if (NATIVE)                                    // 设备原生运行: 启动即连(免 Connect); 失败页内 ↻ 重连
+    sessionConnect({ native: true })
+      .then(r => slog(`[session] auto-connected (native) → ${r.fmt}`, 'ok'))
+      .catch(e => slog(`[session] native auto-connect failed: ${e.message} — 页面内 ↻ 重连`, 'err'));
 });

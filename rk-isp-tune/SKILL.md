@@ -29,11 +29,14 @@ description: >-
 ```bash
 cd webui/js && npm install        # 首次
 node server.js                             # 浏览器 http://localhost:8092(面板选板连接)
+# 板上直跑(免 host ssh): dev 树 rsync 到板 → npm i sharp → node server.js
+#   rockchip 自动识别 → native 模式(启动自连/页面无 Connect; --native 强制 / --ssh 退回面板)
 ```
 
 - **双源**（2026-10-14）：**3A 零操作**（webui 全程不碰 rkaiq），预览 = host ←ssh2← 板
   `v4l2-ctl --stream-to=-`（raw=rkcif RG10U 非紧凑 half-res / isp=mainpath NV12 全分辨率）
   → RGB → sharp JPEG → MJPEG，板上零依赖；radio 原地换源（`/api/source`）。
+  板上原生运行（native）时同一管线走本机 spawn（NativeConn duck-type ssh2，上层零改动）。
 - 面板：Sensor 直控（曝光/增益/翻转/测试图案…，subdev 控件全枚举）/ 分辨率切换
   （modeSel 双语义：raw=sensor 档原地换档 / isp=ISP 输出梯子缩放出流）/ Focus（VCM）/
   IQ 编辑（**主区底部左列工作台**，`/api/iq`：journalctl 回溯当前加载文件 + cat 解析，**严格 json 结构镜像树**——

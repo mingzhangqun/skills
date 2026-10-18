@@ -1,6 +1,6 @@
 'use strict';
 // util.js — ssh 小工具: 别名解析 / 建连 / 命令执行 / 主机清单
-const { Client } = require('ssh2');
+//   ssh2 惰性加载: 设备原生运行(--native)只需 sharp, 不装 ssh2 也能跑。
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -19,8 +19,11 @@ function resolveAlias(alias) {
   return cfg;
 }
 
-// 底层建连, 别名/手动两条路径共用
+// 底层建连, 别名/手动两条路径共用(ssh2 在此惰性加载: native 模式不触此路径, 缺依赖给明确报错)
 function connectRaw(opts) {
+  let Client;
+  try { Client = require('ssh2').Client; }
+  catch { throw Error('ssh2 not installed — run npm install in webui/js (or use --native on device)'); }
   return new Promise((resolve, reject) => {
     const conn = new Client();
     conn.on('ready', () => resolve(conn))
