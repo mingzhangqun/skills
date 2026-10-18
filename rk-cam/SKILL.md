@@ -45,7 +45,9 @@ node rkcam-console.js         # 浏览器 http://localhost:8092（面板选板�
   isp=输出梯子缩放出流）/ Focus（VCM）/ **IQ 编辑**（第三幕主场，见 §3）/ 快照（`/tmp/rkcam_*.jpg`，
   量化用）/ 镜像 / log 窗（分级着色）。
 - 控制台 = `script/rkcam-console.js` 单文件产物（esbuild，index.html + iq-schema 内嵌；运行只要
-  script/ 下 npm i 的 sharp/ssh2）。源码与构建器在开发仓库根 `webui/`（**skill 目录外，发布
+  script/ 下 npm i 的 sharp/ssh2）。**板上原生运行（native）**：同一单文件拷到板上直跑——rockchip
+  device-tree 自动识别 → 免 host ssh（启动自连、页面无 Connect；`--native` 强制 / `--ssh` 退回面板），
+  板上只需 `npm i sharp`（ssh2 惰性）。源码与构建器在开发仓库根 `webui/`（**skill 目录外，发布
   天然不含**）：开发态 `cd webui/js && node server.js` 直跑源码，改源码后 `node webui/dist.js`
   重建 script/ 产物。
 
@@ -149,6 +151,8 @@ ssh <别名> 'dmesg | grep rkaiq | tail -30'    # 日志（stdout 全部进 sysl
 
 **关键行为**：3A server 起来后**不会自己开流**——ISP 在应用打开 mainpath video 节点时才真正启动。所以"3A server 在跑但抓不到图"要先确认有人在开流（v4l2-ctl / rkisp_demo / webui ISP 源）。
 
+**`/tmp/UNIX.domain*` 存在即心跳**：`ls` 一下即知 3A server 活着没（几个文件 = 几个相机上下文在跑）。引擎被 `kill -9` 可能残留 socket 文件致下次 bind 失败——`rm -f /tmp/UNIX.domain*` 后重启 3A 自愈（S40 脚本自带清理）。
+
 ### 2.3 日志级别（环境变量，hex 编码）
 
 ```bash
@@ -172,7 +176,7 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 
 - `ispXX` 目录按芯片：RK3588=**isp3x**（ISP30），RK3576=**isp39**，RK356x=isp21，RV1106=isp32/isp32_lite，RV1103B=isp33，RV1126B=isp35，RK3572=**isp351s**（目录名带 s；对应文档包名却是 ISP351）。
 - **文件名三段必须与 DTS 四件套精确对应**（camera-module-name/lens-name 改了 DTS 就得改文件名）。
-- ISP 代际错配 = 崩溃级故障：**isp39 的 json 给 ISP30 的板 → rkaiq init 段 null → SIGSEGV**（tombstone 栈在 CacAlgoAdaptor::Config）。无匹配文件时 rkaiq 有兜底默认（Warning 日志可见）。
+- ISP 代际错配 = 崩溃级故障：**isp39 的 json 给 ISP30 的板 → rkaiq init 段 null → SIGSEGV**（tombstone 栈在 CacAlgoAdaptor::Config）。反向（isp3x 给 RK3576）更隐蔽：场景键落空 → 全算法跑默认值"能跑但图废"，只报 Warning。跨代迁移正途 → `references/iqfile-guide.md` §8。无匹配文件时 rkaiq 有兜底默认（Warning 日志可见）。
 - 更新板上 IQ：scp 到 /etc/iqfiles/ + 重启 3A（完整序列见 references/iqfile-guide.md §4）。
 - host 侧验证/转换 IQ 文件：`rkisp_parser_demo`（buildroot HOST_DIR/bin/rkisp_parser，源码 `rkaiq_tool_server/rkisp_parser_demo/`）。
 
@@ -216,7 +220,8 @@ GUI 标定（灰卡/色卡/灯光箱）用官方 PC IQ Tool，redmine 下载（r
 > （AE 崩最小曝光/服务自重启出残废态）——本板 uapi 仍不可用。旧归因"ISP 流从未跑起
 > → algo ctx 未初始化"已被推翻（流正常跑着复测仍如此），真因未明。ISP 出图正常的
 > 板子按 `references/tool-server-protocol.md`（封包/命令表/单位换算三口径/通道互斥/
-> unix 直连通道）重建即可。锁曝光/增益一律走 sensor 直写。
+> unix 直连通道）重建即可。锁曝光/增益一律走 sensor 直写。6.12 源码侧官方也已把 5543 的
+> uapi 命令通道 `#if 0` 废弃（协议文档 §6）——板测崩溃 + 官方废弃，双实锤。
 
 ## 5. 何时读哪个 reference
 

@@ -47,6 +47,8 @@ ln -sfn /path/to/rk-cam ~/.claude/skills/rk-cam
    node rkcam-console.js              # 浏览器 http://localhost:8092，面板选板连接
    ```
 
+   也可把单文件拷到**板上原生运行**（自动识别 rockchip device-tree → 免 host ssh，板上只需 `npm i sharp`）。
+
 2. 对 Claude 说（示例）：
    - “帮我点亮 os04c10，板子别名 rk3588”
    - “rkaiq 起来了但画面偏绿，怎么调？”

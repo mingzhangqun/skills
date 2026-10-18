@@ -95,6 +95,7 @@ PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A se
   ⚠ 名字陷阱：`ISP_ON`/`ISP_OFF`（rkaiq_common.h:55/56）不是"开关 ISP"的命令——`ISP_ON` 有双重身份：入站=在线协议通道路由标签，出站=DoAnswer 应答帧头部魔数（`strncpy` 填入）。
 - 二进制透传 `CMD_TYPE_UAPI_SET/GET`（0x00/0x01）**已废弃**：执行体 `rkaiq_manager->IoCtrl()` 被 `#if 0` 注掉（online_protocol.cpp:497/521），收完参数直接丢弃。5543 上实际可用 = JSON 通道(0x10/0x11) + CAPTURE(0x02) + STATUS(0x80) + RKID 附加命令。
 - **"停 3A 引擎"没有 5543 命令**：引擎事件驱动被动跟随（应用 STREAMON → 驱动广播 STREAM_START → 3A 才跑）。想停 3A 算法只能停流或停/杀 3A server（webui 全程 3A 零操作，不停也不起），绝不能流开着动 3A。
+- **"免重装载载 IQ"同样没有通道命令**：`rk_aiq_uapi2_sysctl_updateIq`（FromFile 重解析 → `updateCalibDb()` 整体替换，运行中生效）**只能进程内调用**（需 sys_ctx，不支持 CamGroup）——unix/TCP 两条通道都够不到。经通道改 IQ 的生效路径只有：热 patch（webui ⚡Live）或写文件+重启 3A。
 - 多相机时 tool_server 启动交互选 camIndex，被控对象是 `/tmp/UNIX.domainN` 对应的那路引擎（调参不生效先确认没调错相机）。
 - Android 上 domain socket 路径是 `/dev/socket/camera_tool%d`，且实测常年 Permission denied（噪声）。
 
@@ -199,3 +200,10 @@ socket 命名版本兼容（tool_server.cpp:542-555 同款逻辑）：`/tmp/UNIX
 `/tmp/UNIX.domain0`（单摄）→ `/tmp/UNIX.domainN`（多摄取最小 N）；Android 是
 `/dev/socket/camera_toolN` 且实测常年 Permission denied。`tool_mode_set` 只是
 accept/close 翻的 flag（socket_server.cpp:390/398），无行为门控，两路等价。
+
+**socket 生命周期（排障用）**：引擎 `sysctl_init` 创建 → stop/deinit 删除。**文件存在即心跳**
+——`ls /tmp/UNIX.domain*` 即知 3A server 状态，几个文件 = 几个相机上下文在跑。坑：引擎被
+`kill -9` 可能残留 socket 文件导致下次 bind 失败，`rm -f /tmp/UNIX.domain*` 后重启 3A 即自愈
+（`S40rkaiq_3A` 启动脚本自带此清理）。另注意**版本配对**：tool_server 与板端 librkaiq 版本差一档
+以上可能"连得上、命令解析失败"（ipc 协议随版本演进）——字段不生效先核两侧 AIQ 版本
+（`strings /oem/usr/lib/librkaiq.so | grep "AIQ v"`）。

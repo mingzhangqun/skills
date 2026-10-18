@@ -61,6 +61,8 @@ Rockchip redmine 官方 ISP 文档库快照：**9 个代际包 + 3 个专题包�
 | CCM/AWB 标定流程 | Color Optimization Guide（各代） | — |
 | 模组 OTP 个体校正 | OTP Calibration Guide（ISP30/35/351 包） | — |
 | IQ 代际兼容（互不兼容规则） | sensor-selection.md §5 + 各包版本号 | — |
+| 跨 ISP 代 IQ 迁移（兼容分层/模块命名对照/迁移工具） | SDK 自带 `camera_engine_rkaiq/docs/IQ文件调试流程.md` §6 | 全章 |
+| 控制通道能力总表（5543/unix 各能控什么、uapi 路径全表、控制不了的清单） | SDK 自带 `camera_engine_rkaiq/docs/rkaiq控制通道清单.md` | 全文 |
 
 ## 5. 与本 skill 各 reference 的交叉引用（找提炼内容）
 
