@@ -276,8 +276,8 @@ async function sessionConnect(opts) {
       slog(`[modes] mode table probe failed: ${e.message}`, 'warn'));
     if (session.source === 'isp') {           // ISP: 先复位基准档(引擎只认 boot 档), 再定输出分辨率
       await ensureIspBase(conn);              // (默认最小档: 全幅 DMA 瓶颈 2.9fps → 1/8 14fps; 失效值回落最小)
-      const opts = ispSizeOptions();
-      if (!opts.includes(session.ispSize)) { session.ispSize = opts[0] || null; saveSource(); }
+      const ladder = ispSizeOptions();        // 局部名: 勿叫 opts(遮蔽本函数参数)
+      if (!ladder.includes(session.ispSize)) { session.ispSize = ladder[0] || null; saveSource(); }
     }
     await setupStreamFmt(conn);
     boardInfoPoll(conn, session.state, 1, () => session.conn === conn).catch(() => {});
@@ -328,7 +328,8 @@ async function route(req, res) {
   if (u.pathname === '/api/log') {
     const since = parseInt(u.searchParams.get('since') || '0');
     const lines = LOG.filter(l => l.id > since).slice(-100);
-    return json(res, { next: LOG.length ? LOG[LOG.length - 1].id : since, lines });
+    return json(res, { next: lines.length ? lines[lines.length - 1].id : since, lines });
+    //   ↑ next=已送达行的尾 id(非环尾): 爆发期一拍 >100 行时中间行下拍仍可补拉(环 300 内), 不静默丢
   }
   if (u.pathname === '/api/log/clear' && req.method === 'POST') {
     LOG.length = 0;
