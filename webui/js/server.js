@@ -19,7 +19,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require('./util');
-const { rg10uHalf, nv12ToRgb } = require('./decode');
+const { rawHalf, rawBytesPerSample, nv12ToRgb } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { NativeConn } = require('./native-conn');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
@@ -128,7 +128,7 @@ function startStream() {
             slog('[isp] preview black over 1s (stale 3A/pipeline state) — reconnect, or reboot board', 'warn');
           }
         }
-      } else rg10uHalf(frame, f.w, f.h, src.stride, out);
+      } else rawHalf(frame, f.id, f.w, f.h, src.stride, out);
       session.hub.set(await sharp(out, { raw: { width: outW, height: outH, channels: 3 } })
         .jpeg({ quality: QUALITY }).toBuffer());
     }
@@ -200,9 +200,10 @@ async function setupStreamFmt(conn) {
   } else {
     if (!pr.bpl)
       throw Error('BpL unreadable: get-fmt output missing "Bytes per Line"');
-    if (pr.bpl !== f.w * 2)
-      throw Error(`layout mismatch: BpL ${pr.bpl} ≠ unpacked ${f.w * 2}`
-        + ` (compact_test sysfs write failed — stream would be garbled)`);
+    const expBpl = f.w * rawBytesPerSample(f.id);          // 8bit=1B/采样, 10/12bit 非紧凑=2B
+    if (pr.bpl !== expBpl)
+      throw Error(`layout mismatch: BpL ${pr.bpl} ≠ expected ${expBpl}`
+        + ` (compact/unpacked 布局不符 — stream would be garbled)`);
   }
   session.fmt = f;
 }

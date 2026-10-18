@@ -1,19 +1,61 @@
 'use strict';
-// decode.js — RAW/NV12 → RGB 解码(纯 typed array, 输出 buffer 调用方复用免 GC 压力)
+// decode.js — RAW/NV12 → RGB 解码(纯 typed array, 输出 buffer 调用方提供并复用免 GC 压力)
 
-// 半分辨率: 每 quad 出 1 像素(主预览路径); out 由调用方提供并复用
-function rg10uHalf(srcBuf, w, h, stride, out) {
+// bayer fourcc 表: [每采样字节数, 移到 8bit 的右移, 排列码 0=RGGB 1=BGGR 2=GBRG 3=GRBG]
+//   10/12bit 均为 rkcif 非紧凑布局(compact_test=0, 2B/采样, id 带 U 后缀);
+//   8bit 无紧凑概念(1B/采样, 无 U)。v4l2 名实倒挂注意: BA10=GRBG、BA81=BGGR。
+const RAW_HALF = {
+  RG10: [2, 2, 0], BG10: [2, 2, 1], GB10: [2, 2, 2], BA10: [2, 2, 3],
+  RG12: [2, 4, 0], BG12: [2, 4, 1], GB12: [2, 4, 2], BA12: [2, 4, 3],
+  RGGB: [1, 0, 0], BA81: [1, 0, 1], GBRG: [1, 0, 2], GRBG: [1, 0, 3],
+};
+
+// RAW 每采样字节数(probeBpl 期望值/布局校验共用; id 容忍 U 后缀; NV12 非 RAW 返回 0)
+function rawBytesPerSample(id) {
+  const f = RAW_HALF[String(id).replace(/U$/, '')];
+  return f ? f[0] : 0;
+}
+
+// 半分辨率: 每 quad 出 1 像素(主预览路径)。RG10 路径与旧 rg10uHalf 位级等价(G 先和后移)
+function rawHalf(srcBuf, id, w, h, stride, out) {
+  const F = RAW_HALF[String(id).replace(/U$/, '')];
+  if (!F) throw Error(`unsupported raw format ${id}`);
+  const [B, sh, ord] = F;
   const qw = w >> 1, qh = h >> 1;
-  const u16 = new Uint16Array(srcBuf.buffer, srcBuf.byteOffset, srcBuf.byteLength >> 1);
-  const spw = stride >> 1;                      // 每行 u16 数
   let p = 0;
-  for (let y = 0; y < qh; y++) {
-    const r0 = (y * 2) * spw, r1 = r0 + spw;    // quad 上下两行
-    for (let x = 0; x < qw; x++, p += 3) {
-      const c = x * 2;
-      out[p]     = u16[r0 + c] >> 2;                             // R (0,0)
-      out[p + 1] = (u16[r0 + c + 1] + u16[r1 + c]) >> 3;         // G = (Gr+GB)/2
-      out[p + 2] = u16[r1 + c + 1] >> 2;                         // B (1,1)
+  if (B === 2) {
+    const u16 = new Uint16Array(srcBuf.buffer, srcBuf.byteOffset, srcBuf.byteLength >> 1);
+    const spw = stride >> 1;                      // 每行 u16 数
+    for (let y = 0; y < qh; y++) {
+      const r0 = (y * 2) * spw, r1 = r0 + spw;    // quad 上下两行
+      for (let x = 0; x < qw; x++, p += 3) {
+        const c = x * 2;
+        const c00 = u16[r0 + c], c01 = u16[r0 + c + 1], c10 = u16[r1 + c], c11 = u16[r1 + c + 1];
+        let R, G, Bl;
+        switch (ord) {
+          case 0:  R = c00 >> sh; G = (c01 + c10) >> (sh + 1); Bl = c11 >> sh; break;  // RGGB
+          case 1:  R = c11 >> sh; G = (c01 + c10) >> (sh + 1); Bl = c00 >> sh; break;  // BGGR
+          case 2:  R = c10 >> sh; G = (c00 + c11) >> (sh + 1); Bl = c01 >> sh; break;  // GBRG
+          default: R = c01 >> sh; G = (c00 + c11) >> (sh + 1); Bl = c10 >> sh;         // GRBG
+        }
+        out[p] = R; out[p + 1] = G; out[p + 2] = Bl;
+      }
+    }
+  } else {
+    for (let y = 0; y < qh; y++) {
+      const r0 = (y * 2) * stride, r1 = r0 + stride;
+      for (let x = 0; x < qw; x++, p += 3) {
+        const c = x * 2;
+        const c00 = srcBuf[r0 + c], c01 = srcBuf[r0 + c + 1], c10 = srcBuf[r1 + c], c11 = srcBuf[r1 + c + 1];
+        let R, G, Bl;
+        switch (ord) {
+          case 0:  R = c00; G = (c01 + c10) >> 1; Bl = c11; break;
+          case 1:  R = c11; G = (c01 + c10) >> 1; Bl = c00; break;
+          case 2:  R = c10; G = (c00 + c11) >> 1; Bl = c01; break;
+          default: R = c01; G = (c00 + c11) >> 1; Bl = c10;
+        }
+        out[p] = R; out[p + 1] = G; out[p + 2] = Bl;
+      }
     }
   }
   return out;
@@ -43,4 +85,4 @@ function nv12ToRgb(srcBuf, w, h, stride, out) {
   return out;
 }
 
-module.exports = { rg10uHalf, nv12ToRgb };
+module.exports = { rawHalf, rawBytesPerSample, nv12ToRgb };

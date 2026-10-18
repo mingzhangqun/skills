@@ -9,8 +9,7 @@ description: >-
   bring-up/新 sensor 移植/MIPI 链路/帧中断为 0"与"调参/tuning/画质/偏色/噪点/过曝/曝光不动/
   白平衡/CCM/3DNR/锐化/实时预览/web 看图/抓图对比/IQ 文件怎么改/rkaiq 起不来/3A server/
   iqfiles 不匹配/rkaiq 重编/点亮后正常出图/换 sensor 改 IQ"等场景。
-  支持分级：RK3588 / RK3576（板测级）；RK3572 / RV1106 / RV1103B / RV1126B（知识级）；
-  RV1126 经典款（ISP20/xml）仅点亮。
+  支持 RK3588 / RK3576 / RK3572 / RV1106 / RV1103B Linux SDK。
   English triggers: rockchip camera sensor bring-up, MIPI CSI, v4l2 RAW capture,
   rkaiq 3A server, ISP tuning, IQ file, image quality.
 ---
@@ -38,8 +37,8 @@ cd script && npm install      # 首次（sharp 原生二进制 + ssh2；离线�
 node rkcam-console.js         # 浏览器 http://localhost:8092（面板选板连接）
 ```
 
-- **双源**，全程不碰 rkaiq（"3A 零操作"语义）：**Sensor 源** = rkcif RG10U 非紧凑 half-res
-  直解（第一幕 sensor 层验证用）/ **ISP 源** = mainpath NV12 全分辨率直解（第二三幕画质判定用），
+- **双源**，全程不碰 rkaiq（"3A 零操作"语义）：**Sensor 源** = rkcif bayer RAW（RG/BG/GB/GR × 8/10/12bit，
+  非紧凑）half-res 直解（第一幕 sensor 层验证用）/ **ISP 源** = mainpath NV12 全分辨率直解（第二三幕画质判定用），
   radio 原地换源。
 - 面板：**sensor 直控**（曝光/增益/翻转/测试图案…subdev 控件全枚举，白名单+读回校验——
   **唯一安全可用的实时调参通道**，不碰 uapi AE）/ 分辨率切换（raw=sensor 档位原地换档 /
@@ -175,7 +174,7 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 板上 /etc/iqfiles/   ← 3A server 按实体名匹配 <sensor>_<camera-module-name>_<lens-name>
 ```
 
-- `ispXX` 目录按芯片：RK3588=**isp3x**（ISP30），RK3576=**isp39**，RK356x=isp21，RV1106=isp32/isp32_lite，RV1103B=isp33，RV1126B=isp35，RK3572=**isp351s**（目录名带 s；对应文档包名却是 ISP351），RV1109/RV1126=isp20（xml 老代）。
+- `ispXX` 目录按芯片：RK3588=**isp3x**（ISP30），RK3576=**isp39**，RK356x=isp21，RV1106=isp32/isp32_lite，RV1103B=isp33，RK3572=**isp351s**（目录名带 s；对应文档包名却是 ISP351）。
 - **文件名三段必须与 DTS 四件套精确对应**（camera-module-name/lens-name 改了 DTS 就得改文件名）。
 - ISP 代际错配 = 崩溃级故障：**isp39 的 json 给 ISP30 的板 → rkaiq init 段 null → SIGSEGV**（tombstone 栈在 CacAlgoAdaptor::Config）。反向（isp3x 给 RK3576）更隐蔽：场景键落空 → 全算法跑默认值"能跑但图废"，只报 Warning。跨代迁移正途 → `references/iqfile-guide.md` §8。无匹配文件时 rkaiq 有兜底默认（Warning 日志可见）。
 - 更新板上 IQ：scp 到 /etc/iqfiles/ + 重启 3A（完整序列见 references/iqfile-guide.md §4）。
@@ -196,7 +195,8 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 2. **方向**：症状→参数方向速查表 → `references/tuning-cookbook.md`（"低照度太暗→提增益上限或拉 Gamma 暗部"式对症表；AEC 调优官方四步也在内）。
 3. **改**——两条路：
    - **实时找手感**：webui sensor 直控面板（锁曝光/增益唯一安全通道；uapi 已退役，§4）。
-   - **固化画质**：webui **IQ 编辑**（主区底部左列工作台，`/api/iq`：journalctl 回溯当前加载文件 + cat 解析，
+   - **固化画质**：webui **IQ 编辑**（主区底部左列工作台，`/api/iq`：3A 日志四级回溯链
+     （journalctl→dmesg→logread→/var/log/messages——systemd/buildroot 镜像通吃）定位当前加载文件 + cat 解析，
      **严格 json 结构镜像树**——全文件全模块可编辑（场景三级嵌套、多场景天然支持）；按值类型出控件
      （bool→chk/枚举→select/范围→slider/数组→逗号框锁长度/**曲线组自动识别为可拖拽曲线**（DySetpoint/BLC/伽马等，
      ISO 对数横轴）/真矩阵→网格），元数据来自 `iq-schema.json`（`iq-schema-gen.js` 从 iq_parser_v2 头文件

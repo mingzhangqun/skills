@@ -122,18 +122,100 @@ var require_decode = __commonJS({
   "webui/js/decode.js"(exports2, module2) {
     "use strict";
     init_define_IQ_SCHEMA();
-    function rg10uHalf2(srcBuf, w, h, stride, out) {
+    var RAW_HALF = {
+      RG10: [2, 2, 0],
+      BG10: [2, 2, 1],
+      GB10: [2, 2, 2],
+      BA10: [2, 2, 3],
+      RG12: [2, 4, 0],
+      BG12: [2, 4, 1],
+      GB12: [2, 4, 2],
+      BA12: [2, 4, 3],
+      RGGB: [1, 0, 0],
+      BA81: [1, 0, 1],
+      GBRG: [1, 0, 2],
+      GRBG: [1, 0, 3]
+    };
+    function rawBytesPerSample2(id) {
+      const f = RAW_HALF[String(id).replace(/U$/, "")];
+      return f ? f[0] : 0;
+    }
+    function rawHalf2(srcBuf, id, w, h, stride, out) {
+      const F = RAW_HALF[String(id).replace(/U$/, "")];
+      if (!F) throw Error(`unsupported raw format ${id}`);
+      const [B, sh, ord] = F;
       const qw = w >> 1, qh = h >> 1;
-      const u16 = new Uint16Array(srcBuf.buffer, srcBuf.byteOffset, srcBuf.byteLength >> 1);
-      const spw = stride >> 1;
       let p = 0;
-      for (let y = 0; y < qh; y++) {
-        const r0 = y * 2 * spw, r1 = r0 + spw;
-        for (let x = 0; x < qw; x++, p += 3) {
-          const c = x * 2;
-          out[p] = u16[r0 + c] >> 2;
-          out[p + 1] = u16[r0 + c + 1] + u16[r1 + c] >> 3;
-          out[p + 2] = u16[r1 + c + 1] >> 2;
+      if (B === 2) {
+        const u16 = new Uint16Array(srcBuf.buffer, srcBuf.byteOffset, srcBuf.byteLength >> 1);
+        const spw = stride >> 1;
+        for (let y = 0; y < qh; y++) {
+          const r0 = y * 2 * spw, r1 = r0 + spw;
+          for (let x = 0; x < qw; x++, p += 3) {
+            const c = x * 2;
+            const c00 = u16[r0 + c], c01 = u16[r0 + c + 1], c10 = u16[r1 + c], c11 = u16[r1 + c + 1];
+            let R, G, Bl;
+            switch (ord) {
+              case 0:
+                R = c00 >> sh;
+                G = c01 + c10 >> sh + 1;
+                Bl = c11 >> sh;
+                break;
+              // RGGB
+              case 1:
+                R = c11 >> sh;
+                G = c01 + c10 >> sh + 1;
+                Bl = c00 >> sh;
+                break;
+              // BGGR
+              case 2:
+                R = c10 >> sh;
+                G = c00 + c11 >> sh + 1;
+                Bl = c01 >> sh;
+                break;
+              // GBRG
+              default:
+                R = c01 >> sh;
+                G = c00 + c11 >> sh + 1;
+                Bl = c10 >> sh;
+            }
+            out[p] = R;
+            out[p + 1] = G;
+            out[p + 2] = Bl;
+          }
+        }
+      } else {
+        for (let y = 0; y < qh; y++) {
+          const r0 = y * 2 * stride, r1 = r0 + stride;
+          for (let x = 0; x < qw; x++, p += 3) {
+            const c = x * 2;
+            const c00 = srcBuf[r0 + c], c01 = srcBuf[r0 + c + 1], c10 = srcBuf[r1 + c], c11 = srcBuf[r1 + c + 1];
+            let R, G, Bl;
+            switch (ord) {
+              case 0:
+                R = c00;
+                G = c01 + c10 >> 1;
+                Bl = c11;
+                break;
+              case 1:
+                R = c11;
+                G = c01 + c10 >> 1;
+                Bl = c00;
+                break;
+              case 2:
+                R = c10;
+                G = c00 + c11 >> 1;
+                Bl = c01;
+                break;
+              default:
+                R = c01;
+                G = c00 + c11 >> 1;
+                Bl = c10;
+            }
+            out[p] = R;
+            out[p + 1] = G;
+            out[p + 2] = Bl;
+          }
         }
       }
       return out;
@@ -156,7 +238,7 @@ var require_decode = __commonJS({
       }
       return out;
     }
-    module2.exports = { rg10uHalf: rg10uHalf2, nv12ToRgb: nv12ToRgb2 };
+    module2.exports = { rawHalf: rawHalf2, rawBytesPerSample: rawBytesPerSample2, nv12ToRgb: nv12ToRgb2 };
   }
 });
 
@@ -170,7 +252,7 @@ var require_ssh_source = __commonJS({
       // openChannel: async () => Readable(板端裸字节流); h/fmt 仅构造期消费(帧长推算), 不留存
       constructor({ h, fmt = "RG10U", stride, frameBytes, openChannel }) {
         this.openChannel = openChannel;
-        if (!/^(?:(?:RG|BA|GB|BG)10U|NV12)$/.test(fmt)) throw new Error(`unsupported format ${fmt}`);
+        if (!/^(?:(?:RG|BA|GB|BG)(?:10|12)U|RGGB|GRBG|GBRG|BA81|NV12)$/.test(fmt)) throw new Error(`unsupported format ${fmt}`);
         if (!stride) throw new Error("stride required (probeBpl measured BpL)");
         this.stride = stride;
         this.frameBytes = frameBytes || (fmt === "NV12" ? stride * h * 3 >> 1 : stride * h);
@@ -500,6 +582,7 @@ var require_media = __commonJS({
     "use strict";
     init_define_IQ_SCHEMA();
     var { execOnce: execOnce2, sleep: sleep2 } = require_util();
+    var { rawBytesPerSample: rawBytesPerSample2 } = require_decode();
     async function enumVideoDevs2(conn) {
       const out = await execOnce2(conn, "v4l2-ctl --list-devices");
       const sec = [];
@@ -568,9 +651,16 @@ var require_media = __commonJS({
       const s = devs.find((x) => /rkcif/.test(x.name) && x.nodes.length);
       if (!s) return null;
       const fmts = await execOnce2(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
-      const fourcc = (fmts.match(/'((?:RG|BA|GB|BG)10)'/) || [])[1];
+      let fourcc = null;
+      for (const re of [/'((?:RG|BA|GB|BG)12)'/, /'((?:RG|BA|GB|BG)10)'/, /'((?:RGGB|GRBG|GBRG|BA81))'/]) {
+        const m = fmts.match(re);
+        if (m) {
+          fourcc = m[1];
+          break;
+        }
+      }
       if (!fourcc) return null;
-      return { id: `${fourcc}U`, dev: s.nodes[0], w: 0, h: 0 };
+      return { id: /(?:10|12)$/.test(fourcc) ? `${fourcc}U` : fourcc, dev: s.nodes[0], w: 0, h: 0 };
     }
     async function probeIspFmt2(conn, devs) {
       const s = devs.find((x) => /rkisp_mainpath/.test(x.name) && x.nodes.length);
@@ -612,7 +702,7 @@ var require_media = __commonJS({
         bpl: +(s.match(/Bytes per Line\s*:\s*(\d+)/) || [])[1] || 0,
         sz: +(s.match(/Size Image\s*:\s*(\d+)/) || [])[1] || 0
       });
-      const expBpl = fourcc === "NV12" ? w : w * 2;
+      const expBpl = fourcc === "NV12" ? w : w * rawBytesPerSample2(fourcc);
       let r = parse(await neg());
       if (r.w !== w || r.bpl !== expBpl) {
         await sleep2(2500);
@@ -686,7 +776,7 @@ for (const m of NATIVE ? ["sharp"] : ["sharp", "ssh2"]) {
   }
 }
 var { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require_util();
-var { rg10uHalf, nv12ToRgb } = require_decode();
+var { rawHalf, rawBytesPerSample, nv12ToRgb } = require_decode();
 var { SshRawSource, ssh2Channel } = require_ssh_source();
 var { NativeConn } = require_native_conn();
 var { boardInfoOnce, boardInfoPoll } = require_board_info();
@@ -829,7 +919,7 @@ function startStream() {
           if (s / n < 2)
             slog("[isp] first frame is black (stale 3A/pipeline state) \u2014 reconnect, or reboot board", "warn");
         }
-      } else rg10uHalf(frame, f.w, f.h, src.stride, out);
+      } else rawHalf(frame, f.id, f.w, f.h, src.stride, out);
       session.hub.set(await sharp(out, { raw: { width: outW, height: outH, channels: 3 } }).jpeg({ quality: QUALITY }).toBuffer());
     }
   })().catch((e) => slog(`[stream loop exit] ${e.message}`, "err"));
@@ -925,8 +1015,9 @@ async function setupStreamFmt(conn) {
   } else {
     if (!pr.bpl)
       throw Error('BpL unreadable: get-fmt output missing "Bytes per Line"');
-    if (pr.bpl !== f.w * 2)
-      throw Error(`layout mismatch: BpL ${pr.bpl} \u2260 unpacked ${f.w * 2} (compact_test sysfs write failed \u2014 stream would be garbled)`);
+    const expBpl = f.w * rawBytesPerSample(f.id);
+    if (pr.bpl !== expBpl)
+      throw Error(`layout mismatch: BpL ${pr.bpl} \u2260 expected ${expBpl} (compact/unpacked \u5E03\u5C40\u4E0D\u7B26 \u2014 stream would be garbled)`);
   }
   session.fmt = f;
 }

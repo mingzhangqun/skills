@@ -4,6 +4,7 @@
 //   ② 格式: probeFormats / probeModes / ensureUnpacked / probeBpl
 //   ③ 控制: enumSubdevCtrls(3A: webui 零操作, 任何 3A 侧操作都可能搅坏管线态)
 const { execOnce, sleep } = require('./util');
+const { rawBytesPerSample } = require('./decode');
 
 // ============================================================================
 // ① 发现: 设备/拓扑/实体
@@ -64,14 +65,19 @@ async function sensorEntityOf(conn, media) {
 // ② 格式: 通路/模式/布局
 // ============================================================================
 
-// 预览通路: rkcif 首节点 + 首个 bayer 10bit fourcc(单通路, 无则 null; 尺寸由档位回读定, 与 probeIspFmt 对称)
+// 预览通路: rkcif 首节点 + 首个可用 bayer(12>10>8bit; 单通路, 无则 null; 尺寸由档位回读定, 与 probeIspFmt 对称)
 async function probeFormats(conn, devs) {
   const s = devs.find(x => /rkcif/.test(x.name) && x.nodes.length);
   if (!s) return null;
   const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
-  const fourcc = (fmts.match(/'((?:RG|BA|GB|BG)10)'/) || [])[1];
+  // 10/12bit 走非紧凑(id 带 U 后缀, 2B/采样); 8bit 无紧凑概念(1B, 无 U)
+  let fourcc = null;
+  for (const re of [/'((?:RG|BA|GB|BG)12)'/, /'((?:RG|BA|GB|BG)10)'/, /'((?:RGGB|GRBG|GBRG|BA81))'/]) {
+    const m = fmts.match(re);
+    if (m) { fourcc = m[1]; break; }
+  }
   if (!fourcc) return null;
-  return { id: `${fourcc}U`, dev: s.nodes[0], w: 0, h: 0 };
+  return { id: /(?:10|12)$/.test(fourcc) ? `${fourcc}U` : fourcc, dev: s.nodes[0], w: 0, h: 0 };
 }
 
 // ISP 通路: rkisp mainpath 首节点 + NV12(尺寸由档位回读定, 此处只发现节点/格式)
@@ -119,7 +125,7 @@ async function probeBpl(conn, dev, w, h, fourcc, sel = true) {
     sz: +(s.match(/Size Image\s*:\s*(\d+)/) || [])[1] || 0,
   });
   // 重试条件含 BpL 一致性: 换档后偶发"半应用格式态"(宽已新/stride 仍旧), 只查宽度会漏
-  const expBpl = fourcc === 'NV12' ? w : w * 2;
+  const expBpl = fourcc === 'NV12' ? w : w * rawBytesPerSample(fourcc);   // RAW: 8bit=1B/采样, 10/12bit 非紧凑=2B
   let r = parse(await neg());
   if (r.w !== w || r.bpl !== expBpl) { await sleep(2500); r = parse(await neg()); }
   return r;
