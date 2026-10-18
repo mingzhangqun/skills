@@ -16,8 +16,10 @@ v0.1.0（2026-10-18）· MIT License（见 [LICENSE](LICENSE)）
 | 端 | 要求 |
 |---|---|
 | host | Linux / macOS + node ≥ 16 + npm；`~/.ssh/config` 里有目标板的免密别名 |
-| 板 | RK3588 (ISP30) / RK3576 (ISP39) Linux SDK 镜像（buildroot 或 systemd 均可），ssh 可达 |
+| 板 | Rockchip Linux SDK 镜像（buildroot 或 systemd 均可），ssh 可达 |
 | 控制台 | `script/` 下 `npm install`（sharp 为原生二进制，需联网；离线环境提前在有网机器装好再拷贝） |
+
+**支持分级**：RK3588 / RK3576 板测级；RK3572 / RV1106 / RV1103B / RV1126B 知识级（webui 已知限制：buildroot 镜像上 IQ 探测依赖 journalctl、Sensor 源 RAW 直解仅 RG10U 格式）；RV1126 经典款（ISP20/xml）仅点亮，调参走 PC IQ Tool。
 
 板卡 ssh 别名示例（`~/.ssh/config`，skill 文档统一用 `<别名>` 占位）：
 

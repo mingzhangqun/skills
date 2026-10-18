@@ -19,10 +19,13 @@
 | RV1106 | ISP32 | `isp32` / `isp32_lite` | json |
 | RV1103B | ISP33 | `isp33` | json |
 | RK3572 | ISP3.51 | `isp351s`（目录名带 s，注意） | json |
+| RV1109/RV1126 | ISP20 | `isp20` | xml（老代，见 §8） |
 
 源目录：`$SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/`（还有 FEC/LDCH 网格、AIISP 模型、`camera_profile.ini`）。
 
 **代际错配会崩**：json 里的场景键如 `scene_isp30` / `scene_isp39`，用错代际的文件 → rkaiq 解析出 null 段 → SIGSEGV（典型栈：`rk_aiq_uapi_sysctl_init → RkAiqCore::init → CacAlgoAdaptor::Config fault 0x0`）。**先把芯片的 ISP 代对上再谈内容**（反向错配更隐蔽，见 §8）。
+
+**RV1126（经典款）边界**：ISP20 属 xml + 老 rkaiq 时代——webui 的 json IQ 编辑与 aiq-ipc 热应用**不适用**，调参走官方 PC IQ Tool + xml（要转 json 用 `tools/iqConverTer`）。RV1126B（ISP35）为当代架构，与 RK3572 同档。
 
 ## 3. buildroot 安装链（camera-engine-rkaiq.mk）
 

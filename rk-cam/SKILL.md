@@ -9,7 +9,8 @@ description: >-
   bring-up/新 sensor 移植/MIPI 链路/帧中断为 0"与"调参/tuning/画质/偏色/噪点/过曝/曝光不动/
   白平衡/CCM/3DNR/锐化/实时预览/web 看图/抓图对比/IQ 文件怎么改/rkaiq 起不来/3A server/
   iqfiles 不匹配/rkaiq 重编/点亮后正常出图/换 sensor 改 IQ"等场景。
-  支持 RK3588 (ISP30) / RK3576 (ISP39) Linux SDK。
+  支持分级：RK3588 / RK3576（板测级）；RK3572 / RV1106 / RV1103B / RV1126B（知识级）；
+  RV1126 经典款（ISP20/xml）仅点亮。
   English triggers: rockchip camera sensor bring-up, MIPI CSI, v4l2 RAW capture,
   rkaiq 3A server, ISP tuning, IQ file, image quality.
 ---
@@ -174,7 +175,7 @@ $SDK/external/camera_engine_rkaiq/rkaiq/iqfiles/<ispXX>/<sensor>_<module>_<lens-
 板上 /etc/iqfiles/   ← 3A server 按实体名匹配 <sensor>_<camera-module-name>_<lens-name>
 ```
 
-- `ispXX` 目录按芯片：RK3588=**isp3x**（ISP30），RK3576=**isp39**，RK356x=isp21，RV1106=isp32/isp32_lite，RV1103B=isp33，RV1126B=isp35，RK3572=**isp351s**（目录名带 s；对应文档包名却是 ISP351）。
+- `ispXX` 目录按芯片：RK3588=**isp3x**（ISP30），RK3576=**isp39**，RK356x=isp21，RV1106=isp32/isp32_lite，RV1103B=isp33，RV1126B=isp35，RK3572=**isp351s**（目录名带 s；对应文档包名却是 ISP351），RV1109/RV1126=isp20（xml 老代）。
 - **文件名三段必须与 DTS 四件套精确对应**（camera-module-name/lens-name 改了 DTS 就得改文件名）。
 - ISP 代际错配 = 崩溃级故障：**isp39 的 json 给 ISP30 的板 → rkaiq init 段 null → SIGSEGV**（tombstone 栈在 CacAlgoAdaptor::Config）。反向（isp3x 给 RK3576）更隐蔽：场景键落空 → 全算法跑默认值"能跑但图废"，只报 Warning。跨代迁移正途 → `references/iqfile-guide.md` §8。无匹配文件时 rkaiq 有兜底默认（Warning 日志可见）。
 - 更新板上 IQ：scp 到 /etc/iqfiles/ + 重启 3A（完整序列见 references/iqfile-guide.md §4）。
