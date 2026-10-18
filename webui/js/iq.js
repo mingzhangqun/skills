@@ -52,17 +52,22 @@ async function probeIq(conn) {
   return out;
 }
 
+// 按模块根+叶路径导航到叶的父节点(applyPatches 与 /api/iq/apply 的老值读取共用)
+function nodeAt(json, roots, module, path) {
+  let node = json;
+  for (const seg of roots[module]) node = node[seg];
+  for (let i = 0; i < path.length - 1; i++) {
+    node = node[path[i]];
+    if (node === undefined || node === null) throw Error(`bad path ${path.join('.')}`);
+  }
+  return node;
+}
+
 // 补丁应用(编辑写回第一步): 按模块根路径+叶路径导航赋值; 类型/数组长度对不上=客户端错, 整单拒绝
 function applyPatches(json, roots, patches) {
   for (const p of patches) {
-    const root = roots[p.module];
-    if (!root) throw Error(`unknown module ${p.module}`);
-    let node = json;
-    for (const seg of root) node = node[seg];
-    for (let i = 0; i < p.path.length - 1; i++) {
-      node = node[p.path[i]];
-      if (node === undefined || node === null) throw Error(`bad path ${p.path.join('.')}`);
-    }
+    if (!roots[p.module]) throw Error(`unknown module ${p.module}`);
+    const node = nodeAt(json, roots, p.module, p.path);
     const leaf = p.path[p.path.length - 1];
     const orig = node[leaf];
     if (orig === undefined) throw Error(`no field ${p.path.join('.')}`);
@@ -79,4 +84,4 @@ function applyPatches(json, roots, patches) {
   }
 }
 
-module.exports = { probeIq, applyPatches, sftpWrite };
+module.exports = { probeIq, applyPatches, nodeAt, sftpWrite };

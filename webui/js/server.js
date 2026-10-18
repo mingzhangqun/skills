@@ -9,7 +9,7 @@ const { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require('./ut
 const { rg10uHalf, nv12ToRgb } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
-const { probeIq, applyPatches, sftpWrite } = require('./iq');
+const { probeIq, applyPatches, nodeAt, sftpWrite } = require('./iq');
 // IQ 参数 schema(iq_parser_v2 头文件生成, js/iq-schema-gen.js): dist 内嵌 / dev 读文件, /api/iq-schema 供前端
 const IQ_SCHEMA = (typeof __IQ_SCHEMA__ !== 'undefined' ? __IQ_SCHEMA__ : null)
                || (() => { try { return require('./iq-schema.json'); } catch { return null; } })();
@@ -430,12 +430,10 @@ async function route(req, res) {
       const fmt = v => { const s = JSON.stringify(v);
         return s.length > 56 ? s.slice(0, 36) + '…' + s.slice(-6) : s; };     // 长数组截中
       for (const it of items) {                          // old→new 逐项 log + 镜像(后续 Push 固化热值)
-        let node = session.iqJson, root = session.iqRoots[it.module];
-        for (const seg of root) node = node[seg];
-        for (let i = 0; i < it.rel.length - 1; i++) node = node[it.rel[i]];
-        const old = node[it.rel[it.rel.length - 1]];
-        slog(`[apply] ${it.module}/${it.rel.join('/')}: ${fmt(old)} → ${fmt(it.value)}`, 'ok');
-        node[it.rel[it.rel.length - 1]] = it.value;
+        const node = nodeAt(session.iqJson, session.iqRoots, it.module, it.rel);
+        const leaf = it.rel[it.rel.length - 1];
+        slog(`[apply] ${it.module}/${it.rel.join('/')}: ${fmt(node[leaf])} → ${fmt(it.value)}`, 'ok');
+        node[leaf] = it.value;
       }
       if (skipped.length) slog(`[apply] 跳过非热模块 ${skipped.length} 项(改它们请用 Push): ${skipped.slice(0, 3).join(' ')}${skipped.length > 3 ? '…' : ''}`, 'warn');
       slog(`[iq] 热应用 ${items.length} 处已送达引擎(即时生效, 掉电即失) — 满意后 Push 固化`, 'ok');
