@@ -80,6 +80,12 @@ function fieldMeta(f) {
 }
 
 // ---- ④ 定位六模块根 struct(按内容特征), 打平成 路径→元数据 ----
+// 热更新模块前缀(源: RkAiqCore.cpp mapModStrListToEnum——calibTuning 后按模块名前缀通知算法 IQParaUpdate,
+// 即 unix socket patch /模块/... 后下一 prepare 周期生效的模块集合; sensor_calib 特判只通知 AE=半热)
+const HOT_PREFIXES = ['ae_', 'wb_', 'ablc', 'lut3d', 'adegamma', 'agic_', 'debayer', 'demosaic',
+  'amerge', 'merge', 'adrc', 'drc', 'agamma', 'gamma', 'adehaze', 'dehaze', 'adpcc', 'dpc',
+  'aldch', 'ldch', 'cproc', 'cp', 'ie', 'lsc', 'bayernr', 'bayer2dnr', 'bayertnr', 'ynr', 'cnr',
+  'sharp', 'cac', 'af_', 'gain_', 'csm', 'cgc', 'ccm_', 'yuvme_', 'argbir', 'rgbir', 'ldc'];
 const ROOT_MARKERS = [
   ['sensor_calib', s => s.some(f => f.name === 'Gain2Reg' && s.some(g => g.name === 'CISGainSet'))],
   ['ae_calib', s => s.some(f => f.name === 'CommCtrl') && s.some(f => f.name === 'LinearAeCtrl')],
@@ -113,6 +119,7 @@ const dest = path.join(__dirname, 'iq-schema.json');
 fs.writeFileSync(dest, JSON.stringify({
   _meta: { generated: new Date().toISOString().slice(0, 10),
            source: 'rkaiq include/iq_parser_v2 headers',   // 不落本机路径(脱敏)
+           hot_prefixes: HOT_PREFIXES,
            enums: Object.keys(enumMembers).length, structs: Object.keys(structs).length },
   ...out,
 }));

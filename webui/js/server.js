@@ -61,7 +61,7 @@ const session = { conn: null, src: null, hub: new Hub(),
                   modes: [], sensorEntity: null,
                   modeSize: null, media: null, devs: null, vcmNode: null,
                   iqJson: null, iqLoaded: null, iqRoots: null,   // IQ 编辑留驻(/api/iq 探测时建, save 消费)
-                  iqBusy: false };                // 文件操作防重入(双击 Push/双标签页交错 cp+sftp)
+                  iqBusy: false, iqPktSeq: 0 };  // 防重入 + socket 包序号(热应用)
 
 // 预览源跨 server 重启持久化(/tmp): 重启后首连直连所选源, 免 raw 首连搅动管线
 const SRC_FILE = '/tmp/rkcam-console-source';
@@ -387,6 +387,63 @@ async function route(req, res) {
     session.iqRoots = session.iqJson ? r.roots : null;
     delete r.full; delete r.roots;
     return json(res, r);
+  }
+
+  // ---- IQ 热应用: iqEdits → unix socket calib patch(/tmp/UNIX.domainN), 引擎下一 prepare 周期生效 ----
+  //   掉电即失(满意后 Push 固化); 老→新 逐项进 log; 仅热模块经 schema hot_prefixes 过滤(sensor_calib 特判放行)
+  if (u.pathname === '/api/iq/apply' && req.method === 'POST') {
+    if (!session.conn) return json(res, { error: 'not connected' }, 503);
+    if (session.iqBusy) return json(res, { error: 'IQ file operation in progress' }, 409);
+    if (!session.iqJson) return json(res, { error: 'no IQ probed (pull first)' }, 409);
+    session.iqBusy = true;
+    try {
+      const HOT = (IQ_SCHEMA && IQ_SCHEMA._meta && IQ_SCHEMA._meta.hot_prefixes) || [];
+      const isHot = m => m === 'sensor_calib' || HOT.some(p => m.startsWith(m));   // sensor_calib: 特判通知 AE
+      const ts = (await execOnce(session.conn, 'pgrep -f rkaiq_tool_server 2>/dev/null | head -1', 8000)).trim();
+      if (ts) throw Error('tool_server 在跑, 占用 unix socket 单客户端位 — 先停它');
+      const sock = (await execOnce(session.conn,
+        'ls -1 /tmp/UNIX.domain* 2>/dev/null | head -1', 8000)).trim();
+      if (!sock) throw Error('no /tmp/UNIX.domain* (3A server not running?)');
+      const { patches } = await readJson(req);
+      const items = [], skipped = [];
+      for (const p of (patches || [])) {
+        const mod = p.module.includes('/') ? p.module.split('/').pop() : p.module;   // 剥场景前缀
+        if (!isHot(mod)) { skipped.push(p.module + '/' + p.path.join('/')); continue; }
+        items.push({ op: 'replace', path: '/' + mod + '/' + p.path.join('/'), value: p.value,
+                     module: p.module, rel: p.path });
+      }
+      if (!items.length) throw Error('no hot-module patches (all skipped)');
+      const payload = JSON.stringify(items.map(({ op, path, value }) => ({ op, path, value })));
+      // 帧格式: 24B 头(magic R,0xAA,0xFF,K + cmd_id 0=WRITE + cmd_ret + seq + size×2, 小端) + payload + hash 0
+      const pl = Buffer.from(payload, 'utf8');
+      const head = Buffer.alloc(24);
+      head.writeUInt8(0x52, 0); head.writeUInt8(0xAA, 1); head.writeUInt8(0xFF, 2); head.writeUInt8(0x4B, 3);
+      head.writeInt32LE(0, 4); head.writeInt32LE(0, 8);
+      head.writeUInt32LE(++session.iqPktSeq, 12);
+      head.writeUInt32LE(pl.length, 16); head.writeUInt32LE(pl.length, 20);
+      await new Promise((rs, rj) => session.conn.openssh_forwardOutStreamLocal(sock, (err, stream) => {
+        if (err) return rj(Error('socket connect: ' + err.message));
+        stream.on('error', e => rj(Error('socket: ' + e.message)));
+        stream.write(Buffer.concat([head, pl, Buffer.alloc(4)]), () =>
+          setTimeout(() => { try { stream.end(); } catch {} rs(); }, 400));   // WRITE 无回包, 写完留余裕
+      }));
+      const fmt = v => { const s = JSON.stringify(v);
+        return s.length > 56 ? s.slice(0, 36) + '…' + s.slice(-6) : s; };     // 长数组截中
+      for (const it of items) {                          // old→new 逐项 log + 镜像(后续 Push 固化热值)
+        let node = session.iqJson, root = session.iqRoots[it.module];
+        for (const seg of root) node = node[seg];
+        for (let i = 0; i < it.rel.length - 1; i++) node = node[it.rel[i]];
+        const old = node[it.rel[it.rel.length - 1]];
+        slog(`[apply] ${it.module}/${it.rel.join('/')}: ${fmt(old)} → ${fmt(it.value)}`, 'ok');
+        node[it.rel[it.rel.length - 1]] = it.value;
+      }
+      if (skipped.length) slog(`[apply] 跳过非热模块 ${skipped.length} 项(改它们请用 Push): ${skipped.slice(0, 3).join(' ')}${skipped.length > 3 ? '…' : ''}`, 'warn');
+      slog(`[iq] 热应用 ${items.length} 处已送达引擎(即时生效, 掉电即失) — 满意后 Push 固化`, 'ok');
+      return json(res, { ok: true, applied: items.length, skipped: skipped.length });
+    } catch (e) {
+      slog(`[iq] apply failed: ${e.message}`, 'err');
+      return json(res, { ok: false, error: e.message }, 400);
+    } finally { session.iqBusy = false; }
   }
 
   // ---- IQ 编辑写回: patch 应用 → 备份 → sftp 覆盖; 不碰 3A, 重启才生效 ----

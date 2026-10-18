@@ -20,6 +20,7 @@
            padding: 6px 12px; cursor: pointer; margin-top: 4px; font-size: 13px; width: 100%; }
   button:hover { background: #35609b; }
   button.on { background: #75402a; }  /* 已连接 → 断开样式 */
+  #iqBtnLive.on { background: #2d6a4f; }  /* ⚡ Live 开(修改即热应用) */
   #devinfo { margin-top: 10px; padding: 8px; border: 1px solid #2e333d; border-radius: 6px;
              font: 12px/1.7 "JetBrains Mono", monospace; color: #8b93a0; display: none; }
   #devinfo .t { color: #e6e9ee; font-size: 12.5px; }
@@ -46,6 +47,8 @@
   .iqnode { margin: 2px 0; }
   .iqnhead { font-size: 11px; color: #aab3bf; cursor: pointer; margin-top: 5px; user-select: none; }
   .iqnhead:hover { color: #d7dce3; }
+  .iqnhead.iqhot { color: #6ecf7e; }                 /* 热更新模块组头(mapModStrListToEnum 命中) */
+  .iqnhead.iqhot:hover { color: #8fe49b; }
   .iqnbody { margin-left: 9px; border-left: 2px solid #2e333d; padding-left: 6px; }  /* 层级缩进 */
   .iqe input[type=text], .iqe select { width: 100%; margin-bottom: 0; font-size: 12px;
                                        box-sizing: border-box; }  /* 根治: 100%+padding 不再溢出 */
@@ -106,9 +109,10 @@
             color: #2e333d; font-size: 20px; letter-spacing: 4px; }
   #bottomrow { flex: 1; width: 100%; display: flex; gap: 10px; min-height: 280px; }   /* 底部双列满宽(不受预览 960px 帽限制): IQ 工作台 | log */
   #iqcol { flex: 0 0 46%; display: none; flex-direction: column; min-width: 0; }  /* IQ 列: 工具行 + 框 */
-  #iqTools { display: flex; justify-content: flex-start; gap: 6px; margin-top: 10px; }  /* 框外左上角动作行 */
+  #iqTools { display: flex; justify-content: flex-start; gap: 6px; margin-top: 10px; }  /* 框外动作行: 左组+右组 */
   #iqTools button { width: auto; margin: 0; padding: 2px 10px; font-size: 11px; opacity: .75; }
   #iqTools button.dirty { background: #75602a; opacity: 1; }   /* Push 有未保存改动 */
+  #iqTools .rx { margin-left: auto; }                           /* 右组起点: ⚡/↻ 顶到右端 */
   #iqbox { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 3px;
            box-sizing: border-box;                            /* 同类预防: padding+border 计入宽度 */
            padding: 8px 10px; background: #101216; border: 1px solid #2e333d;
@@ -187,11 +191,11 @@
   </div>
   <div id="bottomrow">                        <!-- 底部双列: IQ 工作台(有数据才现) | log -->
     <div id="iqcol">
-      <div id="iqTools">                      <!-- 框外右上角动作行 -->
-        <button onclick="loadIq()" title="pull from board (discard unsaved edits)">Pull</button>
-        <button id="iqBtnPush" onclick="iqSave()" title="push unsaved edits to board file (.bak backup)">Push</button>
-        <button onclick="iqRestore()" title="restore board file from latest .bak-MMDD">Restore</button>
-      </div>
+      <div id="iqTools">                      <!-- 框外动作行: 左 Pull/Push, 右 ⚡/↻(Restore 图标) -->
+        <button onclick="loadIq()" title="pull/refresh from board (discard unsaved edits)">Pull</button>
+        <button id="iqBtnPush" onclick="iqSave()" title="push unsaved edits to board file (.bak backup) + restart 3A">Push</button>
+        <button id="iqBtnLive" class="rx" onclick="iqToggleLive()" title="⚡ Live: 修改即热应用到引擎(unix socket, 掉电即失, 满意后 Push 固化)。关=纯攒改动等 Push">⚡</button>
+        <button onclick="iqRestore()" title="restore board file from latest .bak-MMDD (回滚最近备份)">↻</button>      </div>
       <div id="iqbox">
         <h2>IQ<span id="iqFile"></span></h2>
         <div id="iqBody"><div class="note">probing…</div></div>
@@ -535,10 +539,10 @@ function iqMetaOf(module, path) {
   return (IQ_SCHEMA && IQ_SCHEMA[smod] && IQ_SCHEMA[smod][sp]) || null;
 }
 // 已知枚举(键 `父键/叶键` 优先于裸叶键): 下拉(选项短名); 当前值不在清单内回落 editbox
-function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原值自动撤销)
+function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原值自动撤销) + ⚡Live 待发热应用
   const key = module + '|' + path.join('.');
-  if (JSON.stringify(orig) === JSON.stringify(val)) { iqEdits.delete(key); row.classList.remove('dirty'); }
-  else { iqEdits.set(key, { module, path, value: val }); row.classList.add('dirty'); }
+  if (JSON.stringify(orig) === JSON.stringify(val)) { iqEdits.delete(key); pendingHot.delete(key); row.classList.remove('dirty'); }
+  else { iqEdits.set(key, { module, path, value: val }); row.classList.add('dirty'); schedHot(key); }
   iqSaveBar();
 }
 // 折叠态持久化(localStorage 'rkIqOpen'): 键=组 id(模块|路径 / @顶层键 / aec:*), 值=开合绝对态
@@ -546,15 +550,20 @@ let IQOPEN = {};
 try { const v = JSON.parse(localStorage.getItem('rkIqOpen') || '{}'); if (v && typeof v === 'object') IQOPEN = v; } catch {}
 const iqOpenSave = () => { try { localStorage.setItem('rkIqOpen', JSON.stringify(IQOPEN)); } catch {} };
 
-function iqGroup(title, open, buildFn, id) {       // 折叠组; buildFn=懒构建; id=折叠态持久化键
+const isHotMod = m => !!(IQ_SCHEMA && IQ_SCHEMA._meta && IQ_SCHEMA._meta.hot_prefixes
+  && IQ_SCHEMA._meta.hot_prefixes.some(p => m.startsWith(p)));   // 源码 mapModStrListToEnum 前缀表(经 schema 下发)
+function iqGroup(title, open, buildFn, id, hot) {  // 折叠组; buildFn=懒构建; id=折叠态持久化键; hot=绿色热更新标记
   if (id && id in IQOPEN) open = IQOPEN[id];       // 持久态优先于默认
   const el = document.createElement('div'); el.className = 'iqnode';
-  const head = document.createElement('div'); head.className = 'iqnhead';
+  const head = document.createElement('div');
+  head.className = 'iqnhead' + (hot ? ' iqhot' : '');
+  if (hot) head.title = '可热更新: unix socket calib patch 即时生效(掉电即失, 满意后 Push 固化)';
   head.textContent = (open ? '▾ ' : '▸ ') + title;
   const body = document.createElement('div'); body.className = 'iqnbody';
   body.style.display = open ? 'block' : 'none';
   let built = !buildFn;
-  if (buildFn && open) { built = true; buildFn(); }
+  if (buildFn && open) { built = true; const bfn = buildFn;
+    setTimeout(() => bfn(), 0); }   // 异步一拍: 构造期同步调 buildFn 会撞调用方 const 的 TDZ(g2.body 自引用)
   head.onclick = () => {
     const o = body.style.display !== 'none';
     if (o) { body.style.display = 'none'; head.textContent = '▸ ' + title; }
@@ -953,6 +962,42 @@ async function iqRestore() {                      // 从板上最近 .bak-MMDD �
     else clog(`iq: 恢复失败 — ${r.error}`, 'err');
   } catch (e) { clog(`iq: 恢复失败 — ${e}`, 'err'); }
 }
+// ⚡ Live: 修改即热应用 —— iqMark 收到改动即入待发集, 500ms 防抖攒批一条 socket 连接发完;
+//   promise 链串行(unix socket 单客户端, 并发连接会静默丢); 通道出错自动关 Live 兜底
+let iqLive = true;
+try { iqLive = localStorage.getItem('rkIqLive') !== '0'; } catch {}
+let hotT = 0;
+const pendingHot = new Set();
+let hotChain = Promise.resolve();
+function iqToggleLive() {
+  setLive(!iqLive);
+  clog(iqLive ? '⚡ Live 开: 修改即热应用(掉电即失, 满意后 Push 固化; 3A 异常时再点此关闭)' : '⚡ Live 关: 改动只入列表, Push 生效');
+}
+function setLive(on) {
+  iqLive = on;
+  try { localStorage.setItem('rkIqLive', on ? '1' : '0'); } catch {}
+  const b = $('iqBtnLive');
+  if (b) b.classList.toggle('on', on);
+}
+function schedHot(key) {
+  if (!iqLive) return;
+  pendingHot.add(key);
+  clearTimeout(hotT);
+  hotT = setTimeout(flushHot, 500);
+}
+function flushHot() {
+  const items = [...pendingHot].map(k => iqEdits.get(k)).filter(Boolean);
+  pendingHot.clear();
+  if (!items.length) return;
+  hotChain = hotChain.then(async () => {
+    try {
+      const r = await post('/api/iq/apply', { patches: items });
+      if (r.ok) clog(`⚡ 热应用 ${r.applied} 项${r.skipped ? ` (跳过非热 ${r.skipped})` : ''} — old→new 见 log`, 'ok');
+      else { clog(`⚡ 热应用失败 — ${r.error}`, 'err');
+             if (/tool_server|socket|UNIX/.test(r.error)) { setLive(false); clog('⚡ Live 已自动关闭', 'warn'); } }
+    } catch (e) { clog(`⚡ 热应用失败 — ${e}`, 'err'); }
+  });
+}
 async function iqSave() {
   if (!iqEdits.size) { clog('iq: 无改动'); return; }
   const file = iqLoadedName.split('/').pop();
@@ -1003,7 +1048,7 @@ async function loadIq() {
         const gIsp = iqGroup(ispKey, false, null, `main_scene|${i}/${j}/${ispKey}`);
         for (const m of Object.keys(ss[ispKey] || {})) {
           const mod = `${sc.name}/${m}`;                    // 模块身份带场景前缀(roots/schema 兼容)
-          const g2 = iqGroup(m, false, () => iqTree(mod, ss[ispKey][m], [], g2.body), mod + '|');  // 全部懒+默认收起
+          const g2 = iqGroup(m, false, () => iqTree(mod, ss[ispKey][m], [], g2.body), mod + '|', isHotMod(m));  // 懒+默认收起, 热模块绿标
           gIsp.body.appendChild(g2.el);
         }
         gJ.body.appendChild(gIsp.el);
@@ -1014,10 +1059,13 @@ async function loadIq() {
     body.appendChild(gMS.el);
   };
   for (const k of Object.keys(rw)) {               // 顶层: json 键序原位渲染(main_scene 到位时原位调场景树)
+    try {
     if (/_len$/.test(k)) continue;                 // 序列化冗余长度, 隐藏
     if (k === 'main_scene') { if (Array.isArray(rw[k])) renderMainScene(); continue; }
     if (rw[k] && typeof rw[k] === 'object' && !Array.isArray(rw[k])) {
       const g = iqGroup(k, false, null, '@' + k);    // 默认全部收起(持久态覆盖)
+      if (k === 'sensor_calib')
+        g.el.firstChild.title = '半热: patch 后仅 AE 计算侧重读(增益上限/换算/延迟), sensor 驱动不重下发';
       iqTree(k, rw[k], [], g.body);
       body.appendChild(g.el);
     } else if (Array.isArray(rw[k])) {
@@ -1028,6 +1076,7 @@ async function loadIq() {
     } else if (rw[k] !== null && typeof rw[k] !== 'object') {
       iqLeaf(k, k, rw[k], [k], body);
     }
+    } catch (e) { clog(`iq: 渲染顶层 ${k} 失败 — ${e.message} (后续键继续)`, 'err'); }
   }
   const ab = $('aecBody');                            // 五步面板: Preview 框下(侧栏), 与树同一条 dirty/Push 链
   ab.innerHTML = '';
@@ -1147,9 +1196,10 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1023b (Push restarts 3A: stop→restart→rekey stream)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1023i (fix TDZ: eager lazy-build deferred one tick)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
+  setLive(iqLive);                                   // ⚡ Live 持久化态
   fillHosts(Array.isArray(cached) ? cached : []);   // 缓存即时填(空则只剩 Manual 项)
   refreshHosts();                                   // 清单瞬时, 总是同步一次
   $('hostSel').addEventListener('focus', refreshHosts);   // 展开下拉 → 重读
