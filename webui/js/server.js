@@ -410,7 +410,7 @@ async function route(req, res) {
           `ls -1 ${session.iqLoaded}.bak-* 2>/dev/null | grep -E "\\.bak-[0-9]{3,4}(-[0-9]+)?$"`
           + ` | sort -r | tail -n +4 | xargs -r rm -f`, 10000);
       } catch (e) { slog(`[iq] backup prune failed (non-fatal): ${e.message}`, 'warn'); }
-      let restarted = false;
+      let restarted = false, verify = null;
       if (body.restart) {                       // 显式重启(用户 Push confirm 过): 新 IQ 即刻生效
         const restart3A = () => execOnce(session.conn,
           'systemctl restart rkaiq_3A 2>/dev/null || { killall rkaiq_3A_server 2>/dev/null;'
@@ -419,11 +419,20 @@ async function route(req, res) {
           await rekeyStream(600, async () => { await restart3A(); await sleep(1500); });
         else { await restart3A(); await sleep(500); }           // raw 源(rkcif 直采)与 3A 无关, 直接重启
         restarted = true;
-        slog('[iq] 3A server restarted — new IQ live', 'ok');
+        verify = await verify3ARestart(session.conn, session.iqLoaded);   // 硬校验: 新进程必须晚于写盘(写盘后重启未生效的前科)
+        slog(verify.ok
+          ? `[iq] 3A restart verified — pid started ${verify.after}s after write`
+            + (verify.journalHit === null ? '' : verify.journalHit
+              ? `, journal confirms ${session.iqLoaded.split('/').pop()}` : ', journal shows DIFFERENT iq file!')
+          : `[iq] 3A restart verify FAILED: ${verify.error} — manual: systemctl restart rkaiq_3A`,
+          verify.ok ? 'ok' : 'err');
       }
       slog(`[iq] wrote ${session.iqLoaded} (${text.length}B, ${(body.patches || []).length} patches,`
-         + ` backup ${bak.split('/').pop()}${restarted ? ', 3A restarted' : ' — restart 3A to apply: systemctl restart rkaiq_3A'})`, 'ok');
-      return json(res, { ok: true, bytes: text.length, backup: bak.split('/').pop(), restarted });
+         + ` backup ${bak.split('/').pop()}${restarted ? `, 3A restarted${verify.ok ? ' (verified)' : ' (VERIFY FAILED)'}` : ' — restart 3A to apply: systemctl restart rkaiq_3A'})`,
+         verify && !verify.ok ? 'err' : 'ok');
+      return json(res, { ok: true, bytes: text.length, backup: bak.split('/').pop(), restarted,
+                         verified: verify ? verify.ok : undefined,
+                         verifyError: verify && !verify.ok ? verify.error : undefined });
     } catch (e) {
       slog(`[iq] save failed: ${e.message}`, 'err');
       return json(res, { ok: false, error: e.message }, 400);
@@ -494,6 +503,34 @@ async function rekeyStream(waitMs, mid) {
 async function recoverStream(tag) {
   try { await setupStreamFmt(session.conn); startStream(); }
   catch (e) { slog(`${tag} stream restore failed: ${e.message}`, 'err'); }
+}
+
+// 3A 重启硬校验(不依赖板上日志 — journal 常 volatile, 历史随时被冲掉):
+// /proc 推算新进程起点(now-uptime+starttime/CLK_TCK)必须晚于 IQ 文件 mtime —— 旧进程未换/重启没生效
+// 在此现形; journal 有 "iq:" 行则顺手核对 3A 实际加载的文件名(无 journal 不判败, 时序才是硬门槛)。
+async function verify3ARestart(conn, iqFile) {
+  let last = 'no response';
+  for (let i = 0; i < 2; i++) {                       // pgrep 可能抢在新进程落地前: 隔 1s 重试一次
+    let out = '';
+    try {
+      out = await execOnce(conn,
+        `F=$(stat -c %Y ${iqFile} 2>/dev/null); P=$(pgrep -n rkaiq_3A_server)`
+        + ` && echo $F $(date +%s) $(awk '{print int($1)}' /proc/uptime)`
+        + ` $(awk '{print $22}' /proc/$P/stat) $(getconf CLK_TCK 2>/dev/null || echo 100)`
+        + `; journalctl -u rkaiq_3A --no-pager --since '-60 sec' 2>/dev/null | grep -o 'iq:[^ ]*'`,
+        10000);
+    } catch (e) { last = e.message; }
+    const lines = out.trim().split('\n').filter(Boolean);
+    const m = (lines[0] || '').match(/^(\d+) (\d+) (\d+) (\d+) (\d+)$/);
+    if (!m) { await sleep(1000); continue; }          // 进程未起/stat 落空 → 重试
+    const [fMtime, now, upSec, startTicks, clk] = m.slice(1).map(Number);
+    const after = Math.round(now - upSec + startTicks / clk - fMtime);   // 新进程起点 - 写盘时刻(秒)
+    if (after < 0)
+      return { ok: false, error: `3A process started ${-after}s before file write — new IQ not live` };
+    const iqLines = lines.slice(1).map(s => s.replace(/^iq:/, '').replace(/\/\//g, '/'));
+    return { ok: true, after, journalHit: iqLines.length ? iqLines.includes(iqFile) : null };
+  }
+  return { ok: false, error: `rkaiq_3A_server not running after restart (${last})` };
 }
 
 // 模式切换: 停流 → media-ctl 原地换档 → 重协商起流(不重建会话, 3A 零操作); 失败回滚旧档

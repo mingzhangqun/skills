@@ -40,7 +40,7 @@ node server.js                             # 浏览器 http://localhost:8092(面
   全文件全模块可编辑（场景三级嵌套、多场景天然支持）；按值类型出控件（bool→chk/枚举→select/
   范围→slider/数组→逗号框锁长度/**曲线组自动识别为可拖拽曲线**（DySetpoint/BLC/伽马等，ISO 对数横轴）/
   真矩阵→网格），元数据来自 `iq-schema.json`（`iq-schema-gen.js` 从 iq_parser_v2 头文件 M4 描述符生成）；
-  改完 `Push` = 写回板上文件（.bak-月日 基线备份+滚动保留 3 份）+ **自动重启 3A 生效**
+  改完 `Push` = 写回板上文件（.bak-月日 基线备份+滚动保留 3 份）+ **自动重启 3A 生效（硬校验: 新进程必须晚于写盘, 否则红字报错）**
   （ISP 源走停流→重启→复流序列，"3A 零被动操作"的唯一显式例外），`Pull` 重拉 / `Restore` 回最近备份；
   参数语义见 references/iq-json-key-params.md）/
   快照（`/tmp/rkcam_*.jpg`，量化用）/ 镜像 / log 窗（分级着色）。

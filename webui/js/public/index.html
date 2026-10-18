@@ -960,7 +960,10 @@ async function iqSave() {
   try {
     const r = await post('/api/iq/save', { patches: [...iqEdits.values()], restart: true });
     if (r.ok) {
-      clog(`iq: 已写回 ${file} (${r.bytes}B, 备份 ${r.backup})${r.restarted ? ' + 3A 已重启, 新参数已生效' : ' — 重启 3A 生效: systemctl restart rkaiq_3A'}`, 'ok');
+      const tail = !r.restarted ? ' — 重启 3A 生效: systemctl restart rkaiq_3A'
+        : r.verified === false ? ` + 3A 已重启但校验失败, 新参数可能未生效 (${r.verifyError}; 手动: systemctl restart rkaiq_3A)`
+        : ' + 3A 已重启, 新参数已生效 (已校验: 进程晚于写盘)';
+      clog(`iq: 已写回 ${file} (${r.bytes}B, 备份 ${r.backup})${tail}`, r.verified === false ? 'err' : 'ok');
       loadIq();   // 自动重拉: 控件 orig 闭包重置为已写盘值(不清则拖回已 Push 值会被误判 dirty)
     } else clog(`iq: 写回失败 — ${r.error}`, 'err');
   } catch (e) { clog(`iq: 写回失败 — ${e}`, 'err'); }
