@@ -986,6 +986,7 @@ function schedHot(key) {
   hotT = setTimeout(flushHot, 500);
 }
 function flushHot() {
+  if (!iqLive) { pendingHot.clear(); return; }   // 关 Live 后在途定时器不再外发
   const items = [...pendingHot].map(k => iqEdits.get(k)).filter(Boolean);
   pendingHot.clear();
   if (!items.length) return;
@@ -1034,6 +1035,7 @@ async function loadIq() {
   }
   body.innerHTML = '';                            // 严格结构镜像: 顶层键 json 原序, 内容全由 DOM 构建挂载
   iqEdits = new Map();                             // 重探=丢弃未保存改动, 权威值重来
+  pendingHot.clear(); clearTimeout(hotT);          // 在途热应用一并作废(防丢弃的编辑晚到发出)
   const rw = r.raw;                                // = 整个 json
   const renderMainScene = () => {                  // main_scene → #i 场景 → sub_scene #j → scene_ispXX → 模块
     const gMS = iqGroup('main_scene', false, null, 'main_scene|');
@@ -1196,7 +1198,7 @@ setInterval(async () => {
 
 // ---- 初始化(所有函数定义后): 主机下拉填充 + 首次状态刷新 ----
 (async () => {
-  clog('UI 1023i (fix TDZ: eager lazy-build deferred one tick)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
+  clog('UI 1023j (logic: isHot typo, live-off guard, pull cancels pending hot)');   // 构建自证: log 窗无此行=浏览器还在跑旧缓存页
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('rkHosts') || '[]'); } catch {}
   setLive(iqLive);                                   // ⚡ Live 持久化态

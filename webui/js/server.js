@@ -398,7 +398,7 @@ async function route(req, res) {
     session.iqBusy = true;
     try {
       const HOT = (IQ_SCHEMA && IQ_SCHEMA._meta && IQ_SCHEMA._meta.hot_prefixes) || [];
-      const isHot = m => m === 'sensor_calib' || HOT.some(p => m.startsWith(m));   // sensor_calib: 特判通知 AE
+      const isHot = m => m === 'sensor_calib' || HOT.some(p => m.startsWith(p));   // sensor_calib: 特判通知 AE
       const ts = (await execOnce(session.conn, 'pgrep -f rkaiq_tool_server 2>/dev/null | head -1', 8000)).trim();
       if (ts) throw Error('tool_server 在跑, 占用 unix socket 单客户端位 — 先停它');
       const sock = (await execOnce(session.conn,
