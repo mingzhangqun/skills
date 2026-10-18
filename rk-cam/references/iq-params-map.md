@@ -43,7 +43,7 @@
 
 ## 4. 单位与常见坑
 
-- AE 增益三口径（uapi=倍数 / v4l2=×1024 / IQ Gain2Reg 表）——换算见 tool-server-protocol.md §5。
+- AE 增益三口径（uapi=倍数 / v4l2=×1024 / IQ Gain2Reg 表）——换算见 aiq-ipc-protocol.md §5。
 - 曝光 uapi 用**秒**；v4l2 用**行**（行数×行周期=秒，行周期看 sensor 模式表）。
 - WB 增益 uapi 范围 0~8（f32），1.0=单位增益。
 - 锐化/NR 的 IQ 表是按 ISO 的数组——实时改只影响当前档；"画面噪"在低光（高 ISO 档）时要改高 ISO 段。

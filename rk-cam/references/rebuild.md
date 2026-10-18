@@ -34,7 +34,7 @@ cd <调参树>
 mkdir -p build_test && cd build_test   # 树里已有 build_test（配好 rk3576/ISP39），可直接 make
 cmake -D CMAKE_C_COMPILER=<交叉gcc> -D CMAKE_CXX_COMPILER=<交叉g++> \
       -D RKAIQ_TARGET_SOC=rk3576 -D ISP_HW_VERSION=-DISP_HW_V39 ..
-make -j$(nproc) rkaiq_3A_server rkaiq_tool_server
+make -j$(nproc) rkaiq_3A_server
 ```
 
 已有 build_test 缓存核对（CMakeCache.txt）：`ISP_HW_VERSION=-DISP_HW_V39`、`RKAIQ_TARGET_SOC=rk3576`、编译器 `/usr/bin/aarch64-linux-gnu-gcc`（缺则换 SDK 工具链：`$SDK/prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-rockchip1031-linux-gnu-`）。
@@ -61,6 +61,5 @@ camera_engine (顶层)
 | 现象 | 原因 |
 |---|---|
 | 找不到 rk_aiq 头文件 | 在树外目录编（必须用顶层 CMake 或进 buildroot 包）|
-| tool server 编过但起不来 | 没编 3A server（domain socket 没人对）——两个一起编 |
 | ISP 代际宏没传 | `ISP_HW_VERSION` 格式是 `-DISP_HW_VXX`（带 -D）|
 | buildroot rebuild 没生效 | 包目录 hash 没变；`camera-engine-rkaiq-dirclean` 后重编 |

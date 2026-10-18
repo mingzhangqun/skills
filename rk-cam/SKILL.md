@@ -125,7 +125,7 @@ sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 │        └─ ipc_server ← UNIX socket /tmp/UNIX.domain0   │
 └──────────┬─────────────────────────────────────────────┘
            │ ssh direct-streamlocal 直连（⚡Live 热应用走此路,
-           │   协议 = references/tool-server-protocol.md）
+           │   协议 = references/aiq-ipc-protocol.md）
      host: webui /api/iq/apply
 
 · 可选桥 rkaiq_tool_server（TCP 5543 ↔ 同一 unix socket，对调参 JSON 纯透传）
@@ -219,7 +219,7 @@ GUI 标定（灰卡/色卡/灯光箱）用官方 PC IQ Tool，redmine 下载（r
 > 本板实锤（2026-10-14 复测维持）：**READ 必崩 3A**；**SET 包可送达但触发引擎重初始化**
 > （AE 崩最小曝光/服务自重启出残废态）——本板 uapi 仍不可用。旧归因"ISP 流从未跑起
 > → algo ctx 未初始化"已被推翻（流正常跑着复测仍如此），真因未明。ISP 出图正常的
-> 板子按 `references/tool-server-protocol.md`（封包/命令表/单位换算三口径/通道互斥/
+> 板子按 `references/aiq-ipc-protocol.md`（封包/命令表/单位换算三口径/通道互斥/
 > unix 直连通道）重建即可。锁曝光/增益一律走 sensor 直写。6.12 源码侧官方也已把 5543 的
 > uapi 命令通道 `#if 0` 废弃（协议文档 §6）——板测崩溃 + 官方废弃，双实锤。
 
@@ -236,7 +236,7 @@ GUI 标定（灰卡/色卡/灯光箱）用官方 PC IQ Tool，redmine 下载（r
 | 模块→路径→IQ 段映射、改→校验→推板流程 | `references/iq-params-map.md` |
 | 调参方向速查（症状→参数） | `references/tuning-cookbook.md` |
 | IQ 文件格式、匹配规则、xml/json/bin 差异；板上无匹配文件怎么办 | `references/iqfile-guide.md` |
-| 调参协议封包/命令表/单位换算/通道互斥（webui ⚡Live 直连即此协议；5543 桥仅 PC IQ Tool 用） | `references/tool-server-protocol.md` |
+| 调参协议封包/命令表/单位换算/通道互斥（webui ⚡Live 直连即此协议；5543 桥仅 PC IQ Tool 用） | `references/aiq-ipc-protocol.md` |
 | 3A server 启动流程源码级理解 / 为什么跳过某个 media 设备 | `references/aiq-architecture.md` |
 | 改 rkaiq 源码后重编（buildroot 单包 / 独立树） | `references/rebuild.md` |
 | 官方文档深查（Tuning Guide / VI 驱动指南 / MIPI FAQ / 模组信息表 / 3A Dev Guide） | `references/isp-docs-map.md` |

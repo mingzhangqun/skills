@@ -1,4 +1,4 @@
-# rkaiq_tool_server 协议（5543）— 源码逆向文档
+# rkaiq ipc 协议（unix 直连为主路，5543 桥）— 源码逆向文档
 
 适用: RK3588 (ISP30) / RK3576 (ISP39) Linux SDK 的 `external/camera_engine_rkaiq`。
 逆向来源（linux6.1 树）: `rkaiq_tool_server/rkaiq/rkaiq_protocol.cpp`（TCP 分发/转发）、`rkaiq/ipc_server/{MessageParser,socket_server}.cpp`（3A 侧解析/执行）、`rkaiq/uAPI2/rk_aiq_user_api2_helper.cpp`（uapi 路径表）。
@@ -9,13 +9,14 @@ linux6.12 树（AIQ v6.0x33 统一多 SoC）结构已变（2026-10-18 实核）�
 路径不变；包格式（§2）与透传语义实测逐项仍成立（magic=MessageParser.hpp:38、recv 整段一条
 =tcp_socket.hpp:120、AIQ_MSGPARSER_CHECK_HASH 仍注释未启用）。
 
-## 1. 链路
+## 1. 链路（unix 直连为主路，5543 为可选桥）
 
 ```
-PC 客户端 ──TCP 5543──> rkaiq_tool_server ──UNIX /tmp/UNIX.domain0──> 3A server 内 ipc_server
-          （MessageForward: 原样转发，不解析不重封！）
+客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A server 内 ipc_server
+         （主路：webui ⚡Live 热应用即此；native 模式=本机 net 直连同一 socket，§9）
 
-PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A server 内 ipc_server   （§9 直连通道）
+客户端 ──TCP 5543──> rkaiq_tool_server（可选桥，仅供官方 PC IQ Tool）──UNIX──> 同一 ipc_server
+          （MessageForward: 原样转发，不解析不重封！两条路线上 3A 看到的字节完全一致）
 ```
 
 关键结论（都在源码里钉死）：
@@ -24,9 +25,9 @@ PC 客户端 ──ssh direct-streamlocal──> /tmp/UNIX.domain0 ──> 3A se
 - **写（cmd_id=0）无回包**（`rkaiq_params_tuning` 的 WRITE 分支不 send）；**读（cmd_id=1）回一个同格式包**（`rkaiq_ipc_send`）。
 - **两条路线上 3A 看到的字节完全一致**（直连= 透传的上游），帧格式/雷区无差别。
 
-## 2. TCP 包（PC → 5543，一次 send 一个包）
+## 2. 协议帧（两条通道同一格式，一次 send 一包）
 
-服务器 `recv(BUFFER_SIZE)` 整段当一条消息处理（`netserver/tcp_socket.hpp:120`），单包别超 ~64KB。
+桥侧服务器 `recv(BUFFER_SIZE)` 整段当一条消息处理（`netserver/tcp_socket.hpp:120`），单包别超 ~64KB。
 
 ```
 偏移  字段           类型      值
