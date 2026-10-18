@@ -94,6 +94,7 @@ ssh <别名> 'cat /proc/interrupts | grep -iE "cif|csi"'   # 记下基线
 ### 阶段 7 — RAW 出图（验证 sensor 真在出数据）
 **前置：先停 3A server**（它持有 media pipeline，手动配置会和它打架）：
 `ssh <别名> 'killall rkaiq_3A_server rkaiq_tool_server 2>/dev/null'`
+（systemd 镜像：`systemctl stop rkaiq_3A`——killall 后会被自动拉起，等于没停）
 ```bash
 ssh <别名> 'media-ctl -d /dev/media0 --links "sensor:0->csi2:0[1],..."; \
   v4l2-ctl -d /dev/videoX --set-fmt-video=width=W,height=H,pixelformat=XXXX; \
@@ -137,9 +138,12 @@ sensor 层全通后，起 rkaiq 拿 ISP 处理后的图：
 ### 2.2 常用操作
 
 ```bash
-ssh <别名> '/etc/init.d/S40rkaiq_3A start'    # 启动（buildroot 镜像；systemd 镜像用 systemctl start rkaiq_3A）
-ssh <别名> 'killall rkaiq_3A_server'          # 停止（systemd 镜像会自动拉起, 停服务用 systemctl stop rkaiq_3A）
-ssh <别名> 'pgrep -af rkaiq_3A_server'        # 状态
+# 启停按板镜像二选一：buildroot（init.d）/ systemd（rk3588 Armbian 等）
+ssh <别名> '/etc/init.d/S40rkaiq_3A start'    # buildroot 启动
+ssh <别名> 'killall rkaiq_3A_server'          # buildroot 停止
+ssh <别名> 'systemctl start rkaiq_3A'         # systemd 启动
+ssh <别名> 'systemctl stop rkaiq_3A'          # systemd 停止（killall 后会被自动拉起，必须 stop）
+ssh <别名> 'pgrep -af "[r]kaiq_3A_server"'    # 状态（[] 防自匹配：sh -c 包装时 -f 会匹配到自己）
 ssh <别名> 'dmesg | grep rkaiq | tail -30'    # 日志（stdout 全部进 syslog）
 ```
 
@@ -150,6 +154,7 @@ ssh <别名> 'dmesg | grep rkaiq | tail -30'    # 日志（stdout 全部进 sysl
 ```bash
 # Linux: persist_camera_engine_log（Android: persist.vendor.rkisp.log）
 ssh <别名> 'export persist_camera_engine_log=0x4ff4 && /etc/init.d/S40rkaiq_3A start'
+# systemd 镜像: ssh <别名> 'systemctl set-environment persist_camera_engine_log=0x4ff4 && systemctl restart rkaiq_3A'
 ```
 
 格式（与 Android 一致）：**低 4bit=级别**（4=DEBUG）、**中 8bit=子模块**、**高位=模块掩码**。

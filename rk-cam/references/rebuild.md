@@ -17,7 +17,7 @@ make O=$SDK/output/<板>-buildroot camera-engine-rkaiq-rebuild -j$(nproc)
 ```bash
 scp $SDK/output/<板>-buildroot/target/usr/bin/rkaiq_3A_server <别名>:/usr/bin/
 scp $SDK/output/<板>-buildroot/target/usr/lib/librkaiq.so <别名>:/usr/lib/   # 有 so 更新时
-ssh <别名> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start'
+ssh <别名> 'killall rkaiq_3A_server; /etc/init.d/S40rkaiq_3A start'   # systemd 镜像: systemctl restart rkaiq_3A
 ```
 
 注意事项：
