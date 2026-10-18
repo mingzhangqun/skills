@@ -172,7 +172,7 @@
       <label class="chk"><input type="checkbox" id="cbMirror" onchange="applyOrient()"> ⇄ Mirror</label>
       <label class="chk"><input type="checkbox" id="cbFlip" onchange="applyOrient()"> ⇅ Flip</label>
     </div>
-    <div class="note">Mirror/Flip: display only. Sensor modes &amp; controls: Sensor source. ISP: output 1/8–1/1.</div>
+    <div class="note">Mirror/Flip: display only. Sensor modes &amp; controls: Sensor source. ISP: output 1/8–1/1, IQ/AEC tuning.</div>
   </div>
   <div id="aecbox">                           <!-- AEC 五步快速调试(Guide §4.1.3), IQ 数据就绪才显示; 框/步皆可折叠 -->
     <h2 onclick="aecToggleBox()">AEC 快速调试<span id="aecChev">▾</span></h2>
@@ -557,8 +557,12 @@ function iqMetaOf(module, path) {
 // 已知枚举(键 `父键/叶键` 优先于裸叶键): 下拉(选项短名); 当前值不在清单内回落 editbox
 function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原值自动撤销) + ⚡Live 待发热应用
   const key = module + '|' + path.join('.');
-  if (JSON.stringify(orig) === JSON.stringify(val)) { iqEdits.delete(key); pendingHot.delete(key); row.classList.remove('dirty'); }
-  else { iqEdits.set(key, { module, path, value: val }); row.classList.add('dirty'); schedHot(key); }
+  const patch = { module, path, value: val };
+  if (JSON.stringify(orig) === JSON.stringify(val)) {
+    iqEdits.delete(key); row.classList.remove('dirty');
+    if (isHotMod(module.split('/').pop())) schedHot(key, patch);   // 还原也须热回退: 引擎持有已应用值, 不发=UI/引擎静默分歧
+  }
+  else { iqEdits.set(key, patch); row.classList.add('dirty'); schedHot(key, patch); }
   iqSaveBar();
 }
 // 折叠态持久化(localStorage 'rkIqOpen'): 键=组 id(模块|路径 / @顶层键 / aec:*), 值=开合绝对态
@@ -983,7 +987,7 @@ async function iqRestore() {                      // 从板上最近 .bak-MMDD �
 let iqLive = true;
 try { iqLive = localStorage.getItem('rkIqLive') !== '0'; } catch {}
 let hotT = 0;
-const pendingHot = new Set();
+const pendingHot = new Map();                     // key→patch 终值: 还原撤销的键已不在 iqEdits, 补丁须自带载荷
 let hotChain = Promise.resolve();
 function iqToggleLive() {
   setLive(!iqLive);
@@ -995,22 +999,21 @@ function setLive(on) {
   const b = $('iqBtnLive');
   if (b) b.classList.toggle('on', on);
 }
-function schedHot(key) {
+function schedHot(key, patch) {
   if (!iqLive) return;
-  pendingHot.add(key);
+  pendingHot.set(key, patch);                     // 同键覆盖: 防抖批内只留终值(含还原)
   clearTimeout(hotT);
   hotT = setTimeout(flushHot, 500);
 }
 function flushHot() {
   if (!iqLive) { pendingHot.clear(); return; }   // 关 Live 后在途定时器不再外发
-  const items = [...pendingHot].map(k => iqEdits.get(k)).filter(Boolean);
+  const items = [...pendingHot.values()];         // 补丁自带载荷(还原撤销的键不依赖 iqEdits)
   pendingHot.clear();
   if (!items.length) return;
   hotChain = hotChain.then(async () => {
     try {
-      const r = await post('/api/iq/apply', { patches: items });
-      if (r.ok) clog(`⚡ 热应用 ${r.applied} 项${r.skipped ? ` (跳过非热 ${r.skipped})` : ''} — old→new 见 log`, 'ok');
-      else { clog(`⚡ 热应用失败 — ${r.error}`, 'err');
+      const r = await post('/api/iq/apply', { patches: items });   // 成功不回显: server 已逐项 [apply] old→new 进 log
+      if (!r.ok) { clog(`⚡ 热应用失败 — ${r.error}`, 'err');
              if (/tool_server|socket|UNIX/.test(r.error)) { setLive(false); clog('⚡ Live 已自动关闭', 'warn'); } }
     } catch (e) { clog(`⚡ 热应用失败 — ${e}`, 'err'); }
   });
@@ -1101,7 +1104,7 @@ async function loadIq() {
   buildAecQuick(rw, ab);
   ab.style.display = aecBoxOpen ? 'block' : 'none';   // 折叠态跨 pull 保持
   $('aecChev').textContent = aecBoxOpen ? '▾' : '▸';
-  $('aecbox').style.display = 'block';
+  $('aecbox').style.display = curSource === 'isp' ? 'block' : 'none';   // raw 源不显(切源在途回包防漏)
   iqSaveBar();
   clog(`iq: ${file.textContent} ✓`);
 }
@@ -1169,9 +1172,11 @@ async function refresh() {
       if (rd && !rd.checked) rd.checked = true;
     }
     if (!fb.dataset.modes) { fb.dataset.modes = '1'; loadModes(); }   // 每会话枚举一次
-    const iqb = $('iqcol');                       // IQ 列(工具行+框): 双源都显示, 每会话探一次
-    iqb.style.display = 'flex';
-    if (!iqb.dataset.iq) { iqb.dataset.iq = '1'; loadIq(); }
+    const iqb = $('iqcol');                       // IQ 列(工具行+框): 仅 isp 源显示(调参效果只 ISP 成像可见), 每会话探一次
+    if (s.source === 'isp') {
+      iqb.style.display = 'flex';
+      if (!iqb.dataset.iq) { iqb.dataset.iq = '1'; loadIq(); }
+    } else { iqb.style.display = 'none'; $('aecbox').style.display = 'none'; }   // raw 源同藏 aecbox(防切源在途回包漏显)
     di.style.display = 'block';
     di.innerHTML = `<div class="t">${s.hostname || '--'}</div>`
       + `⏱ ${s.time || '--'}<br>CPU ${s.cpu || '--'}<br>RAM ${s.ram || '--'}<br>`

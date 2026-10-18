@@ -101,18 +101,21 @@ function startStream() {
   session.decW = outW; session.decH = outH;
   const out = Buffer.allocUnsafe(outW * outH * 3);
   const src = session.src;
-  let blackChecked = false;                          // 首帧黑帧检测只跑一次
+  let blackGuard = true, blackUntil = 0;             // 黑帧防护: 首帧起 1s 判定窗, 一帧不黑即通过(AEC 暖机自愈), 窗尽仍全黑才报
   (async () => {
     for await (const frame of src.frames(msg => slog(msg, msg.startsWith('[src]') ? 'warn' : 'info'))) {
       if (src !== session.src) return;
       if (isp) {
         nv12ToRgb(frame, f.w, f.h, src.stride, out);
-        if (!blackChecked) {
-          blackChecked = true;
+        if (blackGuard) {
+          if (!blackUntil) blackUntil = Date.now() + 1000;                  // 判定窗自首帧起算
           let s = 0, n = 0;
           for (let i = 0; i < out.length; i += 997) { s += out[i]; n++; }   // 抽样均值(跨通道)
-          if (s / n < 2)
-            slog('[isp] first frame is black (stale 3A/pipeline state) — reconnect, or reboot board', 'warn');
+          if (s / n >= 2) blackGuard = false;                // 一帧不黑=AEC 暖机自愈, 停检
+          else if (Date.now() >= blackUntil) {               // 窗尽仍全黑=真 stale 3A/管线脱节, 报一次停检
+            blackGuard = false;
+            slog('[isp] preview black over 1s (stale 3A/pipeline state) — reconnect, or reboot board', 'warn');
+          }
         }
       } else rg10uHalf(frame, f.w, f.h, src.stride, out);
       session.hub.set(await sharp(out, { raw: { width: outW, height: outH, channels: 3 } })
@@ -447,15 +450,16 @@ async function route(req, res) {
       }));
       const fmt = v => { const s = JSON.stringify(v);
         return s.length > 56 ? s.slice(0, 36) + '…' + s.slice(-6) : s; };     // 长数组截中
+      let n = 0;
       for (const it of items) {                          // old→new 逐项 log + 镜像(后续 Push 固化热值)
         const node = nodeAt(session.iqJson, session.iqRoots, it.module, it.rel);
         const leaf = it.rel[it.rel.length - 1];
+        if (JSON.stringify(node[leaf]) === JSON.stringify(it.value)) continue;   // 同值跳过: 重复提交/防抖终值=已应用值
         slog(`[apply] ${it.module}/${it.rel.join('/')}: ${fmt(node[leaf])} → ${fmt(it.value)}`, 'ok');
-        node[leaf] = it.value;
+        node[leaf] = it.value; n++;
       }
       if (skipped.length) slog(`[apply] 跳过非热模块 ${skipped.length} 项(改它们请用 Push): ${skipped.slice(0, 3).join(' ')}${skipped.length > 3 ? '…' : ''}`, 'warn');
-      slog(`[iq] 热应用 ${items.length} 处已送达引擎(即时生效, 掉电即失) — 满意后 Push 固化`, 'ok');
-      return json(res, { ok: true, applied: items.length, skipped: skipped.length });
+      return json(res, { ok: true, applied: n, skipped: skipped.length });
     } catch (e) {
       slog(`[iq] apply failed: ${e.message}`, 'err');
       return json(res, { ok: false, error: e.message }, 400);

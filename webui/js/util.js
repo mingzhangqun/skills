@@ -10,7 +10,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // `ssh -G <别名>` 展开 ~/.ssh/config 全量配置(跳板/端口/密钥), 免在 JS 里重实现
 function resolveAlias(alias) {
-  const out = execFileSync('ssh', ['-G', alias], { encoding: 'utf8' });
+  const out = execFileSync('ssh', ['-G', alias],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });   // stderr 捕获: -G 在 stdin 非 tty 时打 pty 提示, 默认会漏进控制台
   const cfg = {};
   for (const ln of out.split('\n')) {
     const [k, ...v] = ln.trim().split(' ');
