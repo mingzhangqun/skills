@@ -1,4 +1,4 @@
-# rk-cam — Rockchip camera 全旅程 skill（点亮 → 出图正常 → 调好图）
+# rk-cam — Rockchip camera skill（点亮 → 出图正常 → 调好图）
 
 Claude skill：拿一颗新 sensor，从硬件上电到稳定出图、再到**按症状描述调画质**的全流程知识 + 自带 web 预览控制台。
 

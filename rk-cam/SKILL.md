@@ -1,7 +1,7 @@
 ---
 name: rk-cam
 description: >-
-  Rockchip camera 全旅程：sensor 点亮 bring-up（新 sensor 移植、camera DTS、MIPI CSI 链路验证、
+  Rockchip camera skill：sensor 点亮 bring-up（新 sensor 移植、camera DTS、MIPI CSI 链路验证、
   v4l2 抓 RAW）→ ISP 出图基本正常（rkaiq/3A server 启停、IQ 文件匹配、最小参数集）→
   按症状描述调画质（偏色/噪点/过曝…，web 实时预览量化 + IQ 文件固化）。
   自带 web 控制台（script/ 单文件，raw/ISP 双源 + sensor 直控 + IQ 编辑）。
