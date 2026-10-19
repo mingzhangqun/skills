@@ -11,7 +11,7 @@ v0.1.0（2026-10-18）· MIT License（见 [LICENSE](LICENSE)）· [English](REA
 - **第三幕·按描述调画质**：你描述症状（"画面偏绿 / 夜间噪点多 / 过曝"），Claude 走 **量化快照 → 症状→参数方向 → 控制台改 IQ → 对比验证** 的闭环。
 - 深水区按需下钻：调参协议（unix 直连）逆向文档、rkaiq 架构源码级说明、rkaiq 重编指引、官方文档地图。
 
-![rk-camera skill 工作流程与架构](img/diagram.png)
+![rk-camera skill 工作流程与架构](img/diagram.svg)
 
 ## 环境要求
 

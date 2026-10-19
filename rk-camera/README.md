@@ -11,7 +11,7 @@ v0.1.0 (2026-10-18) · MIT License (see [LICENSE](LICENSE)) · [简体中文](RE
 - **Act 3 · Tune quality from a description** — you describe the symptom ("image leans green / too much noise at night / overexposed"), Claude runs the loop: **quantified snapshot → symptom→parameter direction → edit IQ in the console → compare and verify**.
 - Deep dives on demand: reverse-engineered tuning-protocol docs (direct unix socket), source-level rkaiq architecture notes, a rkaiq rebuild guide, and a map of official documents.
 
-![rk-camera workflow & architecture](img/diagram.png)
+![rk-camera workflow & architecture](img/diagram.svg)
 
 ## Requirements
 
