@@ -576,6 +576,13 @@ function iqFixedRow(module, key, valStr, path, box) {  // 锁定项接管渲染:
 }
 const iqFixVal = v => { const s = Array.isArray(v) ? '[' + v.join(',') + ']' : String(v);
                         return s.length > 72 ? s.slice(0, 71) + '…' : s; };  // 长数组(225 权重类)截断
+// 跨视图行同步(AEC quick 面板与 IQ 树渲染同一参数, 各持控件): iqMark 登记后把值推给同 key 其它行
+const IQSYNC = new Map();                          // key(=iqEdits 键) → [{row, set}]
+const iqRegSync = (module, path, row, set) => {
+  const k = module + '|' + path.join('.');
+  if (!IQSYNC.has(k)) IQSYNC.set(k, []);
+  IQSYNC.get(k).push({ row, set });
+};
 // 已知枚举(键 `父键/叶键` 优先于裸叶键): 下拉(选项短名); 当前值不在清单内回落 editbox
 function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原值自动撤销) + ⚡Live 待发热应用
   const key = module + '|' + path.join('.');
@@ -585,6 +592,9 @@ function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原�
     if (isHotMod(module.split('/').pop())) schedHot(key, patch);   // 还原也须热回退: 引擎持有已应用值, 不发=UI/引擎静默分歧
   }
   else { iqEdits.set(key, patch); row.classList.add('dirty'); schedHot(key, patch); }
+  const regs = IQSYNC.get(key);                    // 同参数另一视图行同步显示(值+dirty)
+  if (regs) for (const r of regs)
+    if (r.row !== row && r.row.isConnected) r.set(val);
   iqSaveBar();
 }
 // 折叠态持久化(localStorage 'rkIqOpen'): 键=组 id(模块|路径 / @顶层键 / aec:*), 值=开合绝对态
@@ -620,12 +630,14 @@ function iqLeaf(module, key, val, path, box) {               // 标量叶: 按�
   const row = document.createElement('div'); row.className = 'ctl iqe';
   const mark = v => iqMark(module, path, val, v, row);
   const meta = iqMetaOf(module, path);            // schema 元数据(函数级作用域: number/string 两分支共用)
+  let sync;                                       // 跨视图显示同步(分支各自定义, 统一注册)
   if (typeof val === 'boolean') {
     const lb = document.createElement('label'); lb.className = 'chk';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = val;
     cb.onchange = () => mark(cb.checked);
     lb.appendChild(cb); lb.appendChild(document.createTextNode(' ' + key));
     row.appendChild(lb);
+    sync = v => { cb.checked = !!v; };
   } else if (typeof val === 'number') {
     const rg = meta && meta.r ? [meta.r[0], meta.r[1], meta.s || (Number.isInteger(val) ? 1 : .01)] : null;
     if (rg) {
@@ -635,6 +647,7 @@ function iqLeaf(module, key, val, path, box) {               // 标量叶: 按�
       inp.min = rg[0]; inp.max = rg[1]; inp.step = rg[2]; inp.value = val;
       inp.oninput = () => { vs.textContent = inp.value; mark(+inp.value); };
       row.appendChild(inp);
+      sync = v => { inp.value = v; vs.textContent = v; };
     } else {
       row.innerHTML = `<label>${escHtml(key)}</label>`;
       const inp = document.createElement('input'); inp.type = 'text'; inp.value = val;
@@ -644,6 +657,7 @@ function iqLeaf(module, key, val, path, box) {               // 标量叶: 按�
         mark(v);
       };
       row.appendChild(inp);
+      sync = v => { inp.value = v; };
     }
   } else {                                         // string: 已知枚举 → radio/select, 否则 editbox
     const opts = meta && meta.e;                          // schema: 枚举 → 下拉(选项短名, 悬停看全名)
@@ -656,12 +670,16 @@ function iqLeaf(module, key, val, path, box) {               // 标量叶: 按�
       sel.value = val;
       sel.onchange = () => mark(sel.value);
       row.appendChild(sel);
+      sync = v => { sel.value = v; };
     } else {
       const inp = document.createElement('input'); inp.type = 'text'; inp.value = val;
       inp.onchange = () => mark(inp.value.trim());
       row.appendChild(inp);
+      sync = v => { inp.value = v; };
     }
   }
+  iqRegSync(module, path, row, v => { sync(v);
+    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
   box.appendChild(row);
 }
 // Gamma_curve(49 点, X 轴固定表来自 Tuning Guide §4.7.2.3, 对数疏密) → 可拖拽曲线编辑器
@@ -710,6 +728,8 @@ function iqCurveRow(module, key, val, path, box) {
   const up = () => { dragI = -1; };
   svg.addEventListener('pointerup', up);
   svg.addEventListener('pointercancel', up);
+  iqRegSync(module, path, row, v => { cur.splice(0, cur.length, ...v); redraw(cur);
+    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
   row.appendChild(svg);
   box.appendChild(row);
 }
@@ -769,6 +789,10 @@ function iqCurveGroup(module, path, obj, box) {    // 渲染多系列曲线(拖�
     cur[si].forEach((v, i) => e.dots[i].setAttribute('cy', py(v)));
   });
   redraw();
+  ci.ys.forEach(([yk], si) => iqRegSync(module, [...path, yk], row, v => {  // 逐系列同步(键=拖点 iqMark 键)
+    cur[si].splice(0, cur[si].length, ...v); redraw();
+    row.classList.toggle('dirty', JSON.stringify(orig[si]) !== JSON.stringify(v));
+  }));
   svg.appendChild(mk('line', { x1: 0, y1: H - PAD, x2: W, y2: H - PAD, stroke: '#2e333d',
                               'vector-effect': 'non-scaling-stroke' }));   // X 基线
   for (const e of elems) { svg.appendChild(e.poly); e.dots.forEach(d => svg.appendChild(d)); }
@@ -815,6 +839,7 @@ function iqMatrixRow(module, key, val, path, box) {
   const cell = (t) => { const e = document.createElement('span'); e.className = 'iqml';
                         if (t) e.textContent = t; return e; };
   const cur = [...val];
+  const cells = [];                                     // 跨视图同步用(格输入框序=数组序)
   if (lbl) {                                                   // 表头行恒占满整行(否则 grid 自动布局把数据挤上表头行)
     grid.appendChild(cell(''));
     for (let i = 0; i < n; i++) grid.appendChild(cell(lbl[i]));
@@ -831,8 +856,11 @@ function iqMatrixRow(module, key, val, path, box) {
         iqMark(module, path, val, [...cur], row);
       };
       grid.appendChild(inp);
+      cells.push(inp);
     }
   }
+  iqRegSync(module, path, row, v => { v.forEach((x, i) => { if (cells[i]) cells[i].value = x; });
+    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
   row.appendChild(grid);
   box.appendChild(row);
 }
@@ -869,6 +897,8 @@ function iqWeightGrid(module, key, val, path, box) {     // 15×15 测光权重:
   const stop = () => { painting = false; };
   grid.addEventListener('pointerup', stop);
   grid.addEventListener('pointerleave', stop);
+  iqRegSync(module, path, row, v => { cur.splice(0, cur.length, ...v); renders.forEach(r => r());
+    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
   row.appendChild(sel);
   row.appendChild(grid);
   box.appendChild(row);
@@ -955,6 +985,8 @@ function iqArrayRow(module, key, val, path, box) { // 基元数组: 逗号框(�
     iqMark(module, path, val, isNum ? parts.map(Number) : parts, row);
   };
   row.appendChild(inp);
+  iqRegSync(module, path, row, v => { inp.value = v.join(',');
+    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
   box.appendChild(row);
 }
 function iqTree(module, obj, path, box, skip) {          // 递归渲染(严格结构; *_len=序列化冗余长度, 隐藏; null/空数组原样可见)
@@ -1071,6 +1103,7 @@ async function loadIq() {
   catch (e) { if (my === iqProbeSeq) body.innerHTML = `<div class="note">probe failed: ${e}</div>`; return; }
   if (my !== iqProbeSeq) return;                 // 已有更新的 Pull, 本回包作废
   if (r.error) { body.innerHTML = `<div class="note">${r.error}</div>`; return; }
+  IQSYNC.clear();                                // 全量重渲染在即, 旧行的跨视图同步器全部作废
   file.textContent = (r.loaded || '').split('/').pop() || '(no record)';
   iqLoadedName = r.loaded || '';
   if (!r.raw) {                                   // 未加载/xml/解析失败: 只报清单
