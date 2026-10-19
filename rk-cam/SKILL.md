@@ -46,7 +46,13 @@ node rkcam-console.js         # 浏览器 http://localhost:8092（面板选板�
 - 控制台 = `script/rkcam-console.js` 单文件产物（esbuild，index.html + iq-schema 内嵌；运行只要
   script/ 下 npm i 的 sharp/ssh2）。**板上原生运行（native）**：同一单文件拷到板上直跑——rockchip
   device-tree 自动识别 → 免 host ssh（启动自连、页面无 Connect；`--native` 强制 / `--ssh` 退回面板），
-  板上只需 `npm i sharp`（ssh2 惰性）。源码与构建器在开发仓库根 `webui/`（**skill 目录外，发布
+  板上只需 `npm i sharp`（ssh2 惰性）。**按需起、不建服务**（常驻服务上电即占 video 节点，抢
+  抓流调试工具）：
+  ```bash
+  ssh <别名> 'cd <板上目录> && nohup node rkcam-console.js >/tmp/rkcam-console.log 2>&1 </dev/null &'  # 起
+  ssh <别名> "pkill -f '[r]kcam-console'"   # 停([r] 括号技巧: pkill/pgrep -f 会匹配自身 sh -c 命令行)
+  ```
+  源码与构建器在开发仓库根 `webui/`（**skill 目录外，发布
   天然不含**）：开发态 `cd webui/js && node server.js` 直跑源码，改源码后 `node webui/dist.js`
   重建 script/ 产物。
 
