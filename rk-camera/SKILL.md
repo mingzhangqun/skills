@@ -1,5 +1,5 @@
 ---
-name: rk-cam
+name: rk-camera
 description: >-
   Rockchip camera skill：sensor 点亮 bring-up（新 sensor 移植、camera DTS、MIPI CSI 链路验证、
   v4l2 抓 RAW）→ ISP 出图基本正常（rkaiq/3A server 启停、IQ 文件匹配、最小参数集）→

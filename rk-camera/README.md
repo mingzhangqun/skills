@@ -1,4 +1,4 @@
-# rk-cam — Rockchip camera skill (bring-up → clean image → tuning)
+# rk-camera — Rockchip camera skill (bring-up → clean image → tuning)
 
 A Claude skill: take a new sensor from power-on to a stable image, then **tune image quality from a plain-language description** — full-journey knowledge plus a bundled web preview console.
 
@@ -11,7 +11,7 @@ v0.1.0 (2026-10-18) · MIT License (see [LICENSE](LICENSE)) · [简体中文](RE
 - **Act 3 · Tune quality from a description** — you describe the symptom ("image leans green / too much noise at night / overexposed"), Claude runs the loop: **quantified snapshot → symptom→parameter direction → edit IQ in the console → compare and verify**.
 - Deep dives on demand: reverse-engineered tuning-protocol docs (direct unix socket), source-level rkaiq architecture notes, a rkaiq rebuild guide, and a map of official documents.
 
-![rk-cam workflow & architecture](img/diagram.png)
+![rk-camera workflow & architecture](img/diagram.png)
 
 ## Requirements
 
@@ -36,10 +36,10 @@ Host rk3588
 
 ```bash
 # Option 1: copy the whole directory in
-cp -r rk-cam ~/.claude/skills/
+cp -r rk-camera ~/.claude/skills/
 
 # Option 2: clone the repo and symlink (tracks repo updates)
-ln -sfn /path/to/rk-cam ~/.claude/skills/rk-cam
+ln -sfn /path/to/rk-camera ~/.claude/skills/rk-camera
 ```
 
 ## 3-minute quick start
@@ -47,7 +47,7 @@ ln -sfn /path/to/rk-cam ~/.claude/skills/rk-cam
 1. Start the console:
 
    ```bash
-   cd rk-cam/script && npm install    # first run
+   cd rk-camera/script && npm install    # first run
    node rkcam-console.js              # open http://localhost:8092, pick the board in the panel
    ```
 
