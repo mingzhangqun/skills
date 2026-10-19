@@ -148,7 +148,7 @@
       <button id="btnConn" onclick="toggleConn()">Connect</button>
     </div>
     <div id="nativeBadge">🖥 On-device (native)</div>
-    <button id="btnRetry" onclick="nativeRetry()">↻ 重连</button>
+    <button id="btnRetry" onclick="nativeRetry()">↻ Retry</button>
     <div id="manual">
       <input id="mHost" placeholder="IP / hostname">
       <input id="mUser" placeholder="Username (root)">
@@ -176,7 +176,7 @@
     <div class="note">Mirror/Flip: display only. Sensor modes &amp; controls: Sensor source. ISP: output 1/8–1/1, IQ/AEC tuning.</div>
   </div>
   <div id="aecbox">                           <!-- AEC 五步快速调试(Guide §4.1.3), IQ 数据就绪才显示; 框/步皆可折叠 -->
-    <h2 onclick="aecToggleBox()">AEC 快速调试<span id="aecChev">▾</span></h2>
+    <h2 onclick="aecToggleBox()">AEC Quick Tune<span id="aecChev">▾</span></h2>
     <div id="aecBody"></div>
   </div>
   <div id="tunebox">
@@ -199,8 +199,8 @@
       <div id="iqTools">                      <!-- 框外动作行: 左 Pull/Push, 右 ⚡/↻(Restore 图标) -->
         <button onclick="loadIq()" title="pull/refresh from board (discard unsaved edits)">Pull</button>
         <button id="iqBtnPush" onclick="iqSave()" title="push unsaved edits to board file (.bak backup) + restart 3A">Push</button>
-        <button id="iqBtnLive" class="rx" onclick="iqToggleLive()" title="⚡ Live: 修改即热应用到引擎(unix socket, 掉电即失, 满意后 Push 固化)。关=纯攒改动等 Push">⚡</button>
-        <button onclick="iqRestore()" title="restore board file from latest .bak-MMDD (回滚最近备份)">↻</button>
+        <button id="iqBtnLive" class="rx" onclick="iqToggleLive()" title="⚡ Live: hot-apply edits on change via unix socket (lost on reboot; Push to persist). Off = collect edits, apply on Push">⚡</button>
+        <button onclick="iqRestore()" title="restore board file from latest .bak-MMDD (rollback to latest backup)">↻</button>
       </div>
       <div id="iqbox">
         <h2>IQ<span id="iqFile"></span></h2>
@@ -569,7 +569,7 @@ function iqFixedRow(module, key, valStr, path, box) {  // 锁定项接管渲染:
   const why = iqFixedOf(module, path);
   if (!why) return false;
   const row = document.createElement('div'); row.className = 'ctl iqe iqfix';
-  row.title = '非调参项(只读) — ' + why;
+  row.title = 'Read-only (non-tuning) — ' + why;
   row.innerHTML = `<label>${escHtml(key)}<span class="v">${escHtml(valStr)}</span></label>`;
   box.appendChild(row);
   return true;
@@ -599,7 +599,7 @@ function iqGroup(title, open, buildFn, id, hot) {  // 折叠组; buildFn=懒构�
   const el = document.createElement('div'); el.className = 'iqnode';
   const head = document.createElement('div');
   head.className = 'iqnhead' + (hot ? ' iqhot' : '');
-  if (hot) head.title = '可热更新: unix socket calib patch 即时生效(掉电即失, 满意后 Push 固化)';
+  if (hot) head.title = 'Hot-updatable: unix-socket calib patch takes effect immediately (lost on reboot; Push to persist)';
   head.textContent = (open ? '▾ ' : '▸ ') + title;
   const body = document.createElement('div'); body.className = 'iqnbody';
   body.style.display = open ? 'block' : 'none';
@@ -640,7 +640,7 @@ function iqLeaf(module, key, val, path, box) {               // 标量叶: 按�
       const inp = document.createElement('input'); inp.type = 'text'; inp.value = val;
       inp.onchange = () => {
         const v = parseFloat(inp.value);
-        if (isNaN(v)) { inp.value = val; clog(`iq: ${key} 非数字, 已还原`, 'err'); return; }
+        if (isNaN(v)) { inp.value = val; clog(`iq: ${key} not a number, reverted`, 'err'); return; }
         mark(v);
       };
       row.appendChild(inp);
@@ -670,7 +670,7 @@ const GAMMA_X = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 
                  1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4095];
 function iqCurveRow(module, key, val, path, box) {
   const row = document.createElement('div'); row.className = 'ctl iqe';   // 锁定检查在 iqArrayRow 入口
-  row.innerHTML = `<label>${escHtml(key)}<span class="v">${val.length} pts · 上下拖点编辑</span></label>`;
+  row.innerHTML = `<label>${escHtml(key)}<span class="v">${val.length} pts · drag points to edit</span></label>`;
   const info = row.querySelector('.v');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 1000 320');
@@ -731,7 +731,7 @@ function iqCurveGroup(module, path, obj, box) {    // 渲染多系列曲线(拖�
   const ci = iqCurveInfo(obj);
   if (!ci) return null;
   const [xk, xv] = ci.x;
-  if (iqFixedRow(module, path[path.length - 1] || '', `${ci.ys.length} 系列 × ${xv.length} 点`, path, box))
+  if (iqFixedRow(module, path[path.length - 1] || '', `${ci.ys.length} series × ${xv.length} pts`, path, box))
     return new Set(ci.ys.map(([k]) => k));         // 只读也消费 Y 键(免 iqTree 再逐条渲染)
   const row = document.createElement('div'); row.className = 'ctl iqe';
   row.innerHTML = `<label>${escHtml(path.length ? path[path.length - 1] : '')} · x=${escHtml(xk)}<span class="v"></span></label>`;
@@ -826,7 +826,7 @@ function iqMatrixRow(module, key, val, path, box) {
       inp.value = val[r * n + cIdx];
       inp.onchange = () => {                       // 单格编辑 → 整数组进 dirty 链
         const v = parseFloat(inp.value);
-        if (isNaN(v)) { inp.value = cur[r * n + cIdx]; clog(`iq: ${key}[${r}][${cIdx}] 非数字, 已还原`, 'err'); return; }
+        if (isNaN(v)) { inp.value = cur[r * n + cIdx]; clog(`iq: ${key}[${r}][${cIdx}] not a number, reverted`, 'err'); return; }
         cur[r * n + cIdx] = Math.round(v * 1e6) / 1e6;
         iqMark(module, path, val, [...cur], row);
       };
@@ -840,13 +840,13 @@ function iqMatrixRow(module, key, val, path, box) {
 function iqWeightGrid(module, key, val, path, box) {     // 15×15 测光权重: 画笔涂刷热力图
   const cur = [...val];
   const PEN_MAX = 32;                                   // 源码 M4_RANGE(0,32)/u8 (iq_parser_v2/aec_head.h); 0=不计入测光
-  if (iqFixedRow(module, key, '15×15 权重', path, box)) return;
+  if (iqFixedRow(module, key, '15×15 weights', path, box)) return;
   const row = document.createElement('div'); row.className = 'ctl iqe';
   row.innerHTML = `<label>${escHtml(key)}<span class="v">15×15</span></label>`;
   const info = row.querySelector('.v');
   const sel = document.createElement('select');          // 画笔权重
   for (let i = 0; i <= PEN_MAX; i++) sel.appendChild(Object.assign(document.createElement('option'),
-    { value: i, textContent: '画笔 ' + i }));
+    { value: i, textContent: 'pen ' + i }));
   sel.value = Math.max(...cur);
   const grid = document.createElement('div'); grid.className = 'iqw';
   grid.style.gridTemplateColumns = 'repeat(15, 1fr)';
@@ -895,29 +895,29 @@ function buildAecQuick(rw, host) {                       // 五步(Guide §4.1.3
     iqLeaf(mod, keys[keys.length - 1], v, [...keys], box);
   };
   const steps = [
-    { t: '① Sensor 曝光参数 (sensorinfo)', build: box => {
+    { t: '① Sensor exposure (sensorinfo)', build: box => {
         for (const rg of ['CISAgainRange', 'CISDgainRange'])
           for (const mm of ['Min', 'Max']) leafAt('sensor_calib', sc, ['CISGainSet', rg, mm], box);
         for (const d of ['time_update', 'gain_update']) leafAt('sensor_calib', sc, ['CISExpUpdate', 'Linear', d], box);
         leafAt('sensor_calib', sc, ['CISMinFps'], box);
       } },
-    { t: '② AE 权重表 (15×15 测光)', build: box => {
+    { t: '② AE metering weights (15×15)', build: box => {
         const wg = at(ae, ['CommCtrl', 'AecGridWeight']);
         if (Array.isArray(wg) && wg.length === 225 && wg.every(x => typeof x === 'number'))
           iqWeightGrid(AEM, 'AecGridWeight', wg, ['CommCtrl', 'AecGridWeight'], box);
       } },
-    { t: '③ AE 曝光分解 (Route)', build: box => {
+    { t: '③ AE exposure split (Route)', build: box => {
         for (const k of ['TimeDot', 'GainDot']) {
           const v = at(ae, ['LinearAeCtrl', 'Route', k]);
           if (Array.isArray(v)) iqArrayRow(AEM, k, v, ['LinearAeCtrl', 'Route', k], box);
         }
       } },
-    { t: '④ AE 目标亮度 (DySetpoint)', build: box => {
+    { t: '④ AE target luma (DySetpoint)', build: box => {
         const dy = at(ae, ['LinearAeCtrl', 'DySetpoint']);
         if (dy && typeof dy === 'object') iqCurveGroup(AEM, ['LinearAeCtrl', 'DySetpoint'], dy, box);
         for (const k of ['ToleranceIn', 'ToleranceOut']) leafAt(AEM, ae, ['LinearAeCtrl', k], box);
       } },
-    { t: '⑤ AE 收敛速度', build: box => {
+    { t: '⑤ AE convergence speed', build: box => {
         leafAt(AEM, ae, ['CommCtrl', 'AecRunInterval'], box);
         for (const k of ['DampOver', 'DampUnder', 'DampDark2Bright', 'DampBright2Dark'])
           leafAt(AEM, ae, ['CommCtrl', 'AecSpeed', k], box);
@@ -947,10 +947,10 @@ function iqArrayRow(module, key, val, path, box) { // 基元数组: 逗号框(�
     const parts = inp.value.split(',').map(s => s.trim());
     if (parts.length !== val.length) {
       inp.value = val.join(',');
-      clog(`iq: ${key} 元素个数须保持 ${val.length}(只改值不改长)`, 'err'); return;
+      clog(`iq: ${key} must keep ${val.length} elements (values only, not length)`, 'err'); return;
     }
     if (isNum && parts.some(s => s === '' || isNaN(+s))) {
-      inp.value = val.join(','); clog(`iq: ${key} 含非数字, 已还原`, 'err'); return;
+      inp.value = val.join(','); clog(`iq: ${key} has non-number entries, reverted`, 'err'); return;
     }
     iqMark(module, path, val, isNum ? parts.map(Number) : parts, row);
   };
@@ -1001,13 +1001,13 @@ function iqSaveBar() {                            // push 按钮承载 dirty 态
 async function iqRestore() {                      // 从板上最近 .bak-MMDD 恢复(覆盖现文件, 重启 3A 生效)
   const file = iqLoadedName.split('/').pop();
   if (!file) return;
-  if (!confirm(`从最近备份恢复 ${file} ?\n\n板上当前文件将被 .bak 覆盖\n重启 3A 后生效 (systemctl restart rkaiq_3A)`)) return;
+  if (!confirm(`Restore ${file} from latest backup?\n\nBoard file will be overwritten by .bak\nTakes effect after 3A restart (systemctl restart rkaiq_3A)`)) return;
   try {
     const r = await post('/api/iq/restore', {});
-    if (r.ok) { clog(`iq: 已恢复 ${file} ← ${r.restored} — 重启 3A 生效: systemctl restart rkaiq_3A`, 'ok');
+    if (r.ok) { clog(`iq: restored ${file} ← ${r.restored} — restart 3A to take effect: systemctl restart rkaiq_3A`, 'ok');
                loadIq(); }                        // 恢复后重拉(树=备份内容, 本地未保存改动作废)
-    else clog(`iq: 恢复失败 — ${r.error}`, 'err');
-  } catch (e) { clog(`iq: 恢复失败 — ${e}`, 'err'); }
+    else clog(`iq: restore failed — ${r.error}`, 'err');
+  } catch (e) { clog(`iq: restore failed — ${e}`, 'err'); }
 }
 // ⚡ Live: 修改即热应用 —— iqMark 收到改动即入待发集, 500ms 防抖攒批一条 socket 连接发完;
 //   promise 链串行(unix socket 单客户端, 并发连接会静默丢); 通道出错自动关 Live 兜底
@@ -1018,7 +1018,7 @@ const pendingHot = new Map();                     // key→patch 终值: 还原�
 let hotChain = Promise.resolve();
 function iqToggleLive() {
   setLive(!iqLive);
-  clog(iqLive ? '⚡ Live 开: 修改即热应用(掉电即失, 满意后 Push 固化; 3A 异常时再点此关闭)' : '⚡ Live 关: 改动只入列表, Push 生效');
+  clog(iqLive ? '⚡ Live on: edits hot-apply on change (lost on reboot; Push to persist; tap again if 3A misbehaves)' : '⚡ Live off: edits collected, applied on Push');
 }
 function setLive(on) {
   iqLive = on;
@@ -1040,25 +1040,25 @@ function flushHot() {
   hotChain = hotChain.then(async () => {
     try {
       const r = await post('/api/iq/apply', { patches: items });   // 成功不回显: server 已逐项 [apply] old→new 进 log
-      if (!r.ok) { clog(`⚡ 热应用失败 — ${r.error}`, 'err');
-             if (/tool_server|socket|UNIX/.test(r.error)) { setLive(false); clog('⚡ Live 已自动关闭', 'warn'); } }
-    } catch (e) { clog(`⚡ 热应用失败 — ${e}`, 'err'); }
+      if (!r.ok) { clog(`⚡ hot-apply failed — ${r.error}`, 'err');
+             if (/tool_server|socket|UNIX/.test(r.error)) { setLive(false); clog('⚡ Live auto-disabled', 'warn'); } }
+    } catch (e) { clog(`⚡ hot-apply failed — ${e}`, 'err'); }
   });
 }
 async function iqSave() {
-  if (!iqEdits.size) { clog('iq: 无改动'); return; }
+  if (!iqEdits.size) { clog('iq: no edits'); return; }
   const file = iqLoadedName.split('/').pop();
-  if (!confirm(`写回 ${file} ?\n\n${iqEdits.size} 处改动, 备份 .bak-月日\n\n写回后自动重启 3A 使参数生效(ISP 预览短暂中断 ~3s), 继续?`)) return;
+  if (!confirm(`Write ${file} back to board?\n\n${iqEdits.size} edit(s), backup .bak-MMDD\n\n3A restarts automatically after write (~3s ISP preview interruption). Continue?`)) return;
   try {
     const r = await post('/api/iq/save', { patches: [...iqEdits.values()], restart: true });
     if (r.ok) {
-      const tail = !r.restarted ? ' — 重启 3A 生效: systemctl restart rkaiq_3A'
-        : r.verified === false ? ` + 3A 已重启但校验失败, 新参数可能未生效 (${r.verifyError}; 手动: systemctl restart rkaiq_3A)`
-        : ' + 3A 已重启, 新参数已生效 (已校验: 进程晚于写盘)';
-      clog(`iq: 已写回 ${file} (${r.bytes}B, 备份 ${r.backup})${tail}`, r.verified === false ? 'err' : 'ok');
+      const tail = !r.restarted ? ' — restart 3A to take effect: systemctl restart rkaiq_3A'
+        : r.verified === false ? ` + 3A restarted but verify failed, params may not be active (${r.verifyError}; manual: systemctl restart rkaiq_3A)`
+        : ' + 3A restarted, new params active (verified: process newer than file write)';
+      clog(`iq: written ${file} (${r.bytes}B, backup ${r.backup})${tail}`, r.verified === false ? 'err' : 'ok');
       loadIq();   // 自动重拉: 控件 orig 闭包重置为已写盘值(不清则拖回已 Push 值会被误判 dirty)
-    } else clog(`iq: 写回失败 — ${r.error}`, 'err');
-  } catch (e) { clog(`iq: 写回失败 — ${e}`, 'err'); }
+    } else clog(`iq: write failed — ${r.error}`, 'err');
+  } catch (e) { clog(`iq: write failed — ${e}`, 'err'); }
 }
 let iqProbeSeq = 0;                              // Pull 并发防护: 后发探测算赢, 迟到回包丢弃
 async function loadIq() {
@@ -1113,18 +1113,18 @@ async function loadIq() {
     if (rw[k] && typeof rw[k] === 'object' && !Array.isArray(rw[k])) {
       const g = iqGroup(k, false, null, '@' + k);    // 默认全部收起(持久态覆盖)
       if (k === 'sensor_calib')
-        g.el.firstChild.title = '半热: patch 后仅 AE 计算侧重读(增益上限/换算/延迟), sensor 驱动不重下发';
+        g.el.firstChild.title = 'Semi-hot: after patch only the AE calc side reloads (gain ceiling/conversion/latency); sensor driver not re-issued';
       iqTree(k, rw[k], [], g.body);
       body.appendChild(g.el);
     } else if (Array.isArray(rw[k])) {
       if (!rw[k].length) continue;                 // 空数组隐藏
       const n = document.createElement('div'); n.className = 'note';
-      n.textContent = `${k}[${rw[k].length}] (顶层数组)`;
+      n.textContent = `${k}[${rw[k].length}] (top-level array)`;
       body.appendChild(n);
     } else if (rw[k] !== null && typeof rw[k] !== 'object') {
       iqLeaf(k, k, rw[k], [k], body);
     }
-    } catch (e) { clog(`iq: 渲染顶层 ${k} 失败 — ${e.message} (后续键继续)`, 'err'); }
+    } catch (e) { clog(`iq: top-level ${k} render failed — ${e.message} (continuing)`, 'err'); }
   }
   const ab = $('aecBody');                            // 五步面板: Preview 框下(侧栏), 与树同一条 dirty/Push 链
   ab.innerHTML = '';

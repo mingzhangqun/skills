@@ -421,7 +421,7 @@ async function route(req, res) {
       const ts = (await execOnce(session.conn,
         "pgrep -f '[r]kaiq_tool_server' 2>/dev/null | head -1", 8000)).trim();   // [r] 防自匹配: sh -c 自身命令行含裸 pattern 会假阳性(板上实锤)
 
-      if (ts) throw Error('tool_server 在跑, 占用 unix socket 单客户端位 — 先停它');
+      if (ts) throw Error('tool_server is running and holds the single-client unix socket — stop it first');
       const sock = (await execOnce(session.conn,
         'ls -1 /tmp/UNIX.domain* 2>/dev/null | head -1', 8000)).trim();
       if (!sock) throw Error('no /tmp/UNIX.domain* (3A server not running?)');
@@ -458,7 +458,7 @@ async function route(req, res) {
         slog(`[apply] ${it.module}/${it.rel.join('/')}: ${fmt(node[leaf])} → ${fmt(it.value)}`, 'ok');
         node[leaf] = it.value; n++;
       }
-      if (skipped.length) slog(`[apply] 跳过非热模块 ${skipped.length} 项(改它们请用 Push): ${skipped.slice(0, 3).join(' ')}${skipped.length > 3 ? '…' : ''}`, 'warn');
+      if (skipped.length) slog(`[apply] skipped ${skipped.length} non-hot item(s) (use Push for those): ${skipped.slice(0, 3).join(' ')}${skipped.length > 3 ? '…' : ''}`, 'warn');
       return json(res, { ok: true, applied: n, skipped: skipped.length });
     } catch (e) {
       slog(`[iq] apply failed: ${e.message}`, 'err');
@@ -768,5 +768,5 @@ srv.listen(port, '0.0.0.0', async () => {
   if (NATIVE)                                    // 设备原生运行: 启动即连(免 Connect); 失败页内 ↻ 重连
     sessionConnect({ native: true })
       .then(r => slog(`[session] auto-connected (native) → ${r.fmt}`, 'ok'))
-      .catch(e => slog(`[session] native auto-connect failed: ${e.message} — 页面内 ↻ 重连`, 'err'));
+      .catch(e => slog(`[session] native auto-connect failed: ${e.message} — retry via ↻ in page`, 'err'));
 });
