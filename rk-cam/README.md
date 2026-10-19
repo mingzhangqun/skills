@@ -1,79 +1,92 @@
-# rk-cam — Rockchip camera skill（点亮 → 出图正常 → 调优）
+# rk-cam — Rockchip camera skill (bring-up → clean image → tuning)
 
-Claude skill：拿一颗新 sensor，从硬件上电到稳定出图、再到**按症状描述调画质**的全流程知识 + 自带 web 预览控制台。
+A Claude skill: take a new sensor from power-on to a stable image, then **tune image quality from a plain-language description** — full-journey knowledge plus a bundled web preview console.
 
-v0.1.0（2026-10-18）· MIT License（见 [LICENSE](LICENSE)）
+v0.1.0 (2026-10-18) · MIT License (see [LICENSE](LICENSE)) · [简体中文](README.zh-CN.md)
 
-## 它能做什么
+## What it does
 
-- **第一幕·点亮 sensor**：供电/I2C 检查 → 驱动移植 → DTS 配置 → media pipeline 验证 → RAW 出图。分层验证方法论（每层拿到确凿证据再进下一层）+ 完整排障树。
-- **第二幕·ISP 出图基本正常**：rkaiq/3A server 运行时（启停/日志/架构）、IQ 文件匹配与部署、"能出图"最小参数集与换 sensor 移植清单。
-- **第三幕·按描述调画质**：你描述症状（"画面偏绿 / 夜间噪点多 / 过曝"），Claude 走 **量化快照 → 症状→参数方向 → 控制台改 IQ → 对比验证** 的闭环。
-- 深水区按需下钻：调参协议（unix 直连）逆向文档、rkaiq 架构源码级说明、rkaiq 重编指引、官方文档地图。
+- **Act 1 · Light up the sensor** — power/I2C checks → driver porting → DTS config → media pipeline verification → RAW capture. Layered-verification methodology (hard evidence at each layer before moving on) plus a complete troubleshooting tree.
+- **Act 2 · Basically-normal ISP image** — rkaiq/3A-server runtime (start/stop, logs, architecture), IQ-file matching and deployment, the minimal parameter set for "it produces an image", and a porting checklist for sensor swaps.
+- **Act 3 · Tune quality from a description** — you describe the symptom ("image leans green / too much noise at night / overexposed"), Claude runs the loop: **quantified snapshot → symptom→parameter direction → edit IQ in the console → compare and verify**.
+- Deep dives on demand: reverse-engineered tuning-protocol docs (direct unix socket), source-level rkaiq architecture notes, a rkaiq rebuild guide, and a map of official documents.
 
-![rk-cam skill 工作流程与架构](diagram.png)
+![rk-cam workflow & architecture](img/diagram.png)
 
-## 环境要求
+## Requirements
 
-| 端 | 要求 |
+| Side | Requirement |
 |---|---|
-| host | Linux / macOS + node ≥ 16 + npm；`~/.ssh/config` 里有目标板的免密别名 |
-| 板 | Rockchip Linux SDK 镜像（buildroot 或 systemd 均可），ssh 可达 |
-| 控制台 | `script/` 下 `npm install`（sharp 为原生二进制，需联网；离线环境提前在有网机器装好再拷贝） |
+| host | Linux / macOS + node ≥ 16 + npm; a passwordless ssh alias for the target board in `~/.ssh/config` |
+| board | Rockchip Linux SDK image (buildroot or systemd), reachable over ssh |
+| console | `npm install` under `script/` (sharp is a native binary — needs network; offline, pre-install on a networked machine and copy over) |
 
-**支持芯片**：RK3588 / RK3576 / RK3572 / RV1106 / RV1103B。
+**Supported SoCs**: RK3588 / RK3576 / RK3572 / RV1106 / RV1103B.
 
-板卡 ssh 别名示例（`~/.ssh/config`，skill 文档统一用 `<别名>` 占位）：
+Board ssh alias example (`~/.ssh/config`; skill docs use a `<alias>` placeholder throughout):
 
 ```
 Host rk3588
-    HostName 192.168.x.x        # 板子 IP（建议在路由器绑静态租约）
+    HostName 192.168.x.x        # board IP (static DHCP lease recommended)
     User root
-    # Port 22 / ProxyJump 跳板 / IdentityFile 密钥 按需
+    # Port 22 / ProxyJump / IdentityFile as needed
 ```
 
-## 安装
+## Install
 
 ```bash
-# 方式一：整目录拷入
+# Option 1: copy the whole directory in
 cp -r rk-cam ~/.claude/skills/
 
-# 方式二：clone 仓库后 symlink（便于随仓库更新）
+# Option 2: clone the repo and symlink (tracks repo updates)
 ln -sfn /path/to/rk-cam ~/.claude/skills/rk-cam
 ```
 
-## 3 分钟上手
+## 3-minute quick start
 
-1. 起控制台：
+1. Start the console:
 
    ```bash
-   cd rk-cam/script && npm install    # 首次
-   node rkcam-console.js              # 浏览器 http://localhost:8092，面板选板连接
+   cd rk-cam/script && npm install    # first run
+   node rkcam-console.js              # open http://localhost:8092, pick the board in the panel
    ```
 
-   也可把单文件拷到**板上原生运行**（自动识别 rockchip device-tree → 免 host ssh，板上只需 `npm i sharp`）。
+   The single file can also be copied onto the **board and run natively** (auto-detects the rockchip device-tree → no host ssh needed; the board only needs `npm i sharp`).
 
-2. 对 Claude 说（用法示例见下节）。
-3. Claude 按 skill 三幕主线推进，用控制台快照做量化对比，最终改动固化到板上 IQ 文件。
+2. Talk to Claude (examples below).
+3. Claude advances through the skill's three acts, uses console snapshots for quantified before/after comparison, and finally persists the changes to the board's IQ file.
 
-## 用法示例
+### The console
 
-对 Claude 自然语言描述，skill 决定推进路径——四类典型场景：
+Both preview sources switch in place via a radio toggle (no session rebuild):
 
-| 场景 | 你对 Claude 说 | Claude 会做什么（skill 指引的行为） |
+**Sensor source** — rkcif RAW direct-decode preview + sensor/VCM direct control (exposure / gain / vblank / test-pattern sliders writing straight to the subdev); the AEC quick-tune five-step panel and log window sit at the bottom:
+
+![Sensor source](img/raw.png)
+
+**ISP source** — mainpath NV12 direct-decode preview + the IQ editing workbench: a strict JSON-mirror tree with every module editable, **green group headers = hot-updatable modules**; with ⚡Live on, edits hot-apply to the engine the moment you make them (each item logged as `old → new`), and Push persists to the board's IQ file once you're happy:
+
+![ISP source](img/isp.png)
+
+## Usage examples
+
+Describe things to Claude in natural language; the skill picks the path — four typical scenarios:
+
+| Scenario | You say | Claude does (skill-guided behavior) |
 |---|---|---|
-| **点亮新 sensor** | “在 rk3588 板上点亮 os04c10” | 按八阶段推进：先查 `$SDK` 有无现成驱动 → 核 DTS 四件套 → 单编 dtb 推板 → `media-ctl` 验证拓扑与帧中断 → 停 3A 抓 RAW 确认数据 → 起 3A 出 NV12；中途报错（probe 失败/无中断/花屏）自动走进排障树逐层定位 |
-| **出图不正常** | “rkaiq 在跑，但画面偏绿” | `ls /tmp/UNIX.domain*` 查 3A 心跳 → 日志回溯 IQ 匹配行 → 发现匹配失败在用默认参数 → 按文件名三段式对照 DTS → 从 SDK 找近似型号 IQ 推板重启 → 验证加载日志 |
-| **按症状调画质** | “夜间噪点太多” | 控制台快照量化（亮度/清晰度）→ 调参手册对症定位 3DNR 模块 → IQ 编辑器改低照 ISO 档降噪参数 → ⚡Live 热应用实时预览 → 满意后 Push 固化（写板文件 + 自动重启 3A 生效） |
-| **换 sensor 移植 IQ** | “sensor 换了，IQ 文件怎么弄” | 判定 ISP 代际选 `ispXX` 目录 → 没有现成文件时给搜索源与相似型号排序 → 部署重启验证；跨代迁移则走 `sensor_calib` 平移 + 目标平台模板重建（不手工改名跨代用） |
+| **Light up a new sensor** | "bring up an os04c10 on an rk3588 board" | Walks the eight phases: check `$SDK` for an existing driver → verify the DTS four-piece → build & push just the dtb → validate topology and frame interrupts with `media-ctl` → stop 3A and grab RAW to confirm real data → start 3A for NV12; anything that goes wrong on the way (probe failure / no interrupt / garbled frame) drops into the troubleshooting tree for layer-by-layer localization |
+| **Image not right** | "rkaiq is running, but the image leans green" | `ls /tmp/UNIX.domain*` for the 3A heartbeat → trace the logs for the IQ match line → finds a failed match running on default params → matches the filename three-parter against the DTS → finds a near-model IQ in the SDK, deploys and restarts → verifies the load log |
+| **Tune by symptom** | "too much noise at night" | Quantifies with console snapshots (luma / sharpness) → locates the 3DNR module via the tuning cookbook → edits the low-light ISO-band denoise params in the IQ editor → ⚡Live hot-applies for live preview → Push persists (writes the board file + auto-restarts 3A) |
+| **Port the IQ for a new sensor** | "swapped the sensor — what about the IQ file?" | Picks the `ispXX` directory by ISP generation → no ready file? gives search sources and a nearest-model ranking → deploys, restarts, verifies; cross-generation migration goes the sensor_calib transplant + target-platform template rebuild route (never hand-rename a file across generations) |
 
-排障、深查类问题（“3A server 起不来”“协议封包怎么打”“某个参数什么语义”）也直接问——skill 的 13 篇 references 覆盖排障树、协议逆向文档、参数地图与官方文档索引。
+Troubleshooting and deep-dive questions ("3A server won't start", "how is a protocol packet framed", "what does this parameter mean") are fair game too — the skill's 13 references cover troubleshooting trees, the reverse-engineered protocol docs, parameter maps, and an index of official documents.
 
-## 目录
+## Layout
 
 ```
-SKILL.md       Claude 读的主线（三幕 + 全部 reference 索引）
-references/    13 篇：点亮侧 / 运行时侧 / 调参侧 + 协议·架构·重编深水区
-script/        web 控制台发布位：rkcam-console.js 单文件（esbuild，html+schema 内嵌）
-               + package.json（sharp/ssh2 消费者依赖）
+SKILL.md       the main line Claude reads (three acts + index to all references)
+references/    13 docs: bring-up side / runtime side / tuning side + protocol · architecture · rebuild deep dives
+script/        console release: rkcam-console.js single file (esbuild, html+schema embedded)
+               + package.json (sharp/ssh2 consumer deps)
+img/           README artwork: architecture diagram + console dual-source screenshots (raw / isp)
 ```
