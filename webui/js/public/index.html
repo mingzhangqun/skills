@@ -1105,6 +1105,7 @@ async function loadIq() {
   IQSYNC.clear();                                // 全量重渲染在即, 旧行的跨视图同步器全部作废
   file.textContent = (r.loaded || '').split('/').pop() || '(no record)';
   iqLoadedName = r.loaded || '';
+  if (r.hotApplied) clog(`iq: ${r.hotApplied} hot-applied value(s) in view — engine state, not in file yet (Push to persist)`);
   if (!r.raw) {                                   // 未加载/xml/解析失败: 只报清单
     iqEdits = new Map(); iqSaveBar();
     $('aecbox').style.display = 'none';

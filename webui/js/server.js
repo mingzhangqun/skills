@@ -83,6 +83,7 @@ const session = { conn: null, src: null, hub: new Hub(),
                   modes: [], sensorEntity: null,
                   modeSize: null, media: null, devs: null, vcmNode: null,
                   iqJson: null, iqLoaded: null, iqRoots: null,   // IQ 编辑留驻(/api/iq 探测时建, save 消费)
+                  iqHot: new Map(),               // 引擎热值覆盖层(apply 记账, pull 叠加显示+收敛清理)
                   iqBusy: false, iqPktSeq: 0 };  // 防重入 + socket 包序号(热应用)
 
 // 预览源跨 server 重启持久化(/tmp): 重启后首连直连所选源, 免 raw 首连搅动管线
@@ -162,7 +163,7 @@ function sessionDisconnect() {
   session.host = null; session.fmt = null;
   session.modes = []; session.sensorEntity = null;
   session.modeSize = null; session.media = null; session.devs = null; session.vcmNode = null;
-  session.iqJson = null; session.iqLoaded = null; session.iqRoots = null;
+  session.iqJson = null; session.iqLoaded = null; session.iqRoots = null; session.iqHot.clear();
   session.hub = new Hub();
   session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
 }
@@ -413,9 +414,19 @@ async function route(req, res) {
   if (u.pathname === '/api/iq') {
     if (!session.conn) return json(res, { error: 'not connected' }, 503);
     const r = await probeIq(session.conn);           // 读板三跳只读探测, 探测失败走入口兜底
-    session.iqJson = r.full || null;                 // 编辑留驻(full/roots 不发给前端)
+    session.iqJson = r.full || null;                 // 编辑留驻(full 与 raw 同引用: 覆盖层改一处两边可见)
     session.iqLoaded = session.iqJson ? r.loaded : null;
     session.iqRoots = session.iqJson ? r.roots : null;
+    let hotN = 0;                                    // 热值覆盖层: 引擎已持有而文件没有的值 → 盖到显示上
+    if (session.iqJson && session.iqHot.size)
+      for (const [k, it] of session.iqHot) {
+        const node = nodeAt(session.iqJson, session.iqRoots, it.module, it.rel);
+        const leaf = it.rel[it.rel.length - 1];
+        if (!node || !(leaf in node) || JSON.stringify(node[leaf]) === JSON.stringify(it.value))
+          { session.iqHot.delete(k); continue; }     // 结构变了(restore/换文件)或值已进文件(Push 后)= 作废/收敛
+        node[leaf] = it.value; hotN++;
+      }
+    r.hotApplied = hotN;
     delete r.full; delete r.roots;
     return json(res, r);
   }
@@ -468,7 +479,7 @@ async function route(req, res) {
         const leaf = it.rel[it.rel.length - 1];
         if (JSON.stringify(node[leaf]) === JSON.stringify(it.value)) continue;   // 同值跳过: 重复提交/防抖终值=已应用值
         slog(`[apply] ${it.module}/${it.rel.join('/')}: ${fmt(node[leaf])} → ${fmt(it.value)}`, 'ok');
-        node[leaf] = it.value; n++;
+        session.iqHot.set(it.module + '|' + it.rel.join('/'), it); n++;   // 记入热值覆盖层(直写 session.iqJson 活不过下次探测)
       }
       if (skipped.length) slog(`[apply] skipped ${skipped.length} non-hot item(s) (use Push for those): ${skipped.slice(0, 3).join(' ')}${skipped.length > 3 ? '…' : ''}`, 'warn');
       return json(res, { ok: true, applied: n, skipped: skipped.length });
@@ -542,7 +553,7 @@ async function route(req, res) {
       await execOnce(session.conn, `cp ${bak} ${session.iqLoaded}`, 10000);
       slog(`[iq] restored ${session.iqLoaded.split('/').pop()} ← ${bak.split('/').pop()}`
          + ' — restart 3A to apply: systemctl restart rkaiq_3A', 'ok');
-      session.iqJson = null; session.iqRoots = null; session.iqLoaded = null;   // 内存副本作废: 不 pull 就 Push 会把 restore 撤销
+      session.iqJson = null; session.iqRoots = null; session.iqLoaded = null; session.iqHot.clear();   // 内存副本作废: 不 pull 就 Push 会把 restore 撤销; 热值层随引擎态一起清(restore 后引擎=备份值)
       return json(res, { ok: true, restored: bak.split('/').pop() });
     } finally { session.iqBusy = false; }
   }
