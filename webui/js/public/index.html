@@ -550,8 +550,9 @@ const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').repl
 // 路径里数组元素以 '#' 通配(本端把数字下标映射为 '#' 再查); 查不到 → editbox 回落
 const IQ_SCHEMA_P = fetch('/api/iq-schema').then(r => r.json()).catch(() => null);
 let IQ_SCHEMA = null;
+const iqModOf = m => m.split('/').pop();            // 剥场景前缀(normal/ae_calib → ae_calib; 无 '/' 原样)
 function iqMetaOf(module, path) {
-  const smod = module.includes('/') ? module.split('/').pop() : module;   // 剥场景前缀(normal/ae_calib → ae_calib)
+  const smod = iqModOf(module);
   const sp = path.map(x => typeof x === 'number' ? '#' : x).join('/');
   return (IQ_SCHEMA && IQ_SCHEMA[smod] && IQ_SCHEMA[smod][sp]) || null;
 }
@@ -560,8 +561,7 @@ function iqMetaOf(module, path) {
 const iqFixedOf = (module, path) => {
   const fx = IQ_SCHEMA && IQ_SCHEMA._meta && IQ_SCHEMA._meta.fixed;
   if (!fx) return null;
-  const smod = module.includes('/') ? module.split('/').pop() : module;
-  const s = smod + '/' + path.join('/');
+  const s = iqModOf(module) + '/' + path.join('/');
   for (const f in fx) if (s === f || s.startsWith(f + '/')) return fx[f];
   return null;
 };
@@ -578,10 +578,11 @@ const iqFixVal = v => { const s = Array.isArray(v) ? '[' + v.join(',') + ']' : S
                         return s.length > 72 ? s.slice(0, 71) + '…' : s; };  // 长数组(225 权重类)截断
 // 跨视图行同步(AEC quick 面板与 IQ 树渲染同一参数, 各持控件): iqMark 登记后把值推给同 key 其它行
 const IQSYNC = new Map();                          // key(=iqEdits 键) → [{row, set}]
-const iqRegSync = (module, path, row, set) => {
+const iqRegSync = (module, path, row, orig, set) => {   // dirty 判定收口在此, 六类控件调用点只管摆控件
   const k = module + '|' + path.join('.');
   if (!IQSYNC.has(k)) IQSYNC.set(k, []);
-  IQSYNC.get(k).push({ row, set });
+  IQSYNC.get(k).push({ row, set: v => { set(v);
+    row.classList.toggle('dirty', JSON.stringify(orig) !== JSON.stringify(v)); } });
 };
 // 已知枚举(键 `父键/叶键` 优先于裸叶键): 下拉(选项短名); 当前值不在清单内回落 editbox
 function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原值自动撤销) + ⚡Live 待发热应用
@@ -589,7 +590,7 @@ function iqMark(module, path, orig, val, row) {    // 改动登记(还原到原�
   const patch = { module, path, value: val };
   if (JSON.stringify(orig) === JSON.stringify(val)) {
     iqEdits.delete(key); row.classList.remove('dirty');
-    if (isHotMod(module.split('/').pop())) schedHot(key, patch);   // 还原也须热回退: 引擎持有已应用值, 不发=UI/引擎静默分歧
+    schedHot(key, patch);                          // 还原也须热回退: 引擎持有已应用值, 不发=UI/引擎静默分歧
   }
   else { iqEdits.set(key, patch); row.classList.add('dirty'); schedHot(key, patch); }
   const regs = IQSYNC.get(key);                    // 同参数另一视图行同步显示(值+dirty)
@@ -678,8 +679,7 @@ function iqLeaf(module, key, val, path, box) {               // 标量叶: 按�
       sync = v => { inp.value = v; };
     }
   }
-  iqRegSync(module, path, row, v => { sync(v);
-    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
+  iqRegSync(module, path, row, val, sync);
   box.appendChild(row);
 }
 // Gamma_curve(49 点, X 轴固定表来自 Tuning Guide §4.7.2.3, 对数疏密) → 可拖拽曲线编辑器
@@ -728,8 +728,8 @@ function iqCurveRow(module, key, val, path, box) {
   const up = () => { dragI = -1; };
   svg.addEventListener('pointerup', up);
   svg.addEventListener('pointercancel', up);
-  iqRegSync(module, path, row, v => { cur.splice(0, cur.length, ...v); redraw(cur);
-    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
+  iqRegSync(module, path, row, val,
+    v => { cur.splice(0, cur.length, ...v); redraw(cur); });
   row.appendChild(svg);
   box.appendChild(row);
 }
@@ -789,10 +789,8 @@ function iqCurveGroup(module, path, obj, box) {    // 渲染多系列曲线(拖�
     cur[si].forEach((v, i) => e.dots[i].setAttribute('cy', py(v)));
   });
   redraw();
-  ci.ys.forEach(([yk], si) => iqRegSync(module, [...path, yk], row, v => {  // 逐系列同步(键=拖点 iqMark 键)
-    cur[si].splice(0, cur[si].length, ...v); redraw();
-    row.classList.toggle('dirty', JSON.stringify(orig[si]) !== JSON.stringify(v));
-  }));
+  ci.ys.forEach(([yk], si) => iqRegSync(module, [...path, yk], row, orig[si],    // 逐系列同步(键=拖点 iqMark 键)
+    v => { cur[si].splice(0, cur[si].length, ...v); redraw(); }));
   svg.appendChild(mk('line', { x1: 0, y1: H - PAD, x2: W, y2: H - PAD, stroke: '#2e333d',
                               'vector-effect': 'non-scaling-stroke' }));   // X 基线
   for (const e of elems) { svg.appendChild(e.poly); e.dots.forEach(d => svg.appendChild(d)); }
@@ -859,8 +857,8 @@ function iqMatrixRow(module, key, val, path, box) {
       cells.push(inp);
     }
   }
-  iqRegSync(module, path, row, v => { v.forEach((x, i) => { if (cells[i]) cells[i].value = x; });
-    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
+  iqRegSync(module, path, row, val,
+    v => v.forEach((x, i) => { if (cells[i]) cells[i].value = x; }));
   row.appendChild(grid);
   box.appendChild(row);
 }
@@ -897,8 +895,8 @@ function iqWeightGrid(module, key, val, path, box) {     // 15×15 测光权重:
   const stop = () => { painting = false; };
   grid.addEventListener('pointerup', stop);
   grid.addEventListener('pointerleave', stop);
-  iqRegSync(module, path, row, v => { cur.splice(0, cur.length, ...v); renders.forEach(r => r());
-    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
+  iqRegSync(module, path, row, val,
+    v => { cur.splice(0, cur.length, ...v); renders.forEach(r => r()); });
   row.appendChild(sel);
   row.appendChild(grid);
   box.appendChild(row);
@@ -985,8 +983,7 @@ function iqArrayRow(module, key, val, path, box) { // 基元数组: 逗号框(�
     iqMark(module, path, val, isNum ? parts.map(Number) : parts, row);
   };
   row.appendChild(inp);
-  iqRegSync(module, path, row, v => { inp.value = v.join(',');
-    row.classList.toggle('dirty', JSON.stringify(val) !== JSON.stringify(v)); });
+  iqRegSync(module, path, row, val, v => { inp.value = v.join(','); });
   box.appendChild(row);
 }
 function iqTree(module, obj, path, box, skip) {          // 递归渲染(严格结构; *_len=序列化冗余长度, 隐藏; null/空数组原样可见)
@@ -1060,6 +1057,8 @@ function setLive(on) {
 }
 function schedHot(key, patch) {
   if (!iqLive) return;
+  const mod = iqModOf(patch.module);                // (与 server isHot 同判)
+  if (mod !== 'sensor_calib' && !isHotMod(mod)) return;   // 冷模块走 Push: 全冷批到 server 只会报错(免红字+免守卫空跑)
   pendingHot.set(key, patch);                     // 同键覆盖: 防抖批内只留终值(含还原)
   clearTimeout(hotT);
   hotT = setTimeout(flushHot, 500);

@@ -428,7 +428,7 @@ async function route(req, res) {
       const { patches } = await readJson(req);
       const items = [], skipped = [];
       for (const p of (patches || [])) {
-        const mod = p.module.includes('/') ? p.module.split('/').pop() : p.module;   // 剥场景前缀
+        const mod = p.module.split('/').pop();           // 剥场景前缀(无 '/' 时原样)
         if (!isHot(mod)) { skipped.push(p.module + '/' + p.path.join('/')); continue; }
         items.push({ op: 'replace', path: '/' + mod + '/' + p.path.join('/'), value: p.value,
                      module: p.module, rel: p.path });
