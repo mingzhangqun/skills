@@ -86,6 +86,36 @@ const HOT_PREFIXES = ['ae_', 'wb_', 'ablc', 'lut3d', 'adegamma', 'agic_', 'debay
   'amerge', 'merge', 'adrc', 'drc', 'agamma', 'gamma', 'adehaze', 'dehaze', 'adpcc', 'dpc',
   'aldch', 'ldch', 'cproc', 'cp', 'ie', 'lsc', 'bayernr', 'bayer2dnr', 'bayertnr', 'ynr', 'cnr',
   'sharp', 'cac', 'af_', 'gain_', 'csm', 'cgc', 'ccm_', 'yuvme_', 'argbir', 'rgbir', 'ldc'];
+// 非调参项路径前缀(模块/前缀 → 原因): 出自 rk-isp-tune iq-json-key-params.md 的分级——
+// sensor_calib=datasheet 确认层("确认与 datasheet 一致"而非创意调参)/统计配置=管线配套/
+// SyncTest·IrisCtrl=测试与无硬件路径/ccm matrixAll=标定产物("别手搓")。前端只读展示 key:value(不出编辑控件)。
+// 产品决策项不在此列: CISMinFps(降帧下限)/CISFlip(装配方向)/AecGridWeight(测光权重)。
+const FIXED = {
+  'sensor_calib/resolution':            '模式分辨率, 与 sensor 档位一致(datasheet)',
+  'sensor_calib/Gain2Reg':              '原厂增益→寄存器公式(datasheet; Sony 系 NONLINEAR_DB)',
+  'sensor_calib/Time2Reg':              '时间↔行数换算系数(通用默认, 官方明确一般不改)',
+  'sensor_calib/CISGainSet':            'again/dgain 增益范围(datasheet; 错→增益上限不对)',
+  'sensor_calib/CISTimeSet':            '曝光行数时序(datasheet; 错→低曝越界)',
+  'sensor_calib/CISHdrSet':             'HDR 帧模式=硬件能力(datasheet)',
+  'sensor_calib/CISDcgSet':             'DCG 支持=硬件能力(datasheet)',
+  'sensor_calib/CISExpUpdate':          '曝光生效延迟帧数(datasheet; 错→曝光闪烁)',
+  'sensor_calib/CISHdrMultSet':         'HDR 多帧增益寄存器层(datasheet)',
+  'sensor_calib/iso_list':              'ISO 档位表(标定配套)',
+  'ae_calib/CommCtrl/HistStatsMode':    '直方统计通道(管线配套)',
+  'ae_calib/CommCtrl/RawStatsMode':     'RAW 统计通道(管线配套)',
+  'ae_calib/CommCtrl/YRangeMode':       'Y 值域 full/limited(与 sensor 位宽配套)',
+  'ae_calib/CommCtrl/AecWinScale':      'AE 统计窗(默认全窗)',
+  'ae_calib/CommCtrl/AecEnvLvCalib':    'EnvLv 标定系数(标定产物)',
+  'ae_calib/SyncTest':                  '同步测试路径(非产品功能)',
+  'ae_calib/IrisCtrl':                  '光圈控制(模组无光圈硬件)',
+  'wb_v21/autoPara/rgb2TcsPara':        'RGB→TCS 色空间矩阵(固定数学)',
+  'wb_v21/autoPara/rgb2RotationYuvMat': 'RGB→YUV 旋转矩阵(固定数学)',
+  'wb_v21/autoPara/mainWindow':         'AWB 统计窗(默认全窗)',
+  'wb_v21/autoPara/downScaleMode':      '统计降采样模式(管线配套)',
+  'wb_v21/autoPara/blkMeasureMode':     '块统计模式(管线配套)',
+  'ccm_calib/TuningPara/matrixAll':     '3x3 色彩矩阵=标定产物(官方: 别手搓, 偏色先查 AWB/BLC)',
+  'agamma_calib_v11/GammaTuningPara/Gamma_out_segnum': '曲线插值类型(结构选择)',
+};
 const ROOT_MARKERS = [
   ['sensor_calib', s => s.some(f => f.name === 'Gain2Reg' && s.some(g => g.name === 'CISGainSet'))],
   ['ae_calib', s => s.some(f => f.name === 'CommCtrl') && s.some(f => f.name === 'LinearAeCtrl')],
@@ -120,6 +150,7 @@ fs.writeFileSync(dest, JSON.stringify({
   _meta: { generated: new Date().toISOString().slice(0, 10),
            source: 'rkaiq include/iq_parser_v2 headers',   // 不落本机路径(脱敏)
            hot_prefixes: HOT_PREFIXES,
+           fixed: FIXED,
            enums: Object.keys(enumMembers).length, structs: Object.keys(structs).length },
   ...out,
 }));
