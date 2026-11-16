@@ -33,6 +33,7 @@ const sharp = require('sharp');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);  // 初始/兜底尺寸, 实际档位以 sensor 回读为准
+const CAM = parseInt(arg('--cam', '0'));   // 多 cam 选图序号(probeMedia 按图收集, 单 cam 板=0 即唯一图)
 const QUALITY = parseInt(arg('--quality', '70'));
 
 // 运行模式(启动定死, /api/status 下发前端): native = 设备上原生运行, conn 装 NativeConn(spawn/fs/net)
@@ -81,7 +82,7 @@ const session = { conn: null, src: null, hub: new Hub(),
                   ispSize: null,                  // ISP 输出分辨率(null=档位全幅); ISP 缩放出流, 不动 sensor
                   decW: 0, decH: 0,               // 解码输出尺寸(raw=半分辨率, isp=全分辨率; snapshot 标注)
                   modes: [], sensorEntity: null,
-                  modeSize: null, media: null, devs: null, vcmNode: null,
+                  modeSize: null, media: null, devs: null, vcmNode: null, cid: 0,
                   iqJson: null, iqLoaded: null, iqRoots: null,   // IQ 编辑留驻(/api/iq 探测时建, save 消费)
                   iqHot: new Map(),               // 引擎热值覆盖层(apply 记账, pull 叠加显示+收敛清理)
                   iqBusy: false, iqPktSeq: 0 };  // 防重入 + socket 包序号(热应用)
@@ -162,7 +163,7 @@ function sessionDisconnect() {
   if (session.conn) { try { session.conn.end(); } catch {} session.conn = null; }
   session.host = null; session.fmt = null;
   session.modes = []; session.sensorEntity = null;
-  session.modeSize = null; session.media = null; session.devs = null; session.vcmNode = null;
+  session.modeSize = null; session.media = null; session.devs = null; session.vcmNode = null; session.cid = 0;
   session.iqJson = null; session.iqLoaded = null; session.iqRoots = null; session.iqHot.clear();
   session.hub = new Hub();
   session.state = { time: '--:--:--', cpu: '--', ram: '--', net: '--' };
@@ -172,8 +173,8 @@ function sessionDisconnect() {
 async function setupStreamFmt(conn) {
   const devs = session.devs || (session.devs = await enumVideoDevs(conn));   // 节点分组随会话缓存(驱动重载=重连)
   const isp = session.source === 'isp';
-  const f = isp ? await probeIspFmt(conn, devs)
-                : await probeFormats(conn, devs);
+  const f = isp ? await probeIspFmt(conn, devs, session.media && session.media.isp)
+                : await probeFormats(conn, devs, session.media && session.media.cif && session.media.cif.videoNode);
   if (!f) throw Error(isp ? 'no rkisp mainpath NV12 output found on board'
                           : 'no rkcif bayer RAW format found on board');
   const msz = (session.modeSize || '').match(/(\d+)x(\d+)/);
@@ -277,9 +278,11 @@ async function sessionConnect(opts) {
                             : await connectDirect(opts);
     session.conn = conn;
     session.host = opts.native ? 'native' : (opts.alias || opts.host);
-    session.media = await probeMedia(conn);
+    session.devs = await enumVideoDevs(conn);      // 先于 probeMedia: cif→isp 配对要借组名反查平台名
+    session.media = await probeMedia(conn, CAM, session.devs);
     session.subdev = (session.media.cif && session.media.cif.sensorNode) || '/dev/v4l-subdev2';
     session.vcmNode = (session.media.vcm && session.media.vcm.node) || null;
+    session.cid = (session.media.isp && session.media.isp.cid) || 0;   // IQ 对齐维度(journal 行/domain socket)
     vcmHold(true);
     session.sensorEntity = (session.media.cif && session.media.cif.sensor)
         || await sensorEntityOf(conn, session.media);
@@ -361,6 +364,7 @@ async function route(req, res) {
                        ispsize: session.ispSize || session.modeSize,   // ISP 输出分辨率(梯子当前值)
                        ispopts: ispSizeOptions(),       // ISP 输出分辨率梯子(1/8..1)
                        source: session.source,          // 预览源(前端 radio 回显/对齐)
+                       cam: CAM,                        // 本实例锁定的 sensor 图序号(多 cam 双实例区分)
                        fmtline: fmtLine() });
   }
 
@@ -413,7 +417,7 @@ async function route(req, res) {
   if (u.pathname === '/api/iq-schema') return json(res, IQ_SCHEMA || {});
   if (u.pathname === '/api/iq') {
     if (!session.conn) return json(res, { error: 'not connected' }, 503);
-    const r = await probeIq(session.conn);           // 读板三跳只读探测, 探测失败走入口兜底
+    const r = await probeIq(session.conn, session.cid);   // 读板三跳只读探测(按 cid 选本 cam 加载行), 探测失败走入口兜底
     session.iqJson = r.full || null;                 // 编辑留驻(full 与 raw 同引用: 覆盖层改一处两边可见)
     session.iqLoaded = session.iqJson ? r.loaded : null;
     session.iqRoots = session.iqJson ? r.roots : null;
@@ -445,8 +449,9 @@ async function route(req, res) {
         "pgrep -f '[r]kaiq_tool_server' 2>/dev/null | head -1", 8000)).trim();   // [r] 防自匹配: sh -c 自身命令行含裸 pattern 会假阳性(板上实锤)
 
       if (ts) throw Error('tool_server is running and holds the single-client unix socket — stop it first');
+      // 本 cam 的 domain socket(源码实锤 domainN↔cid N); 无 domainN 时回落首个(历史单 cam 板)
       const sock = (await execOnce(session.conn,
-        'ls -1 /tmp/UNIX.domain* 2>/dev/null | head -1', 8000)).trim();
+        `ls /tmp/UNIX.domain${session.cid} 2>/dev/null || ls -1 /tmp/UNIX.domain* 2>/dev/null | head -1`, 8000)).trim();
       if (!sock) throw Error('no /tmp/UNIX.domain* (3A server not running?)');
       const { patches } = await readJson(req);
       const items = [], skipped = [];
@@ -519,7 +524,7 @@ async function route(req, res) {
           await rekeyStream(600, async () => { await restart3A(); await sleep(1500); });
         else { await restart3A(); await sleep(500); }           // raw 源(rkcif 直采)与 3A 无关, 直接重启
         restarted = true;
-        verify = await verify3ARestart(session.conn, session.iqLoaded);   // 硬校验: 新进程必须晚于写盘(写盘后重启未生效的前科)
+        verify = await verify3ARestart(session.conn, session.iqLoaded, session.cid);   // 硬校验: 新进程必须晚于写盘(写盘后重启未生效的前科)
         slog(verify.ok
           ? `[iq] 3A restart verified — pid started ${verify.after}s after write`
             + (verify.journalHit === null ? '' : verify.journalHit
@@ -608,7 +613,7 @@ async function recoverStream(tag) {
 // 3A 重启硬校验(不依赖板上日志 — journal 常 volatile, 历史随时被冲掉):
 // /proc 推算新进程起点(now-uptime+starttime/CLK_TCK)必须晚于 IQ 文件 mtime —— 旧进程未换/重启没生效
 // 在此现形; journal 有 "iq:" 行则顺手核对 3A 实际加载的文件名(无 journal 不判败, 时序才是硬门槛)。
-async function verify3ARestart(conn, iqFile) {
+async function verify3ARestart(conn, iqFile, cid = 0) {
   let last = 'no response';
   for (let i = 0; i < 2; i++) {                       // pgrep 可能抢在新进程落地前: 隔 1s 重试一次
     let out = '';
@@ -617,7 +622,8 @@ async function verify3ARestart(conn, iqFile) {
         `F=$(stat -c %Y ${iqFile} 2>/dev/null); P=$(pgrep -n rkaiq_3A_server)`
         + ` && echo $F $(date +%s) $(awk '{print int($1)}' /proc/uptime)`
         + ` $(awk '{print $22}' /proc/$P/stat) $(getconf CLK_TCK 2>/dev/null || echo 100)`
-        + `; journalctl -u rkaiq_3A --no-pager --since '-60 sec' 2>/dev/null | grep -o 'iq:[^ ]*'`,
+        + `; journalctl -u rkaiq_3A --no-pager --since '-60 sec' 2>/dev/null`
+        + ` | grep -F 'cid[${cid}]' | grep -o 'iq:[^ ]*'`,
         10000);
     } catch (e) { last = e.message; }
     const lines = out.trim().split('\n').filter(Boolean);
@@ -785,7 +791,7 @@ srv.listen(port, '0.0.0.0', async () => {
   const how = process.argv.includes('--native') ? '--native forced'
             : process.argv.includes('--ssh') ? '--ssh forced (on-device but ssh panel)'
             : NATIVE ? 'on-device detected (rockchip device-tree)' : 'ssh (host)';
-  slog(`[boot] mode: ${NATIVE ? 'native (running on device)' : 'ssh'} — ${how}`);
+  slog(`[boot] mode: ${NATIVE ? 'native (running on device)' : 'ssh'} — ${how}${CAM ? `, camera index ${CAM}` : ''}`);
   console.log(`\n  ==> JS console (raw/ISP preview + sensor direct control): http://localhost:${port}`
             + `${NATIVE ? ' — native mode (on device), auto-connecting' : ' — pick a board in the left panel'}\n`);
   if (NATIVE)                                    // 设备原生运行: 启动即连(免 Connect); 失败页内 ↻ 重连

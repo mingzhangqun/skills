@@ -24,8 +24,10 @@ async function enumVideoDevs(conn) {
   return sec.filter(s => s.nodes.length);
 }
 
-// 遍历 /dev/media* 拓扑, 定位 sensor 图(含 m??_[fb]_* + rkcif), 顺带取 VCM 节点
-async function probeMedia(conn) {
+// 遍历 /dev/media* 拓扑: 收集全部 sensor 图(m??_[fb]_* + rkcif), 按 cam 序号选一颗;
+//   顺带: VCM 节点 + cif→isp 配对(isp 图内含 cif 控制器 entity 名) → isp 媒体设备/mainpath/cid(IQ 对齐用)
+//   devs=enumVideoDevs 结果(图内 entity 不含控制器名, 借组名"rkcif (platform:xxx)"反查平台名)
+async function probeMedia(conn, cam = 0, devs = []) {
   const out = await execOnce(conn,
     'for m in /dev/media*; do echo "== $m"; media-ctl -d $m -p 2>/dev/null '
     + '| grep -E "^- entity|device node name"; done', 20000);
@@ -39,17 +41,36 @@ async function probeMedia(conn) {
     const n = ln.match(/^device node name (\/dev\/(?:video|v4l-subdev)\d+)$/);
     if (n && cur.last) cur.nodes[cur.last] = n[1];
   }
-  const res = { cif: null, vcm: null };
-  for (const g of Object.values(graphs)) {
+  const byMedia = Object.keys(graphs).sort((a, b) => +a.match(/\d+/)[0] - +b.match(/\d+/)[0]);
+  const cifGraphs = byMedia.map(m => {
+    const g = graphs[m];
     const sensor = g.entities.find(x => /^m\d{2}_[fb]_/.test(x) && g.pads[x] >= 1);
-    if (sensor && g.entities.some(x => /^rkcif/.test(x)) && !res.cif) {
-      res.cif = { media: Object.keys(graphs).find(k => graphs[k] === g), sensor,
-                  sensorNode: g.nodes[sensor] || null };
-      // VCM 实体: [fb] 前缀均可(rk3576 devkit 实测有 m00_b_dw9800w); 0 pad 无链路, 靠 node+异于 sensor 识别
-      const vcmEnt = g.entities.find(x => /^m\d{2}_[fb]_/.test(x) && x !== sensor && g.nodes[x]);
-      if (vcmEnt) res.vcm = { entity: vcmEnt, node: g.nodes[vcmEnt] };
-    }
-  }
+    if (!(sensor && g.entities.some(x => /^rkcif/.test(x)))) return null;
+    return { media: m, sensor, sensorNode: g.nodes[sensor] || null, g };
+  }).filter(Boolean);
+  if (cam >= cifGraphs.length)
+    throw Error(`camera index ${cam} out of range (board has ${cifGraphs.length} sensor graph(s))`);
+  const sel = cifGraphs[cam];
+  const res = { cif: { media: sel.media, sensor: sel.sensor, sensorNode: sel.sensorNode,
+                       videoNode: sel.g.nodes['stream_cif_mipi_id0']
+                                  || Object.values(sel.g.nodes).find(n => /\/video\d+$/.test(n)) || null },
+                vcm: null, cams: cifGraphs.length, isp: null };
+  // VCM 实体: [fb] 前缀均可(rk3576 devkit 实测有 m00_b_dw9800w); 0 pad 无链路, 靠 node+异于 sensor 识别
+  const vcmEnt = sel.g.entities.find(x => /^m\d{2}_[fb]_/.test(x) && x !== sel.sensor && sel.g.nodes[x]);
+  if (vcmEnt) res.vcm = { entity: vcmEnt, node: sel.g.nodes[vcmEnt] };
+  // isp 配对: 平台名(本图 video 节点所在 devs 组反查) == 某 rkisp 图内的 rkcif entity 名
+  const ispGraphs = byMedia.map(m => [m, graphs[m]])
+    .filter(([, g]) => g.entities.some(x => /^rkisp/.test(x)));
+  const plat = (devs.find(d => /^rkcif /.test(d.name)
+                && res.cif.videoNode && d.nodes.includes(res.cif.videoNode)) || {}).name || '';
+  const pm = plat.match(/^rkcif \(platform:([^)]+)\)/);
+  res.cif.plat = pm ? pm[1] : null;                  // 本图 rkcif 控制器 platform 名(compact_test 归属)
+  const pair = pm && ispGraphs.find(([, g]) => g.entities.includes(pm[1]));
+  if (pair) res.isp = { media: pair[0], mainpath: pair[1].nodes['rkisp_mainpath'] || null,
+                        cid: ispGraphs.findIndex(x => x[0] === pair[0]) };
+  else if (ispGraphs.length)                        // 配对不上兜底: 首 rkisp 图(历史单图行为, cid=0)
+    res.isp = { media: ispGraphs[0][0], mainpath: ispGraphs[0][1].nodes['rkisp_mainpath'] || null,
+                cid: 0, fallback: true };
   return res;
 }
 
@@ -67,10 +88,12 @@ async function sensorEntityOf(conn, media) {
 // ============================================================================
 
 // 预览通路: rkcif 首节点 + 首个可用 bayer(12>10>8bit; 单通路, 无则 null; 尺寸由档位回读定, 与 probeIspFmt 对称)
-async function probeFormats(conn, devs) {
+//   videoNode=本 cam 图的 video 节点(多 cam 选图; 缺省历史行为=首 rkcif 组首节点)
+async function probeFormats(conn, devs, videoNode) {
   const s = devs.find(x => /rkcif/.test(x.name) && x.nodes.length);
-  if (!s) return null;
-  const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
+  const dev = videoNode || (s && s.nodes[0]);
+  if (!dev) return null;
+  const fmts = await execOnce(conn, `v4l2-ctl -d ${dev} --list-formats`);
   // 10/12bit 走非紧凑(id 带 U 后缀, 2B/采样); 8bit 无紧凑概念(1B, 无 U)
   let fourcc = null;
   for (const re of [/'((?:RG|BA|GB|BG)12)'/, /'((?:RG|BA|GB|BG)10)'/, /'((?:RGGB|GRBG|GBRG|BA81))'/]) {
@@ -78,15 +101,17 @@ async function probeFormats(conn, devs) {
     if (m) { fourcc = m[1]; break; }
   }
   if (!fourcc) return null;
-  return { id: /(?:10|12)$/.test(fourcc) ? `${fourcc}U` : fourcc, dev: s.nodes[0], w: 0, h: 0 };
+  return { id: /(?:10|12)$/.test(fourcc) ? `${fourcc}U` : fourcc, dev, w: 0, h: 0 };
 }
 
 // ISP 通路: rkisp mainpath 首节点 + NV12(尺寸由档位回读定, 此处只发现节点/格式)
-async function probeIspFmt(conn, devs) {
-  const s = devs.find(x => /rkisp_mainpath/.test(x.name) && x.nodes.length);
-  if (!s) return null;
-  const fmts = await execOnce(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
-  return /'NV12'/.test(fmts) ? { id: 'NV12', dev: s.nodes[0], w: 0, h: 0 } : null;
+//   isp=probeMedia 配对结果(多 cam 各配各的 mainpath; 缺省历史行为=首 rkisp_mainpath 组)
+async function probeIspFmt(conn, devs, isp) {
+  const dev = (isp && isp.mainpath)
+           || ((devs.find(x => /rkisp_mainpath/.test(x.name) && x.nodes.length) || {}).nodes || [])[0];
+  if (!dev) return null;
+  const fmts = await execOnce(conn, `v4l2-ctl -d ${dev} --list-formats`);
+  return /'NV12'/.test(fmts) ? { id: 'NV12', dev, w: 0, h: 0 } : null;
 }
 
 // sensor 模式表: framesizes 枚举去重, 只取离散档(S_CLIENT_CAP 失败但数据可用; fps 不探)

@@ -11,19 +11,22 @@ const sftpWrite = (conn, path, data) => new Promise((res, rej) =>
                                             err ? rej(err) : res(); })));
 
 // 3A 加载记录回溯链: systemd journalctl → dmesg → buildroot logread → /var/log/messages
-//   命中行形如: ... rkaiq_3A_server[921]: XCORE:K:cid[0] rk_aiq_uapi_sysctl_init success. iq:/etc/iqfiles//xxx.json
+//   命中行形如: ... rkaiq_3A_server[921]: XCORE:K:cid[0] rk_aiq_uapi2_sysctl_init success. iq:/etc/iqfiles//xxx.json
+//   uapi2\? 兼容 v1(uapi)/v2(uapi2) 命名; 取尾 8 行=多 cam 各 cid 一行, JS 侧按 cid 选(无 cid 标记的旧行回落末行)
 const IQ_LOG_CMD =
   '{ journalctl -b 0 --no-pager 2>/dev/null; dmesg 2>/dev/null; logread 2>/dev/null;' +
   '  tail -n 500 /var/log/messages 2>/dev/null; }' +
-  ' | grep rk_aiq_uapi_sysctl_init | tail -1';
+  " | grep 'rk_aiq_uapi2\\?_sysctl_init' | tail -8";
 
 // 探测入口: 日志回溯 + 目录清单 + 加载文件解析(读板三跳, 全只读; xml/bin 只报文件名)
-async function probeIq(conn) {
+async function probeIq(conn, cid = 0) {
   const out = { files: [], loaded: null, note: null };
-  const [ls, line] = await Promise.all([
+  const [ls, log] = await Promise.all([
     execOnce(conn, 'ls -1 /etc/iqfiles/ 2>/dev/null', 10000),
     execOnce(conn, IQ_LOG_CMD, 20000),
   ]);
+  const lines = log.split('\n').map(s => s.trim()).filter(Boolean);
+  const line = lines.filter(l => l.includes(`cid[${cid}]`)).pop() || lines[lines.length - 1] || '';
   out.files = ls.split('\n').map(x => x.trim())
     .filter(x => x && !/\.bak/.test(x));               // 备份残留不计
   const m = line.match(/iq:\s*(\S+)/);
