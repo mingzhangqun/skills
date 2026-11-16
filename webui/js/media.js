@@ -45,7 +45,8 @@ async function probeMedia(conn) {
     if (sensor && g.entities.some(x => /^rkcif/.test(x)) && !res.cif) {
       res.cif = { media: Object.keys(graphs).find(k => graphs[k] === g), sensor,
                   sensorNode: g.nodes[sensor] || null };
-      const vcmEnt = g.entities.find(x => /^m\d{2}_f_/.test(x) && x !== sensor && g.nodes[x]);
+      // VCM 实体: [fb] 前缀均可(rk3576 devkit 实测有 m00_b_dw9800w); 0 pad 无链路, 靠 node+异于 sensor 识别
+      const vcmEnt = g.entities.find(x => /^m\d{2}_[fb]_/.test(x) && x !== sensor && g.nodes[x]);
       if (vcmEnt) res.vcm = { entity: vcmEnt, node: g.nodes[vcmEnt] };
     }
   }
