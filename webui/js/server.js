@@ -184,7 +184,7 @@ async function setupStreamFmt(conn) {
     const isz = (session.ispSize || '').match(/(\d+)x(\d+)/);
     if (isz) { f.w = +isz[1]; f.h = +isz[2]; }
   }
-  if (!isp) await ensureUnpacked(conn);             // compact_test 只作用于 rkcif raw 通路
+  if (!isp) await ensureUnpacked(conn, session.media.cif.plat);  // compact_test 只作用于本图 rkcif raw 通路
   const pr = await probeBpl(conn, f.dev, f.w, f.h, f.id.replace(/U$/, ''), !isp);  // NV12 免 selection
   if (pr.w !== f.w) {
     if (!isp)

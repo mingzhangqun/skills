@@ -131,11 +131,14 @@ async function probeModes(conn, media) {
   return [...seen.values()].sort((a, b) => a.w * a.h - b.w * b.h);
 }
 
-// 非紧凑布局: rkcif sysfs compact_test 写 0(幂等, 重启后需重设)
-async function ensureUnpacked(conn) {
-  await execOnce(conn,
-    'P=$(ls /sys/devices/platform/*/compact_test 2>/dev/null | head -1); '
-    + '[ -n "$P" ] && echo 0 0 0 0 > $P || true');
+// 非紧凑布局: 本 cam 图所在 rkcif 控制器 compact_test 写 0(幂等, 重启后需重设)
+//   只写自己的控制器——流活跃中改写其他控制器会打断其流(rk3576 双实例并发实测);
+//   plat 缺省兜底=首控制器(历史单 cam 行为)
+async function ensureUnpacked(conn, plat) {
+  await execOnce(conn, plat
+    ? `echo 0 0 0 0 > /sys/devices/platform/${plat}/compact_test; true`
+    : 'P=$(ls /sys/devices/platform/*/compact_test 2>/dev/null | head -1); '
+      + '[ -n "$P" ] && echo 0 0 0 0 > $P || true');
 }
 
 // 协商后读回 {宽,高,BpL,SizeImage}; 宽不符重试一次; sel=false 免 selection(NV12 最小干预)
