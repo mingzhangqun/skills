@@ -10,18 +10,18 @@ const { rawBytesPerSample } = require('./decode');
 // ① 发现: 设备/拓扑/实体
 // ============================================================================
 
-// v4l2-ctl --list-devices → video 节点分组清单
+// sysfs 枚举 video 节点 → 平铺清单 {node, entity, plat}
+//   不用 v4l2-ctl --list-devices: 它走 media 图开全部 subdev → 触发 sensor s_power 上电,
+//   imx219 冷启撞 regulator 使能延迟实测 +10.4s 且每次都付(rk3576 devkit 板测, 连接必超时);
+//   sysfs 直读零功耗扰动。entity=sysfs name(实体名), plat=device 链接的平台名(rkcif-mipi-lvds)
 async function enumVideoDevs(conn) {
-  const out = await execOnce(conn, 'v4l2-ctl --list-devices');
-  const sec = []; let cur = null;
-  for (const ln of out.split('\n').map(s => s.trim())) {
-    if (!ln) continue;
-    const n = ln.match(/^(\/dev\/video\d+):?$/);
-    if (n) { if (cur) cur.nodes.push(n[1]); continue; }
-    cur = { name: ln.replace(/:$/, ''), nodes: [] };
-    sec.push(cur);
-  }
-  return sec.filter(s => s.nodes.length);
+  const out = await execOnce(conn,
+    'for d in /sys/class/video4linux/video*; do '
+    + 'echo "$(basename $d)|$(cat $d/name)|$(basename $(readlink -f $d/device))"; done');
+  return out.split('\n').map(ln => {
+    const m = ln.trim().match(/^(video\d+)\|(.+)\|(\S+)$/);
+    return m ? { node: `/dev/${m[1]}`, entity: m[2], plat: m[3] } : null;
+  }).filter(Boolean);
 }
 
 // 遍历 /dev/media* 拓扑: 收集全部 sensor 图(m??_[fb]_* + rkcif), 按 cam 序号选一颗;
@@ -58,14 +58,12 @@ async function probeMedia(conn, cam = 0, devs = []) {
   // VCM 实体: [fb] 前缀均可(rk3576 devkit 实测有 m00_b_dw9800w); 0 pad 无链路, 靠 node+异于 sensor 识别
   const vcmEnt = sel.g.entities.find(x => /^m\d{2}_[fb]_/.test(x) && x !== sel.sensor && sel.g.nodes[x]);
   if (vcmEnt) res.vcm = { entity: vcmEnt, node: sel.g.nodes[vcmEnt] };
-  // isp 配对: 平台名(本图 video 节点所在 devs 组反查) == 某 rkisp 图内的 rkcif entity 名
+  // isp 配对: 平台名(cif video 节点的 device 链接) == 某 rkisp 图内的 rkcif entity 名
   const ispGraphs = byMedia.map(m => [m, graphs[m]])
     .filter(([, g]) => g.entities.some(x => /^rkisp/.test(x)));
-  const plat = (devs.find(d => /^rkcif /.test(d.name)
-                && res.cif.videoNode && d.nodes.includes(res.cif.videoNode)) || {}).name || '';
-  const pm = plat.match(/^rkcif \(platform:([^)]+)\)/);
-  res.cif.plat = pm ? pm[1] : null;                  // 本图 rkcif 控制器 platform 名(compact_test 归属)
-  const pair = pm && ispGraphs.find(([, g]) => g.entities.includes(pm[1]));
+  const plat = (devs.find(d => d.node === res.cif.videoNode) || {}).plat || '';
+  res.cif.plat = plat || null;                        // 本图 rkcif 控制器 platform 名(compact_test 归属)
+  const pair = plat && ispGraphs.find(([, g]) => g.entities.includes(plat));
   if (pair) res.isp = { media: pair[0], mainpath: pair[1].nodes['rkisp_mainpath'] || null,
                         cid: ispGraphs.findIndex(x => x[0] === pair[0]) };
   else if (ispGraphs.length)                        // 配对不上兜底: 首 rkisp 图(历史单图行为, cid=0)
@@ -90,8 +88,7 @@ async function sensorEntityOf(conn, media) {
 // 预览通路: rkcif 首节点 + 首个可用 bayer(12>10>8bit; 单通路, 无则 null; 尺寸由档位回读定, 与 probeIspFmt 对称)
 //   videoNode=本 cam 图的 video 节点(多 cam 选图; 缺省历史行为=首 rkcif 组首节点)
 async function probeFormats(conn, devs, videoNode) {
-  const s = devs.find(x => /rkcif/.test(x.name) && x.nodes.length);
-  const dev = videoNode || (s && s.nodes[0]);
+  const dev = videoNode || (devs.find(d => /^rkcif/.test(d.plat)) || {}).node;
   if (!dev) return null;
   const fmts = await execOnce(conn, `v4l2-ctl -d ${dev} --list-formats`);
   // 10/12bit 走非紧凑(id 带 U 后缀, 2B/采样); 8bit 无紧凑概念(1B, 无 U)
@@ -108,7 +105,7 @@ async function probeFormats(conn, devs, videoNode) {
 //   isp=probeMedia 配对结果(多 cam 各配各的 mainpath; 缺省历史行为=首 rkisp_mainpath 组)
 async function probeIspFmt(conn, devs, isp) {
   const dev = (isp && isp.mainpath)
-           || ((devs.find(x => /rkisp_mainpath/.test(x.name) && x.nodes.length) || {}).nodes || [])[0];
+           || (devs.find(d => d.entity === 'rkisp_mainpath') || {}).node;
   if (!dev) return null;
   const fmts = await execOnce(conn, `v4l2-ctl -d ${dev} --list-formats`);
   return /'NV12'/.test(fmts) ? { id: 'NV12', dev, w: 0, h: 0 } : null;
