@@ -35,6 +35,10 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);  // 初始/兜底尺寸, 实际档位以 sensor 回读为准
 const CAM = parseInt(arg('--cam', '0'));   // 多 cam 选图序号(probeMedia 按图收集, 单 cam 板=0 即唯一图)
 const QUALITY = parseInt(arg('--quality', '70'));
+// rkaiq 引擎拆管静默期: mainpath 停流后引擎 2-4s 才走完 sysctl_stop(rk3576 devkit journal 实测),
+// 期间 media-ctl 改 sensor 档会撞上半拆/半起管线 → sensor 时序损坏, ISP 输出永久紫噪雪花,
+// webui 重连/rkaiq 重启/慢速重换档/unbind-rebind 全都救不回(仅板重启)。留 4.5s 裕量
+const ISP_ENGINE_SETTLE_MS = 4500;
 
 // 运行模式(启动定死, /api/status 下发前端): native = 设备上原生运行, conn 装 NativeConn(spawn/fs/net)
 const detectOnDevice = () => {                    // device-tree compatible 含 rockchip = 板上(host 无此文件)
@@ -83,6 +87,7 @@ const session = { conn: null, src: null, hub: new Hub(),
                   decW: 0, decH: 0,               // 解码输出尺寸(raw=半分辨率, isp=全分辨率; snapshot 标注)
                   modes: [], sensorEntity: null,
                   modeSize: null, media: null, devs: null, vcmNode: null, cid: 0,
+                  ispStoppedAt: 0,                      // ISP 停流时刻(引擎静默计时锚, 跨断连保留)
                   iqJson: null, iqLoaded: null, iqRoots: null,   // IQ 编辑留驻(/api/iq 探测时建, save 消费)
                   iqHot: new Map(),               // 引擎热值覆盖层(apply 记账, pull 叠加显示+收敛清理)
                   iqBusy: false, iqPktSeq: 0 };  // 防重入 + socket 包序号(热应用)
@@ -159,7 +164,10 @@ function vcmHold(on) {
 // 断开: 停 VCM 持握 → 停流 → 断 ssh → 清状态
 function sessionDisconnect() {
   vcmHold(false);
-  if (session.src) { session.src.stop(); session.src = null; }
+  if (session.src) {
+    if (session.fmt && session.fmt.id === 'NV12') session.ispStoppedAt = Date.now();  // ISP 停流锚: 引擎拆管计时起点(见 sensorSetMode; 跨断连保留)
+    session.src.stop(); session.src = null;
+  }
   if (session.conn) { try { session.conn.end(); } catch {} session.conn = null; }
   session.host = null; session.fmt = null;
   session.modes = []; session.sensorEntity = null;
@@ -230,6 +238,8 @@ const ispSizeOptions = () => {
 
 // sensor pad 换档(流须已停): 保 mbus 只换尺寸, Invalid/failed 隔 3s 重试 1 次
 async function sensorSetMode(conn, size) {
+  const settle = ISP_ENGINE_SETTLE_MS - (Date.now() - session.ispStoppedAt);   // 引擎拆管静默期(见常量注): 停 ISP 流后短窗内改档=紫噪死局
+  if (settle > 0) { slog(`[sensor] engine quiesce ${Math.ceil(settle / 1000)}s (rkaiq teardown in flight)`, 'warn'); await sleep(settle); }
   const cifDev = cifMedia(session.media);
   const entity = session.sensorEntity;
   const code = await execOnce(conn,
@@ -597,7 +607,10 @@ async function route(req, res) {
 // 原地换流公共骨架: 停流 → 帧清零 → 余裕等待 → mid(换流前置) → 重协商 → 起流
 // (mode/source/ispsize 三路共用; 会话/ssh/VCM/3A 全不动)
 async function rekeyStream(waitMs, mid) {
-  if (session.src) { session.src.stop(); session.src = null; }
+  if (session.src) {
+    if (session.fmt && session.fmt.id === 'NV12') session.ispStoppedAt = Date.now();  // ISP 停流锚: 引擎拆管计时起点(见 sensorSetMode)
+    session.src.stop(); session.src = null;
+  }
   session.hub = new Hub();                   // 帧清零: 旧流 JPEG 不再外流/混入 snapshot
   await sleep(waitMs);
   if (mid) await mid();
@@ -687,7 +700,7 @@ async function apiSource(req, res) {
   session.source = s;
   try {
     await rekeyStream(600, s === 'isp' ? async () => {    // 旧板上 v4l2-ctl 退出留余裕(异节点本无冲突, 稳妥)
-      await ensureIspBase(session.conn);          // sensor 复位基准档(引擎只认 boot 档出流)
+      await ensureIspBase(session.conn);          // sensor 复位基准档(引擎只认 boot 档出流; 内含引擎静默等待)
       const opts = ispSizeOptions();              // 持久/遗留值不在梯子 → 回落最小
       if (!opts.includes(session.ispSize)) session.ispSize = opts[0] || null;
     } : async () => {                             // 回 raw: 进 ISP 时 sensor 被顶到基准档(全幅), 落回最小档
