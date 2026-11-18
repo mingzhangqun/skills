@@ -37,7 +37,7 @@ node rkcam-console.js         # 浏览器 http://localhost:8092（面板选板�
 ```
 
 - **双源**，全程不碰 rkaiq（"3A 零操作"语义）：**Sensor 源** = rkcif bayer RAW（RG/BG/GB/GR × 8/10/12bit，
-  非紧凑）half-res 直解（第一幕 sensor 层验证用）/ **ISP 源** = mainpath NV12 全分辨率直解（第二三幕画质判定用），
+  驱动默认紧凑位流 LSB-first 直解，零板端写入）half-res 直解（第一幕 sensor 层验证用）/ **ISP 源** = mainpath NV12 全分辨率直解（第二三幕画质判定用），
   radio 原地换源。
 - 面板：**sensor 直控**（曝光/增益/翻转/测试图案…subdev 控件全枚举，白名单+读回校验——
   **唯一安全可用的实时调参通道**，不碰 uapi AE）/ 分辨率切换（raw=sensor 档位原地换档 /

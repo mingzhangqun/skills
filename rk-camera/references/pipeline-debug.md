@@ -63,9 +63,12 @@ RAW 图 OK（阶段 7 过），ISP 不出图
    （真要"全画面小分辨率"：host 端缩；sensor 原生带宽参考——4608x2592@10bit ≈ 15.3MB/帧，
    ssh 拉流 ~32MB/s → 约 2fps 预览）
 2. **stride 两种模式规则不同（2026-10-13 实测矩阵）**：**紧凑(RG10 packed) = 256 字节对齐**
-   （960 宽 1200→1280；2304 宽 2880→3072；4608 宽 5760→5888）；**非紧凑(RG10U/RG12U) = 精确 w×2 无对齐(8bit = w×1)**
+   （960 宽 1200→1280；2304 宽 2880→3072；4608 宽 5760→5888）；**非紧凑(2B/采样, 历史记法 RG10U) = 精确 w×2 无对齐(8bit = w×1)**
    （456→912、960→1920、1280→2560、1920→3840 实测）。`v4l2-ctl --get-fmt-video` 的 Bytes per Line
-   是权威，别算错。**BpL 同时是布局判别器**：紧凑与 w×2 两值恒不相等，一条 get-fmt 即知当前
+   是权威，别算错。**紧凑位序（2026-11-18 rk3576 板帧定论）= LSB-first 连续位流**：样本 k 的 bit0
+   在行内 bit `k*bpp`、高位向高地址排，每行独立、行尾 pad 至 BpL——不是 MIPI CSI 的 MSB packed，
+   也不是按 word 的矩阵（ISP39 指南 §14.3.1 位图是 ISP 读侧 word 视图，小端读出即 LSB-first）。
+   **BpL 同时是布局判别器**：紧凑与 w×2 两值恒不相等，一条 get-fmt 即知当前
    compact/unpacked（比信 sysfs 状态可靠——**compact_test 重启后回 compact 默认**，若解码侧
    不知情就是错位花屏；webui 连接期已用 BpL 核验拦截，media.js probeBpl）。
    姊妹坑：**set-fmt 超过 sensor 当前档会被静默钳位**（请求 3840x2160 实给 1920x1080，流照跑
@@ -82,9 +85,12 @@ RAW 图 OK（阶段 7 过），ISP 不出图
    可现场切换（每数字对应一个通道）：
    `echo 0 0 0 0 > /sys/devices/platform/rkcif-mipi-lvds2/compact_test`（切非紧凑）
    `echo 0 0 0 0 > /sys/devices/platform/rkcif-mipi-lvds2/is_high_align`（0=低对齐 1=高对齐）。
+   ⚠⚠ **rkaiq 栈红线（2026-11-17 rk3576 板测定论）**：rkaiq 运行期写 compact_test 会连坐引擎
+   虚拟馈送流 → vb2 队列楔死 → **ISP 永久紫噪/零帧，仅板重启可救**（重连/重启 rkaiq/写回/unbind
+   全无效；ExecStartPre 预写则 mainpath 零帧——无安全窗口）。**默认紧凑就是唯一可用的布局**，
+   host 端按 LSB-first 解（webui 已如此），永远不要写这两个 sysfs。
    **注意节点名**：RK3588 是 `rkcif-mipi-lvds2`（连字符，实测 devkit3588）；官方文档写的
    `rkcif_mipi_lvds`（下划线）是 rv1126/rk356x 旧平台命名， rk3588 上不存在。
-   紧凑↔非紧凑切换后 stride 完全不同，host 端解码参数要跟着改（与坑 2 呼应）。
    注意 **ISP mainpath 输入 Raw10/12 时统一输出 Raw12 非紧凑**（官方明示），从 mainpath 抓 raw
    的解码别按 10bit 算。
 6. **曝光设不上去 = vts 顶格**（官方 FAQ，devkit3588 实测验证）：exposure 上限被 sensor vts 限制。
@@ -130,9 +136,9 @@ cat /proc/interrupts | grep rkcifhw'
 # 人眼确认: webui 控制台连板(Sensor 源即此链路, 快照落 host /tmp/rkcam_*.jpg)
 ```
 
-v4l2 直抓的 RAW10 是 MIPI packed（4 像素 5 字节）；rkcif 直采还有 **256 字节对齐 stride** 的坑
-（2304 宽 packed 本应 2880 B/行实际 3072——`bytesused/height` 一除便知）。web 控制台走
-compact_test 强制非紧凑避开两者；离线 dump 转换脚本已退役（git 历史找 raw2png.sh，两坑都处理过）。
+v4l2 直抓的 RAW10 是 packed 位流（LSB-first 连续，见坑 2 定论）+ **256 字节对齐 stride** 的坑
+（2304 宽 packed 本应 2880 B/行实际 3072——`bytesused/height` 一除便知）。web 控制台
+2026-11-18 起直解紧凑位流（默认布局零板端写入），不再写 compact_test 换非紧凑。
 **看图要点**：有真实场景梯度 = sensor 真出数据；全黑=无数据；均匀灰=读到的 dummy；条纹=lane 相位错。
 
 ## 4. 报错速查表（含实测踩过的坑）
