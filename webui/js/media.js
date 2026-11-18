@@ -13,14 +13,17 @@ const { rawRowBytes } = require('./decode');
 // sysfs 枚举 video 节点 → 平铺清单 {node, entity, plat}
 //   不用 v4l2-ctl --list-devices: 它走 media 图开全部 subdev → 触发 sensor s_power 上电,
 //   imx219 冷启撞 regulator 使能延迟实测 +10.4s 且每次都付(rk3576 devkit 板测, 连接必超时);
-//   sysfs 直读零功耗扰动。entity=sysfs name(实体名), plat=device 链接的平台名(rkcif-mipi-lvds)
+//   sysfs 直读零功耗扰动。
+//   批量管道一把过: 逐节点 for+fork(cat/readlink/basename ×38 节点≈130 进程)板上实测 2-3s,
+//   paste 三流合并一次 fork 全做完 <50ms; readlink 出全路径 → plat 取尾段
+//   entity=sysfs name(实体名), plat=device 链接平台名(rkcif-mipi-lvds)
 async function enumVideoDevs(conn) {
   const out = await execOnce(conn,
-    'for d in /sys/class/video4linux/video*; do '
-    + 'echo "$(basename $d)|$(cat $d/name)|$(basename $(readlink -f $d/device))"; done');
+    'cd /sys/class/video4linux && paste -d"|" <(ls -d video*) <(cat video*/name)'
+    + ' <(readlink -f video*/device)');
   return out.split('\n').map(ln => {
     const m = ln.trim().match(/^(video\d+)\|(.+)\|(\S+)$/);
-    return m ? { node: `/dev/${m[1]}`, entity: m[2], plat: m[3] } : null;
+    return m ? { node: `/dev/${m[1]}`, entity: m[2], plat: m[3].split('/').pop() } : null;
   }).filter(Boolean);
 }
 
