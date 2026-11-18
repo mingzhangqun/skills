@@ -55,9 +55,10 @@ const NATIVE = process.argv.includes('--native')
 // 日志环: 最近 300 条, /api/log?since= 增量拉取(id 独立单调, clear 后游标不瞎)
 const LOG = [];
 let logSeq = 0;
+const nowHMS = () => new Date().toTimeString().slice(0, 8);   // "HH:MM:SS"(日志行/快照名共用)
+const base = p => p.split('/').pop();                          // basename(iq 备份/文件简名共用)
 function slog(s, lvl = 'info') {
-  const line = { id: ++logSeq, lvl,
-                 t: new Date().toTimeString().slice(0, 8), s: String(s) };
+  const line = { id: ++logSeq, lvl, t: nowHMS(), s: String(s) };
   LOG.push(line);
   if (LOG.length > 300) LOG.splice(0, LOG.length - 300);
   console.log(`[${line.t}] ${line.s}`);
@@ -173,7 +174,7 @@ function vcmHold(on) {
 function sessionDisconnect() {
   vcmHold(false);
   if (session.src) {
-    if (session.fmt && session.fmt.id === 'NV12') session.ispStoppedAt = Date.now();  // ISP 停流锚: 引擎拆管计时起点(见 sensorSetMode; 跨断连保留)
+    markIspStop();                                  // NV12 停流打点(引擎拆管计时锚, 见 sensorSetMode)
     session.src.stop(); session.src = null;
   }
   if (session.conn) { try { session.conn.end(); } catch {} session.conn = null; }
@@ -246,14 +247,19 @@ const ispSizeOptions = () => {
   return out;
 };
 
+// sensor pad 当前格式原始输出(mbus/尺寸两用: sensorSetMode 取 mbus, sessionConnect 取档位)
+const sensorPadFmt = conn => execOnce(conn,
+  `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${session.sensorEntity}":0[fmt]' 2>/dev/null`);
+// ISP 停流锚: 引擎拆管计时起点(sensorSetMode 静默期用, 跨断连保留)
+const markIspStop = () => { if (session.fmt && session.fmt.id === 'NV12') session.ispStoppedAt = Date.now(); };
+
 // sensor pad 换档(流须已停): 保 mbus 只换尺寸, Invalid/failed 隔 3s 重试 1 次
 async function sensorSetMode(conn, size) {
   const settle = ISP_ENGINE_SETTLE_MS - (Date.now() - session.ispStoppedAt);   // 引擎拆管静默期(见常量注): 停 ISP 流后短窗内改档=紫噪死局
   if (settle > 0) { slog(`[sensor] engine quiesce ${Math.ceil(settle / 1000)}s (rkaiq teardown in flight)`, 'warn'); await sleep(settle); }
   const cifDev = cifMedia(session.media);
   const entity = session.sensorEntity;
-  const code = await execOnce(conn,
-    `media-ctl -d ${cifDev} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`);
+  const code = await sensorPadFmt(conn);
   const mbus = (code.match(/fmt:([A-Z0-9_]+)\//) || [])[1] || 'SRGGB10_1X10';
   let setR = '';
   for (let i = 0; i < 2; i++) {
@@ -267,12 +273,21 @@ async function sensorSetMode(conn, size) {
 
 // ISP 基准档复位: 引擎只按 boot 档出流——sensor 不在基准档时 media-ctl 复位(流须已停)
 async function ensureIspBase(conn) {
-  const base = ispSizeOptions().pop();
-  if (!base || !session.sensorEntity || session.modeSize === base) return;
-  try { await sensorSetMode(conn, base); }
-  catch (e) { throw Error(`sensor restore to ${base} failed (ISP requires base mode): ${e.message}`); }
-  session.modeSize = base;
-  slog(`[isp] sensor restored to ${base} (base mode for ISP)`, 'warn');
+  const bm = ispSizeOptions().pop();          // 局部名避开 base()(basename helper)
+  if (!bm || !session.sensorEntity || session.modeSize === bm) return;
+  try { await sensorSetMode(conn, bm); }
+  catch (e) { throw Error(`sensor restore to ${bm} failed (ISP requires base mode): ${e.message}`); }
+  session.modeSize = bm;
+  slog(`[isp] sensor restored to ${bm} (base mode for ISP)`, 'warn');
+}
+
+// sensor 换档+登记+vblank 归位(流须已停): apiSource(落最小档)/apiMode 回滚共用
+// (apiMode 正向路径不用此函数: applied 标记须插在换档与 vblank 之间, 失败回滚语义见其 catch)
+async function applySensorMode(conn, size, note) {
+  await sensorSetMode(conn, size);
+  session.modeSize = size;
+  await vblankDefault(conn);                  // 换档复位寄存器 → vblank 归位
+  if (note) slog(note, 'warn');
 }
 
 // vblank 归位: 换档/重连会复位 sensor 寄存器, 控件拉回驱动默认值(raw 专用修复; isp 零额外干预)
@@ -307,8 +322,7 @@ async function sessionConnect(opts) {
     session.sensorEntity = (session.media.cif && session.media.cif.sensor)
         || await sensorEntityOf(conn, session.media);
     if (session.sensorEntity) {                     // 档位回读先于格式建立(ISP 步进上限=档位尺寸)
-      const cur = await execOnce(conn,
-        `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${session.sensorEntity}":0[fmt]' 2>/dev/null`);
+      const cur = await sensorPadFmt(conn);
       session.modeSize = (cur.match(/(\d+x\d+)/) || [])[1] || `${W}x${H}`;
     }
     await ensureModes().catch(e =>            // 模式表: 梯子基准要用(表最大档), 直等; 失败→梯子回落当前档
@@ -348,6 +362,21 @@ const readJson = async req => {              // 坏 JSON=客户端错(400); 其�
 async function ensureModes() {
   if (session.modes.length || !session.sensorEntity) return;
   session.modes = await probeModes(session.conn, session.media);
+}
+
+// 换流入口守卫(mode/source/ispsize 三路由共用): 未连(+extraBlock)/连接中/换流中 → 503 一处定义
+function switchGate(res, extraBlock) {
+  if (!session.conn || extraBlock) {
+    json(res, { error: session.busy ? 'connecting' : session.switching ? 'switch in progress' : 'not connected' }, 503);
+    return true;
+  }
+  return false;
+}
+// IQ 写路由守卫(apply/save/restore 共用): 未连 503 / 操作中 409 (各自的"无 IQ 数据"检查留在调用处)
+function iqGate(res) {
+  const e = !session.conn ? ['not connected', 503] : session.iqBusy ? ['IQ file operation in progress', 409] : null;
+  if (e) { json(res, { error: e[0] }, e[1]); return true; }
+  return false;
 }
 
 async function route(req, res) {
@@ -458,8 +487,7 @@ async function route(req, res) {
   // ---- IQ 热应用: iqEdits → unix socket calib patch(/tmp/UNIX.domainN), 引擎下一 prepare 周期生效 ----
   //   掉电即失(满意后 Push 固化); 老→新 逐项进 log; 仅热模块经 schema hot_prefixes 过滤(sensor_calib 特判放行)
   if (u.pathname === '/api/iq/apply' && req.method === 'POST') {
-    if (!session.conn) return json(res, { error: 'not connected' }, 503);
-    if (session.iqBusy) return json(res, { error: 'IQ file operation in progress' }, 409);
+    if (iqGate(res)) return;
     if (!session.iqJson) return json(res, { error: 'no IQ probed (pull first)' }, 409);
     session.iqBusy = true;
     try {
@@ -516,8 +544,7 @@ async function route(req, res) {
 
   // ---- IQ 编辑写回: patch 应用 → 备份 → sftp 覆盖; 不碰 3A, 重启才生效 ----
   if (u.pathname === '/api/iq/save' && req.method === 'POST') {
-    if (!session.conn) return json(res, { error: 'not connected' }, 503);
-    if (session.iqBusy) return json(res, { error: 'IQ file operation in progress' }, 409);
+    if (iqGate(res)) return;
     if (!session.iqJson) return json(res, { error: 'no IQ probed (pull first)' }, 409);
     session.iqBusy = true;                        // 防重入: 双击 Push/双标签页交错 cp+sftp
     try {
@@ -548,14 +575,14 @@ async function route(req, res) {
         slog(verify.ok
           ? `[iq] 3A restart verified — pid started ${verify.after}s after write`
             + (verify.journalHit === null ? '' : verify.journalHit
-              ? `, journal confirms ${session.iqLoaded.split('/').pop()}` : ', journal shows DIFFERENT iq file!')
+              ? `, journal confirms ${base(session.iqLoaded)}` : ', journal shows DIFFERENT iq file!')
           : `[iq] 3A restart verify FAILED: ${verify.error} — manual: systemctl restart rkaiq_3A`,
           verify.ok ? 'ok' : 'err');
       }
       slog(`[iq] wrote ${session.iqLoaded} (${text.length}B, ${(body.patches || []).length} patches,`
-         + ` backup ${bak.split('/').pop()}${restarted ? `, 3A restarted${verify.ok ? ' (verified)' : ' (VERIFY FAILED)'}` : ' — restart 3A to apply: systemctl restart rkaiq_3A'})`,
+         + ` backup ${base(bak)}${restarted ? `, 3A restarted${verify.ok ? ' (verified)' : ' (VERIFY FAILED)'}` : ' — restart 3A to apply: systemctl restart rkaiq_3A'})`,
          verify && !verify.ok ? 'err' : 'ok');
-      return json(res, { ok: true, bytes: text.length, backup: bak.split('/').pop(), restarted,
+      return json(res, { ok: true, bytes: text.length, backup: base(bak), restarted,
                          verified: verify ? verify.ok : undefined,
                          verifyError: verify && !verify.ok ? verify.error : undefined });
     } catch (e) {
@@ -566,20 +593,19 @@ async function route(req, res) {
 
   // ---- IQ 恢复备份: 最近 .bak-MMDD 覆盖现文件(纯文件操作, 重启 3A 生效; 之后 pull 刷新) ----
   if (u.pathname === '/api/iq/restore' && req.method === 'POST') {
-    if (!session.conn) return json(res, { error: 'not connected' }, 503);
-    if (session.iqBusy) return json(res, { error: 'IQ file operation in progress' }, 409);
+    if (iqGate(res)) return;
     if (!session.iqLoaded) return json(res, { error: 'no IQ probed (pull first)' }, 409);
     session.iqBusy = true;
     try {
       const bak = (await execOnce(session.conn,
         `ls -1 ${session.iqLoaded}.bak-* 2>/dev/null | sort | tail -1`, 10000)).trim();
       if (!bak)
-        return json(res, { ok: false, error: `no backup for ${session.iqLoaded.split('/').pop()}` }, 404);
+        return json(res, { ok: false, error: `no backup for ${base(session.iqLoaded)}` }, 404);
       await execOnce(session.conn, `cp ${bak} ${session.iqLoaded}`, 10000);
-      slog(`[iq] restored ${session.iqLoaded.split('/').pop()} ← ${bak.split('/').pop()}`
+      slog(`[iq] restored ${base(session.iqLoaded)} ← ${base(bak)}`
          + ' — restart 3A to apply: systemctl restart rkaiq_3A', 'ok');
       session.iqJson = null; session.iqRoots = null; session.iqLoaded = null; session.iqHot.clear();   // 内存副本作废: 不 pull 就 Push 会把 restore 撤销; 热值层随引擎态一起清(restore 后引擎=备份值)
-      return json(res, { ok: true, restored: bak.split('/').pop() });
+      return json(res, { ok: true, restored: base(bak) });
     } finally { session.iqBusy = false; }
   }
 
@@ -587,7 +613,7 @@ async function route(req, res) {
   if (u.pathname === '/api/snapshot') {
     const j = session.hub.jpeg;
     if (!j) { slog('[snapshot] no frame yet', 'warn'); return json(res, { error: 'no frame yet' }, 503); }
-    const name = `/tmp/rkcam_c${CAM}_${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.jpg`;   // 带 cam 序号: 双实例同秒快照不互相覆盖
+    const name = `/tmp/rkcam_c${CAM}_${nowHMS().replace(/:/g, '')}.jpg`;   // 带 cam 序号: 双实例同秒快照不互相覆盖
     fs.writeFileSync(name, j);
     slog(`[snapshot] saved ${name} (${session.decW}x${session.decH})`, 'ok');
     return json(res, { saved: name });
@@ -618,7 +644,7 @@ async function route(req, res) {
 // (mode/source/ispsize 三路共用; 会话/ssh/VCM/3A 全不动)
 async function rekeyStream(waitMs, mid) {
   if (session.src) {
-    if (session.fmt && session.fmt.id === 'NV12') session.ispStoppedAt = Date.now();  // ISP 停流锚: 引擎拆管计时起点(见 sensorSetMode)
+    markIspStop();                                  // NV12 停流打点(引擎拆管计时锚, 见 sensorSetMode)
     session.src.stop(); session.src = null;
   }
   session.hub = new Hub();                   // 帧清零: 旧流 JPEG 不再外流/混入 snapshot
@@ -664,8 +690,7 @@ async function verify3ARestart(conn, iqFile, cid = 0) {
 
 // 模式切换: 停流 → media-ctl 原地换档 → 重协商起流(不重建会话, 3A 零操作); 失败回滚旧档
 async function apiMode(req, res) {
-  if (!session.conn || !session.sensorEntity || session.busy || session.switching)
-    return json(res, { error: session.busy ? 'connecting' : session.switching ? 'switch in progress' : 'not connected' }, 503);
+  if (switchGate(res, !session.sensorEntity)) return;
   const req2 = await readJson(req);
   await ensureModes();                       // 会话先验再触板: 断开态不再空探
   const m = session.modes.find(x => x.size === req2.size);
@@ -690,8 +715,7 @@ async function apiMode(req, res) {
     slog(`[mode] switch to ${m.size} failed: ${e.message}, rolling back to ${prev}`, 'err');
     session.modeSize = prev;
     if (applied && session.conn)
-      await sensorSetMode(session.conn, prev)
-        .then(() => vblankDefault(session.conn))
+      await applySensorMode(session.conn, prev)
         .catch(e2 => slog(`[mode] rollback to ${prev}: ${e2.message}`, 'err'));
     await recoverStream('[mode]');
     return json(res, { ok: false, error: e.message }, 502);
@@ -701,8 +725,7 @@ async function apiMode(req, res) {
 // 预览源切换: 停旧流 → 源格式协商 → 起新流(会话/3A/VCM 全不动; 两节点异名无占用冲突)
 // raw 落地默认最小档: 全幅直解低帧率, 同 ISP 默认最小档的帧率优先策略
 async function apiSource(req, res) {
-  if (!session.conn || session.busy || session.switching)
-    return json(res, { error: session.busy ? 'connecting' : session.switching ? 'switch in progress' : 'not connected' }, 503);
+  if (switchGate(res)) return;
   const req2 = await readJson(req);
   const s = req2.source;
   if (s !== 'raw' && s !== 'isp') return json(res, { error: `unknown source ${s}` }, 400);
@@ -718,12 +741,9 @@ async function apiSource(req, res) {
     } : async () => {                             // 回 raw: 进 ISP 时 sensor 被顶到基准档(全幅), 落回最小档
       try { if (!session.modes.length) await ensureModes(); } catch {}   // 表缺→保持当前档
       const small = session.modes[0];             // 模式表升序, 首个=最小
-      if (small && session.sensorEntity && session.modeSize !== small.size) {
-        await sensorSetMode(session.conn, small.size);
-        session.modeSize = small.size;
-        await vblankDefault(session.conn);        // 换档复位寄存器 → vblank 归位
-        slog(`[source] sensor → ${small.size} (smallest mode, raw default)`, 'warn');
-      }
+      if (small && session.sensorEntity && session.modeSize !== small.size)
+        await applySensorMode(session.conn, small.size,
+          `[source] sensor → ${small.size} (smallest mode, raw default)`);
     });
     saveSource();
     slog(`[source] preview → ${s} (${session.fmt.dev} · ${session.fmt.id} ${session.fmt.w}x${session.fmt.h})`, 'ok');
@@ -738,8 +758,7 @@ async function apiSource(req, res) {
 
 // ISP 输出分辨率切换: sensor 不动(boot 档), mainpath 缩放器换尺寸原地换流(不重建会话)
 async function apiIspSize(req, res) {
-  if (!session.conn || session.busy || session.switching)
-    return json(res, { error: session.busy ? 'connecting' : session.switching ? 'switch in progress' : 'not connected' }, 503);
+  if (switchGate(res)) return;
   if (session.source !== 'isp')
     return json(res, { error: 'isp size applies to ISP source (radio) only' }, 409);
   const req2 = await readJson(req);
