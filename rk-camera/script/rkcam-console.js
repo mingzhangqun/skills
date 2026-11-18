@@ -863,13 +863,10 @@ var detectOnDevice = () => {
 var NATIVE = process.argv.includes("--native") || !process.argv.includes("--ssh") && detectOnDevice();
 var LOG = [];
 var logSeq = 0;
+var nowHMS = () => (/* @__PURE__ */ new Date()).toTimeString().slice(0, 8);
+var base = (p) => p.split("/").pop();
 function slog(s, lvl = "info") {
-  const line = {
-    id: ++logSeq,
-    lvl,
-    t: (/* @__PURE__ */ new Date()).toTimeString().slice(0, 8),
-    s: String(s)
-  };
+  const line = { id: ++logSeq, lvl, t: nowHMS(), s: String(s) };
   LOG.push(line);
   if (LOG.length > 300) LOG.splice(0, LOG.length - 300);
   console.log(`[${line.t}] ${line.s}`);
@@ -1024,7 +1021,7 @@ function vcmHold(on) {
 function sessionDisconnect() {
   vcmHold(false);
   if (session.src) {
-    if (session.fmt && session.fmt.id === "NV12") session.ispStoppedAt = Date.now();
+    markIspStop();
     session.src.stop();
     session.src = null;
   }
@@ -1112,6 +1109,13 @@ var ispSizeOptions = () => {
   }
   return out;
 };
+var sensorPadFmt = (conn) => execOnce(
+  conn,
+  `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${session.sensorEntity}":0[fmt]' 2>/dev/null`
+);
+var markIspStop = () => {
+  if (session.fmt && session.fmt.id === "NV12") session.ispStoppedAt = Date.now();
+};
 async function sensorSetMode(conn, size) {
   const settle = ISP_ENGINE_SETTLE_MS - (Date.now() - session.ispStoppedAt);
   if (settle > 0) {
@@ -1120,10 +1124,7 @@ async function sensorSetMode(conn, size) {
   }
   const cifDev = cifMedia(session.media);
   const entity = session.sensorEntity;
-  const code = await execOnce(
-    conn,
-    `media-ctl -d ${cifDev} --get-v4l2 '"${entity}":0[fmt]' 2>/dev/null`
-  );
+  const code = await sensorPadFmt(conn);
   const mbus = (code.match(/fmt:([A-Z0-9_]+)\//) || [])[1] || "SRGGB10_1X10";
   let setR = "";
   for (let i = 0; i < 2; i++) {
@@ -1137,15 +1138,21 @@ async function sensorSetMode(conn, size) {
   throw Error(`media-ctl set ${size} rejected: ${setR.trim().slice(0, 80)}`);
 }
 async function ensureIspBase(conn) {
-  const base = ispSizeOptions().pop();
-  if (!base || !session.sensorEntity || session.modeSize === base) return;
+  const bm = ispSizeOptions().pop();
+  if (!bm || !session.sensorEntity || session.modeSize === bm) return;
   try {
-    await sensorSetMode(conn, base);
+    await sensorSetMode(conn, bm);
   } catch (e) {
-    throw Error(`sensor restore to ${base} failed (ISP requires base mode): ${e.message}`);
+    throw Error(`sensor restore to ${bm} failed (ISP requires base mode): ${e.message}`);
   }
-  session.modeSize = base;
-  slog(`[isp] sensor restored to ${base} (base mode for ISP)`, "warn");
+  session.modeSize = bm;
+  slog(`[isp] sensor restored to ${bm} (base mode for ISP)`, "warn");
+}
+async function applySensorMode(conn, size, note) {
+  await sensorSetMode(conn, size);
+  session.modeSize = size;
+  await vblankDefault(conn);
+  if (note) slog(note, "warn");
 }
 async function vblankDefault(conn) {
   await execOnce(
@@ -1173,10 +1180,7 @@ async function sessionConnect(opts) {
     vcmHold(true);
     session.sensorEntity = session.media.cif && session.media.cif.sensor || await sensorEntityOf(conn, session.media);
     if (session.sensorEntity) {
-      const cur = await execOnce(
-        conn,
-        `media-ctl -d ${cifMedia(session.media)} --get-v4l2 '"${session.sensorEntity}":0[fmt]' 2>/dev/null`
-      );
+      const cur = await sensorPadFmt(conn);
       session.modeSize = (cur.match(/(\d+x\d+)/) || [])[1] || `${W}x${H}`;
     }
     await ensureModes().catch((e) => (
@@ -1228,6 +1232,21 @@ var readJson = async (req) => {
 async function ensureModes() {
   if (session.modes.length || !session.sensorEntity) return;
   session.modes = await probeModes(session.conn, session.media);
+}
+function switchGate(res, extraBlock) {
+  if (!session.conn || extraBlock) {
+    json(res, { error: session.busy ? "connecting" : session.switching ? "switch in progress" : "not connected" }, 503);
+    return true;
+  }
+  return false;
+}
+function iqGate(res) {
+  const e = !session.conn ? ["not connected", 503] : session.iqBusy ? ["IQ file operation in progress", 409] : null;
+  if (e) {
+    json(res, { error: e[0] }, e[1]);
+    return true;
+  }
+  return false;
 }
 async function route(req, res) {
   const u = new URL(req.url, "http://x");
@@ -1334,8 +1353,7 @@ async function route(req, res) {
     return json(res, r);
   }
   if (u.pathname === "/api/iq/apply" && req.method === "POST") {
-    if (!session.conn) return json(res, { error: "not connected" }, 503);
-    if (session.iqBusy) return json(res, { error: "IQ file operation in progress" }, 409);
+    if (iqGate(res)) return;
     if (!session.iqJson) return json(res, { error: "no IQ probed (pull first)" }, 409);
     session.iqBusy = true;
     try {
@@ -1416,8 +1434,7 @@ async function route(req, res) {
     }
   }
   if (u.pathname === "/api/iq/save" && req.method === "POST") {
-    if (!session.conn) return json(res, { error: "not connected" }, 503);
-    if (session.iqBusy) return json(res, { error: "IQ file operation in progress" }, 409);
+    if (iqGate(res)) return;
     if (!session.iqJson) return json(res, { error: "no IQ probed (pull first)" }, 409);
     session.iqBusy = true;
     try {
@@ -1458,18 +1475,18 @@ async function route(req, res) {
         restarted = true;
         verify = await verify3ARestart(session.conn, session.iqLoaded, session.cid);
         slog(
-          verify.ok ? `[iq] 3A restart verified \u2014 pid started ${verify.after}s after write` + (verify.journalHit === null ? "" : verify.journalHit ? `, journal confirms ${session.iqLoaded.split("/").pop()}` : ", journal shows DIFFERENT iq file!") : `[iq] 3A restart verify FAILED: ${verify.error} \u2014 manual: systemctl restart rkaiq_3A`,
+          verify.ok ? `[iq] 3A restart verified \u2014 pid started ${verify.after}s after write` + (verify.journalHit === null ? "" : verify.journalHit ? `, journal confirms ${base(session.iqLoaded)}` : ", journal shows DIFFERENT iq file!") : `[iq] 3A restart verify FAILED: ${verify.error} \u2014 manual: systemctl restart rkaiq_3A`,
           verify.ok ? "ok" : "err"
         );
       }
       slog(
-        `[iq] wrote ${session.iqLoaded} (${text.length}B, ${(body.patches || []).length} patches, backup ${bak.split("/").pop()}${restarted ? `, 3A restarted${verify.ok ? " (verified)" : " (VERIFY FAILED)"}` : " \u2014 restart 3A to apply: systemctl restart rkaiq_3A"})`,
+        `[iq] wrote ${session.iqLoaded} (${text.length}B, ${(body.patches || []).length} patches, backup ${base(bak)}${restarted ? `, 3A restarted${verify.ok ? " (verified)" : " (VERIFY FAILED)"}` : " \u2014 restart 3A to apply: systemctl restart rkaiq_3A"})`,
         verify && !verify.ok ? "err" : "ok"
       );
       return json(res, {
         ok: true,
         bytes: text.length,
-        backup: bak.split("/").pop(),
+        backup: base(bak),
         restarted,
         verified: verify ? verify.ok : void 0,
         verifyError: verify && !verify.ok ? verify.error : void 0
@@ -1482,8 +1499,7 @@ async function route(req, res) {
     }
   }
   if (u.pathname === "/api/iq/restore" && req.method === "POST") {
-    if (!session.conn) return json(res, { error: "not connected" }, 503);
-    if (session.iqBusy) return json(res, { error: "IQ file operation in progress" }, 409);
+    if (iqGate(res)) return;
     if (!session.iqLoaded) return json(res, { error: "no IQ probed (pull first)" }, 409);
     session.iqBusy = true;
     try {
@@ -1493,14 +1509,14 @@ async function route(req, res) {
         1e4
       )).trim();
       if (!bak)
-        return json(res, { ok: false, error: `no backup for ${session.iqLoaded.split("/").pop()}` }, 404);
+        return json(res, { ok: false, error: `no backup for ${base(session.iqLoaded)}` }, 404);
       await execOnce(session.conn, `cp ${bak} ${session.iqLoaded}`, 1e4);
-      slog(`[iq] restored ${session.iqLoaded.split("/").pop()} \u2190 ${bak.split("/").pop()} \u2014 restart 3A to apply: systemctl restart rkaiq_3A`, "ok");
+      slog(`[iq] restored ${base(session.iqLoaded)} \u2190 ${base(bak)} \u2014 restart 3A to apply: systemctl restart rkaiq_3A`, "ok");
       session.iqJson = null;
       session.iqRoots = null;
       session.iqLoaded = null;
       session.iqHot.clear();
-      return json(res, { ok: true, restored: bak.split("/").pop() });
+      return json(res, { ok: true, restored: base(bak) });
     } finally {
       session.iqBusy = false;
     }
@@ -1511,7 +1527,7 @@ async function route(req, res) {
       slog("[snapshot] no frame yet", "warn");
       return json(res, { error: "no frame yet" }, 503);
     }
-    const name = `/tmp/rkcam_c${CAM}_${(/* @__PURE__ */ new Date()).toTimeString().slice(0, 8).replace(/:/g, "")}.jpg`;
+    const name = `/tmp/rkcam_c${CAM}_${nowHMS().replace(/:/g, "")}.jpg`;
     fs.writeFileSync(name, j);
     slog(`[snapshot] saved ${name} (${session.decW}x${session.decH})`, "ok");
     return json(res, { saved: name });
@@ -1545,7 +1561,7 @@ Content-Length: ${j.length}\r
 }
 async function rekeyStream(waitMs, mid) {
   if (session.src) {
-    if (session.fmt && session.fmt.id === "NV12") session.ispStoppedAt = Date.now();
+    markIspStop();
     session.src.stop();
     session.src = null;
   }
@@ -1592,8 +1608,7 @@ async function verify3ARestart(conn, iqFile, cid = 0) {
   return { ok: false, error: `rkaiq_3A_server not running after restart (${last})` };
 }
 async function apiMode(req, res) {
-  if (!session.conn || !session.sensorEntity || session.busy || session.switching)
-    return json(res, { error: session.busy ? "connecting" : session.switching ? "switch in progress" : "not connected" }, 503);
+  if (switchGate(res, !session.sensorEntity)) return;
   const req2 = await readJson(req);
   await ensureModes();
   const m = session.modes.find((x) => x.size === req2.size);
@@ -1617,7 +1632,7 @@ async function apiMode(req, res) {
     slog(`[mode] switch to ${m.size} failed: ${e.message}, rolling back to ${prev}`, "err");
     session.modeSize = prev;
     if (applied && session.conn)
-      await sensorSetMode(session.conn, prev).then(() => vblankDefault(session.conn)).catch((e2) => slog(`[mode] rollback to ${prev}: ${e2.message}`, "err"));
+      await applySensorMode(session.conn, prev).catch((e2) => slog(`[mode] rollback to ${prev}: ${e2.message}`, "err"));
     await recoverStream("[mode]");
     return json(res, { ok: false, error: e.message }, 502);
   } finally {
@@ -1625,8 +1640,7 @@ async function apiMode(req, res) {
   }
 }
 async function apiSource(req, res) {
-  if (!session.conn || session.busy || session.switching)
-    return json(res, { error: session.busy ? "connecting" : session.switching ? "switch in progress" : "not connected" }, 503);
+  if (switchGate(res)) return;
   const req2 = await readJson(req);
   const s = req2.source;
   if (s !== "raw" && s !== "isp") return json(res, { error: `unknown source ${s}` }, 400);
@@ -1645,12 +1659,12 @@ async function apiSource(req, res) {
       } catch {
       }
       const small = session.modes[0];
-      if (small && session.sensorEntity && session.modeSize !== small.size) {
-        await sensorSetMode(session.conn, small.size);
-        session.modeSize = small.size;
-        await vblankDefault(session.conn);
-        slog(`[source] sensor \u2192 ${small.size} (smallest mode, raw default)`, "warn");
-      }
+      if (small && session.sensorEntity && session.modeSize !== small.size)
+        await applySensorMode(
+          session.conn,
+          small.size,
+          `[source] sensor \u2192 ${small.size} (smallest mode, raw default)`
+        );
     });
     saveSource();
     slog(`[source] preview \u2192 ${s} (${session.fmt.dev} \xB7 ${session.fmt.id} ${session.fmt.w}x${session.fmt.h})`, "ok");
@@ -1665,8 +1679,7 @@ async function apiSource(req, res) {
   }
 }
 async function apiIspSize(req, res) {
-  if (!session.conn || session.busy || session.switching)
-    return json(res, { error: session.busy ? "connecting" : session.switching ? "switch in progress" : "not connected" }, 503);
+  if (switchGate(res)) return;
   if (session.source !== "isp")
     return json(res, { error: "isp size applies to ISP source (radio) only" }, 409);
   const req2 = await readJson(req);
