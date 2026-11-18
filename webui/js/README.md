@@ -8,7 +8,7 @@ node 单运行时，前端同构。
 server.js           HTTP 服务 + 会话(连接/切档/拉流/换源) + 安全语义 + 运行模式(ssh/native)
 ssh-source.js       ssh2 拉流源(帧组装/死流看门狗/暂停窗口/退避)
 native-conn.js      设备本机连接适配(duck-type ssh2 的 exec/sftp/unix-socket/end: spawn/fs/net)
-decode.js           bayer RAW(四排列×8/10/12bit 非紧凑) → half-res RGB；NV12 → 全分辨率 RGB
+decode.js           bayer RAW(四排列×8/10/12bit 紧凑位流, 不写 compact_test) → half-res RGB；NV12 → 全分辨率 RGB
 media.js            板上探测(图发现/格式/模式梯子/节点/subdev 控件)
 util.js             ssh2 连接(ssh -G 桥接别名; 惰性加载)/exec 复用/主机清单(~/.ssh/config)
 board-info.js       板端时间/CPU/RAM/网速轮询

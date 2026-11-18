@@ -1,47 +1,35 @@
 'use strict';
 // decode.js — RAW/NV12 → RGB 解码(纯 typed array, 输出 buffer 调用方提供并复用免 GC 压力)
 
-// bayer fourcc 表: [每采样字节数, 移到 8bit 的右移, 排列码 0=RGGB 1=BGGR 2=GBRG 3=GRBG]
-//   10/12bit 均为 rkcif 非紧凑布局(compact_test=0, 2B/采样, id 带 U 后缀);
-//   8bit 无紧凑概念(1B/采样, 无 U)。v4l2 名实倒挂注意: BA10=GRBG、BA81=BGGR。
+// bayer fourcc 表: [bpp, 移到 8bit 的右移, 排列码 0=RGGB 1=BGGR 2=GBRG 3=GRBG]
+//   10/12bit 为 rkcif 紧凑位流(驱动默认布局, 全程不写 compact_test): LSB-first 连续
+//   位流——样本 k 的 bit0 在行内 bit k*bpp, 高位向高地址排(10bit=1.25B/采样, 12bit=1.5B),
+//   每行独立, 行尾 pad 至 BpL(驱动按 ALIGN(w*bpp/8,256) 上报, rk3576 实测 4608→5888/
+//   1280→1792; 位序板测定论: LSB-first 同色相邻 diff/avg=0.06, MSB-first 反向=0.79 噪点);
+//   8bit 1B/采样直读(无紧凑概念)。v4l2 名实倒挂注意: BA10=GRBG、BA81=BGGR。
 const RAW_HALF = {
-  RG10: [2, 2, 0], BG10: [2, 2, 1], GB10: [2, 2, 2], BA10: [2, 2, 3],
-  RG12: [2, 4, 0], BG12: [2, 4, 1], GB12: [2, 4, 2], BA12: [2, 4, 3],
-  RGGB: [1, 0, 0], BA81: [1, 0, 1], GBRG: [1, 0, 2], GRBG: [1, 0, 3],
+  RG10: [10, 2, 0], BG10: [10, 2, 1], GB10: [10, 2, 2], BA10: [10, 2, 3],
+  RG12: [12, 4, 0], BG12: [12, 4, 1], GB12: [12, 4, 2], BA12: [12, 4, 3],
+  RGGB: [8, 0, 0], BA81: [8, 0, 1], GBRG: [8, 0, 2], GRBG: [8, 0, 3],
 };
 
-// RAW 每采样字节数(probeBpl 期望值/布局校验共用; id 容忍 U 后缀; NV12 非 RAW 返回 0)
-function rawBytesPerSample(id) {
-  const f = RAW_HALF[String(id).replace(/U$/, '')];
-  return f ? f[0] : 0;
+// RAW 每行字节数期望(probeBpl 布局校验共用): 紧凑公式 = ALIGN(w*bpp/8, 256),
+//   除法截断同驱动 C 语义(w 恒为 8 倍数, 10/12bit 实际无截断差异); NV12 非 RAW 返回 0
+function rawRowBytes(id, w) {
+  const f = RAW_HALF[id];
+  return f ? Math.ceil(Math.floor(w * f[0] / 8) / 256) * 256 : 0;
 }
 
-// 半分辨率: 每 quad 出 1 像素(主预览路径)。RG10 路径与旧 rg10uHalf 位级等价(G 先和后移)
+// 半分辨率: 每 quad 出 1 像素(主预览路径)。10/12bit 紧凑: 样本 k 的 bit0 在行内 bit
+// k*bpp(LSB-first), 3 字节小端窗右移提取——s+bpp 最高到 bit 16/18(10/12bit), 16bit 窗
+// 不够; 末字节越界读 undefined→位运算按 0(数学无害: 该字节本就被 mask 掩掉或属行内有效字节)
 function rawHalf(srcBuf, id, w, h, stride, out) {
-  const F = RAW_HALF[String(id).replace(/U$/, '')];
+  const F = RAW_HALF[id];
   if (!F) throw Error(`unsupported raw format ${id}`);
-  const [B, sh, ord] = F;
+  const [bpp, sh, ord] = F;
   const qw = w >> 1, qh = h >> 1;
   let p = 0;
-  if (B === 2) {
-    const u16 = new Uint16Array(srcBuf.buffer, srcBuf.byteOffset, srcBuf.byteLength >> 1);
-    const spw = stride >> 1;                      // 每行 u16 数
-    for (let y = 0; y < qh; y++) {
-      const r0 = (y * 2) * spw, r1 = r0 + spw;    // quad 上下两行
-      for (let x = 0; x < qw; x++, p += 3) {
-        const c = x * 2;
-        const c00 = u16[r0 + c], c01 = u16[r0 + c + 1], c10 = u16[r1 + c], c11 = u16[r1 + c + 1];
-        let R, G, Bl;
-        switch (ord) {
-          case 0:  R = c00 >> sh; G = (c01 + c10) >> (sh + 1); Bl = c11 >> sh; break;  // RGGB
-          case 1:  R = c11 >> sh; G = (c01 + c10) >> (sh + 1); Bl = c00 >> sh; break;  // BGGR
-          case 2:  R = c10 >> sh; G = (c00 + c11) >> (sh + 1); Bl = c01 >> sh; break;  // GBRG
-          default: R = c01 >> sh; G = (c00 + c11) >> (sh + 1); Bl = c10 >> sh;         // GRBG
-        }
-        out[p] = R; out[p + 1] = G; out[p + 2] = Bl;
-      }
-    }
-  } else {
+  if (bpp === 8) {
     for (let y = 0; y < qh; y++) {
       const r0 = (y * 2) * stride, r1 = r0 + stride;
       for (let x = 0; x < qw; x++, p += 3) {
@@ -57,8 +45,52 @@ function rawHalf(srcBuf, id, w, h, stride, out) {
         out[p] = R; out[p + 1] = G; out[p + 2] = Bl;
       }
     }
+    return out;
+  }
+  const mask = (1 << bpp) - 1;
+  for (let y = 0; y < qh; y++) {
+    const r0 = (y * 2) * stride, r1 = r0 + stride;    // quad 上下两行(字节行基)
+    for (let x = 0; x < qw; x++, p += 3) {
+      const b0 = (x * 2) * bpp, b1 = b0 + bpp;        // 行内两样本的 bit 偏移
+      const j0 = b0 >> 3, j1 = b1 >> 3, s0 = b0 & 7, s1 = b1 & 7;
+      const c00 = ((srcBuf[r0 + j0] | srcBuf[r0 + j0 + 1] << 8 | srcBuf[r0 + j0 + 2] << 16) >> s0) & mask;
+      const c01 = ((srcBuf[r0 + j1] | srcBuf[r0 + j1 + 1] << 8 | srcBuf[r0 + j1 + 2] << 16) >> s1) & mask;
+      const c10 = ((srcBuf[r1 + j0] | srcBuf[r1 + j0 + 1] << 8 | srcBuf[r1 + j0 + 2] << 16) >> s0) & mask;
+      const c11 = ((srcBuf[r1 + j1] | srcBuf[r1 + j1 + 1] << 8 | srcBuf[r1 + j1 + 2] << 16) >> s1) & mask;
+      let R, G, Bl;
+      switch (ord) {
+        case 0:  R = c00 >> sh; G = (c01 + c10) >> (sh + 1); Bl = c11 >> sh; break;  // RGGB
+        case 1:  R = c11 >> sh; G = (c01 + c10) >> (sh + 1); Bl = c00 >> sh; break;  // BGGR
+        case 2:  R = c10 >> sh; G = (c00 + c11) >> (sh + 1); Bl = c01 >> sh; break;  // GBRG
+        default: R = c01 >> sh; G = (c00 + c11) >> (sh + 1); Bl = c10 >> sh;         // GRBG
+      }
+      out[p] = R; out[p + 1] = G; out[p + 2] = Bl;
+    }
   }
   return out;
+}
+
+// 紧凑位序自检探针: 中间行抽相邻同色样本对(间隔 2), 同一对样本同时按 LSB(现实现)与
+//   MSB(反向)两种位序解, 返回 {avg, diff, diffAlt}
+//   判别是相对的: 正确位序 diff≪diffAlt(板实测 8.3 vs 295); 位序反了则倒挂。全黑/饱和帧
+//   avg→0 不可判(调用方据 avg 放行)。8bit 无紧凑概念返回 null
+function rawCompactProbe(srcBuf, id, w, h, stride) {
+  const F = RAW_HALF[id];
+  if (!F || F[0] === 8) return null;
+  const bpp = F[0], mask = (1 << bpp) - 1, drop = 24 - bpp;   // drop: MSB 视角右移基
+  const row = (h >> 1) * stride;                      // 中间行(字节基)
+  const step = Math.max(2, ((w >> 1) / 256) | 0) * 2; // 抽 ≤256 对, 步长取偶保同色通道
+  let s = 0, d = 0, dAlt = 0, c = 0;
+  for (let k = 0; k + 2 < w; k += step) {
+    const i0 = row + (k * bpp >> 3), i1 = row + ((k + 2) * bpp >> 3);
+    const s0 = k * bpp & 7, s1 = (k + 2) * bpp & 7;
+    const v0 = srcBuf[i0] | srcBuf[i0 + 1] << 8 | srcBuf[i0 + 2] << 16;
+    const v1 = srcBuf[i1] | srcBuf[i1 + 1] << 8 | srcBuf[i1 + 2] << 16;
+    const l0 = (v0 >> s0) & mask, l1 = (v1 >> s1) & mask;                 // LSB 位序(现实现)
+    const m0 = (v0 >> (drop - s0)) & mask, m1 = (v1 >> (drop - s1)) & mask;  // MSB 反向
+    s += l0; d += Math.abs(l1 - l0); dAlt += Math.abs(m1 - m0); c++;
+  }
+  return c ? { avg: s / c, diff: d / c, diffAlt: dAlt / c } : null;
 }
 
 // NV12 全分辨率(BT.601 limited-range, 连续单 plane): Y 平面 stride×h + UV 交错平面紧随(行距同 stride)。
@@ -85,4 +117,4 @@ function nv12ToRgb(srcBuf, w, h, stride, out) {
   return out;
 }
 
-module.exports = { rawHalf, rawBytesPerSample, nv12ToRgb };
+module.exports = { rawHalf, rawRowBytes, rawCompactProbe, nv12ToRgb };

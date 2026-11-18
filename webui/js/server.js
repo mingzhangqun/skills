@@ -19,7 +19,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require('./util');
-const { rawHalf, rawBytesPerSample, nv12ToRgb } = require('./decode');
+const { rawHalf, rawRowBytes, rawCompactProbe, nv12ToRgb } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { NativeConn } = require('./native-conn');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
@@ -28,7 +28,7 @@ const { probeIq, applyPatches, nodeAt, sftpWrite } = require('./iq');
 const IQ_SCHEMA = (typeof __IQ_SCHEMA__ !== 'undefined' ? __IQ_SCHEMA__ : null)
                || (() => { try { return require('./iq-schema.json'); } catch { return null; } })();
 const { enumVideoDevs, probeMedia, cifMedia, probeFormats, probeIspFmt,
-        ensureUnpacked, probeBpl, probeModes, sensorEntityOf, enumSubdevCtrls } = require('./media');
+        probeModes, probeBpl, sensorEntityOf, enumSubdevCtrls } = require('./media');
 const sharp = require('sharp');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -87,7 +87,7 @@ const session = { conn: null, src: null, hub: new Hub(),
                   decW: 0, decH: 0,               // 解码输出尺寸(raw=半分辨率, isp=全分辨率; snapshot 标注)
                   modes: [], sensorEntity: null,
                   modeSize: null, media: null, devs: null, vcmNode: null, cid: 0,
-                  ispStoppedAt: 0, switching: false,   // ISP 停流时刻(引擎静默计时锚, 跨断连保留) + 换流互斥
+                  ispStoppedAt: 0, switching: false, rawProbed: false,   // ISP 停流时刻(引擎静默计时锚, 跨断连保留) + 换流互斥 + raw 位序自检旗
                   iqJson: null, iqLoaded: null, iqRoots: null,   // IQ 编辑留驻(/api/iq 探测时建, save 消费)
                   iqHot: new Map(),               // 引擎热值覆盖层(apply 记账, pull 叠加显示+收敛清理)
                   iqBusy: false, iqPktSeq: 0 };  // 防重入 + socket 包序号(热应用)
@@ -135,7 +135,15 @@ function startStream() {
             slog('[isp] preview black over 1s (stale 3A/pipeline state) — reconnect, or reboot board', 'warn');
           }
         }
-      } else rawHalf(frame, f.id, f.w, f.h, src.stride, out);
+      } else {
+        rawHalf(frame, f.id, f.w, f.h, src.stride, out);
+        if (!session.rawProbed) {                      // 首帧位序自检(一次/流): 错位序=静默噪点花屏
+          session.rawProbed = true;
+          const pr = rawCompactProbe(frame, f.id, f.w, f.h, src.stride);
+          if (pr && pr.avg > 64 && pr.diffAlt < pr.diff * 0.6)   // 相对判别: 反向位序反而更平滑=解错方向
+            slog(`[raw] compact bit-order mismatch: diff ${pr.diff.toFixed(0)} vs reversed ${pr.diffAlt.toFixed(0)} (avg ${pr.avg.toFixed(0)})`, 'warn');
+        }
+      }
       session.hub.set(await sharp(out, { raw: { width: outW, height: outH, channels: 3 } })
         .jpeg({ quality: QUALITY }).toBuffer());
     }
@@ -192,8 +200,9 @@ async function setupStreamFmt(conn) {
     const isz = (session.ispSize || '').match(/(\d+)x(\d+)/);
     if (isz) { f.w = +isz[1]; f.h = +isz[2]; }
   }
-  if (!isp) await ensureUnpacked(conn, session.media.cif.plat);  // compact_test 只作用于本图 rkcif raw 通路
-  const pr = await probeBpl(conn, f.dev, f.w, f.h, f.id.replace(/U$/, ''), !isp);  // NV12 免 selection
+  const pr = await probeBpl(conn, f.dev, f.w, f.h, f.id, !isp);  // NV12 免 selection; RAW 全程不写 compact_test(默认紧凑布局)
+  if (!isp && pr.busy)                               // rkaiq fresh-boot 常驻持有 raw 节点
+    throw Error(`${f.dev} busy (held by rkaiq_3A_server?) — mainpath 流跑一次即放开: 面板先切 ISP 源出图, 再切回 raw`);
   if (pr.w !== f.w) {
     if (!isp)
       throw Error(`format negotiate failed: got ${pr.w} wide ≠ ${f.w} (video node busy?)`);
@@ -210,12 +219,13 @@ async function setupStreamFmt(conn) {
   } else {
     if (!pr.bpl)
       throw Error('BpL unreadable: get-fmt output missing "Bytes per Line"');
-    const expBpl = f.w * rawBytesPerSample(f.id);          // 8bit=1B/采样, 10/12bit 非紧凑=2B
+    const expBpl = rawRowBytes(f.id, f.w);                    // 紧凑期望 = ALIGN(w*bpp/8,256)
     if (pr.bpl !== expBpl)
       throw Error(`layout mismatch: BpL ${pr.bpl} ≠ expected ${expBpl}`
-        + ` (compact/unpacked 布局不符 — stream would be garbled)`);
+        + ` (非紧凑布局? is_compact 被改过 — stream would be garbled)`);
   }
   session.fmt = f;
+  session.rawProbed = false;                            // 新流重探位序(setupStreamFmt 全路径共用出口)
 }
 
 // 3A 零被动操作: webui 不做任何环境性的 rkaiq stop/start——被动搅动会坏管线态。

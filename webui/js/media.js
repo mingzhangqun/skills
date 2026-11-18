@@ -1,10 +1,10 @@
 'use strict';
 // media.js — 板端探测层(无状态, 显式传参): server.js 持会话与策略, 这里只"给连接问板子要事实"
 //   ① 发现: enumVideoDevs / probeMedia / cifMedia / sensorEntityOf
-//   ② 格式: probeFormats / probeModes / ensureUnpacked / probeBpl
+//   ② 格式: probeFormats / probeModes / probeBpl
 //   ③ 控制: enumSubdevCtrls(3A: webui 零操作, 任何 3A 侧操作都可能搅坏管线态)
 const { execOnce, sleep } = require('./util');
-const { rawBytesPerSample } = require('./decode');
+const { rawRowBytes } = require('./decode');
 
 // ============================================================================
 // ① 发现: 设备/拓扑/实体
@@ -62,7 +62,7 @@ async function probeMedia(conn, cam = 0, devs = []) {
   const ispGraphs = byMedia.map(m => [m, graphs[m]])
     .filter(([, g]) => g.entities.some(x => /^rkisp/.test(x)));
   const plat = (devs.find(d => d.node === res.cif.videoNode) || {}).plat || '';
-  res.cif.plat = plat || null;                        // 本图 rkcif 控制器 platform 名(compact_test 归属)
+  res.cif.plat = plat || null;                        // 本图 rkcif 控制器 platform 名(isp 配对键)
   const pair = plat && ispGraphs.find(([, g]) => g.entities.includes(plat));
   if (pair) res.isp = { media: pair[0], mainpath: pair[1].nodes['rkisp_mainpath'] || null,
                         cid: ispGraphs.findIndex(x => x[0] === pair[0]) };
@@ -91,14 +91,14 @@ async function probeFormats(conn, devs, videoNode) {
   const dev = videoNode || (devs.find(d => /^rkcif/.test(d.plat)) || {}).node;
   if (!dev) return null;
   const fmts = await execOnce(conn, `v4l2-ctl -d ${dev} --list-formats`);
-  // 10/12bit 走非紧凑(id 带 U 后缀, 2B/采样); 8bit 无紧凑概念(1B, 无 U)
+  // 10/12bit 走紧凑位流(驱动默认布局, 零板端写入, 全程不碰 compact_test); 8bit 1B/采样
   let fourcc = null;
   for (const re of [/'((?:RG|BA|GB|BG)12)'/, /'((?:RG|BA|GB|BG)10)'/, /'((?:RGGB|GRBG|GBRG|BA81))'/]) {
     const m = fmts.match(re);
     if (m) { fourcc = m[1]; break; }
   }
   if (!fourcc) return null;
-  return { id: /(?:10|12)$/.test(fourcc) ? `${fourcc}U` : fourcc, dev, w: 0, h: 0 };
+  return { id: fourcc, dev, w: 0, h: 0 };
 }
 
 // ISP 通路: rkisp mainpath 首节点 + NV12(尺寸由档位回读定, 此处只发现节点/格式)
@@ -128,20 +128,16 @@ async function probeModes(conn, media) {
   return [...seen.values()].sort((a, b) => a.w * a.h - b.w * b.h);
 }
 
-// 非紧凑布局: 本 cam 图所在 rkcif 控制器 compact_test 写 0(幂等, 重启后需重设)
-//   只写自己的控制器——流活跃中改写其他控制器会打断其流(rk3576 双实例并发实测);
-//   plat 缺省兜底=首控制器(历史单 cam 行为)
-async function ensureUnpacked(conn, plat) {
-  await execOnce(conn, plat
-    ? `echo 0 0 0 0 > /sys/devices/platform/${plat}/compact_test; true`
-    : 'P=$(ls /sys/devices/platform/*/compact_test 2>/dev/null | head -1); '
-      + '[ -n "$P" ] && echo 0 0 0 0 > $P || true');
-}
+// (ensureUnpacked 已退役: 曾经写 compact_test=0 换非紧凑布局——运行期写它会连坐 rkaiq
+//   喂 ISP 的流, ISP 永久紫噪仅板重启可救(rk3576 实测)。现解码端直接吃驱动默认紧凑位流,
+//   板端零写入)
 
-// 协商后读回 {宽,高,BpL,SizeImage}; 宽不符重试一次; sel=false 免 selection(NV12 最小干预)
+// 协商后读回 {宽,高,BpL,SizeImage,busy}; 宽不符重试一次; sel=false 免 selection(NV12 最小干预)
+//   set-fmt 的 stderr 并入输出(rkaiq 常驻占用节点时 S_FMT 报 busy, 不捕获则协商"假成功"
+//   而拉流 0 帧静默循环)
 async function probeBpl(conn, dev, w, h, fourcc, sel = true) {
   const neg = () => execOnce(conn,
-    `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} >/dev/null 2>&1`
+    `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} 2>&1 >/dev/null`
     + (sel ? `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1` : '')
     + `; v4l2-ctl -d ${dev} --get-fmt-video 2>/dev/null | grep -E "Width/Height|Bytes per Line|Size Image"`, 15000);
   const parse = s => ({
@@ -149,10 +145,12 @@ async function probeBpl(conn, dev, w, h, fourcc, sel = true) {
     h: +(s.match(/Width\/Height\s*:\s*\d+\/(\d+)/) || [])[1] || 0,
     bpl: +(s.match(/Bytes per Line\s*:\s*(\d+)/) || [])[1] || 0,
     sz: +(s.match(/Size Image\s*:\s*(\d+)/) || [])[1] || 0,
+    busy: /busy/i.test(s),
   });
   // 重试条件含 BpL 一致性: 换档后偶发"半应用格式态"(宽已新/stride 仍旧), 只查宽度会漏
-  const expBpl = fourcc === 'NV12' ? w : w * rawBytesPerSample(fourcc);   // RAW: 8bit=1B/采样, 10/12bit 非紧凑=2B
+  const expBpl = fourcc === 'NV12' ? w : rawRowBytes(fourcc, w);   // RAW: 紧凑 ALIGN(w*bpp/8,256)
   let r = parse(await neg());
+  if (r.busy) return r;                               // 占用重试无意义(fresh boot rkaiq 持节点)
   if (r.w !== w || r.bpl !== expBpl) { await sleep(2500); r = parse(await neg()); }
   return r;
 }
@@ -187,5 +185,5 @@ async function enumSubdevCtrls(conn, dev) {
 // --- 3A: webui 零操作(停 3A 函数已退役, 语义见文件头③注) ---
 
 module.exports = { enumVideoDevs, probeMedia, cifMedia, sensorEntityOf,
-                   probeFormats, probeIspFmt, probeModes, ensureUnpacked, probeBpl,
+                   probeFormats, probeIspFmt, probeModes, probeBpl,
                    enumSubdevCtrls };

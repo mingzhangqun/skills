@@ -6,9 +6,9 @@ const { sleep } = require('./util');
 
 class SshRawSource {
   // openChannel: async () => Readable(板端裸字节流); h/fmt 仅构造期消费(帧长推算), 不留存
-  constructor({ h, fmt = 'RG10U', stride, frameBytes, openChannel }) {
+  constructor({ h, fmt = 'RG10', stride, frameBytes, openChannel }) {
     this.openChannel = openChannel;
-    if (!/^(?:(?:RG|BA|GB|BG)(?:10|12)U|RGGB|GRBG|GBRG|BA81|NV12)$/.test(fmt)) throw new Error(`unsupported format ${fmt}`);
+    if (!/^(?:(?:RG|BA|GB|BG)(?:10|12)|RGGB|GRBG|GBRG|BA81|NV12)$/.test(fmt)) throw new Error(`unsupported format ${fmt}`);
     // stride 必传 probeBpl 实测值: 无推算兜底(替补掩盖解析失败; 0 → frameBytes=0 热空转)
     if (!stride) throw new Error('stride required (probeBpl measured BpL)');
     this.stride = stride;
@@ -73,9 +73,8 @@ class SshRawSource {
 // raw 显式 set-selection 全幅(残留小 crop + 大 set-fmt = 矛盾态);
 // NV12 免 selection(最小干预)。
 function ssh2Channel(conn, dev, w, h, fmt) {
-  const isp = fmt === 'NV12';
-  const fourcc = fmt.replace(/U$/, '');   // RG10U→板上 fourcc RG10(无 U 后缀); NV12 原样
-  const cmd = `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} >/dev/null 2>&1`
+  const isp = fmt === 'NV12';   // fmt 即板上 fourcc(紧凑布局下 10/12bit id 与 fourcc 同形)
+  const cmd = `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fmt} >/dev/null 2>&1`
     + (isp ? '' : `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1`)
     + `; exec v4l2-ctl -d ${dev} --stream-mmap=4 --stream-count=10000000 --stream-poll --stream-to=-`;
   return () => new Promise((resolve, reject) => {
