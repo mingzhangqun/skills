@@ -615,11 +615,11 @@ var require_media = __commonJS({
     async function enumVideoDevs2(conn) {
       const out = await execOnce2(
         conn,
-        'for d in /sys/class/video4linux/video*; do echo "$(basename $d)|$(cat $d/name)|$(basename $(readlink -f $d/device))"; done'
+        'cd /sys/class/video4linux && paste -d"|" <(ls -d video*) <(cat video*/name) <(readlink -f video*/device)'
       );
       return out.split("\n").map((ln) => {
         const m = ln.trim().match(/^(video\d+)\|(.+)\|(\S+)$/);
-        return m ? { node: `/dev/${m[1]}`, entity: m[2], plat: m[3] } : null;
+        return m ? { node: `/dev/${m[1]}`, entity: m[2], plat: m[3].split("/").pop() } : null;
       }).filter(Boolean);
     }
     async function probeMedia2(conn, cam = 0, devs = []) {
