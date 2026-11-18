@@ -35,10 +35,10 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);  // 初始/兜底尺寸, 实际档位以 sensor 回读为准
 const CAM = parseInt(arg('--cam', '0'));   // 多 cam 选图序号(probeMedia 按图收集, 单 cam 板=0 即唯一图)
 const QUALITY = parseInt(arg('--quality', '70'));
-// rkaiq 引擎拆管静默期: mainpath 停流后引擎 2-4s 才走完 sysctl_stop(rk3576 devkit journal 实测),
-// 期间 media-ctl 改 sensor 档会撞上半拆/半起管线 → sensor 时序损坏, ISP 输出永久紫噪雪花,
-// webui 重连/rkaiq 重启/慢速重换档/unbind-rebind 全都救不回(仅板重启)。留 4.5s 裕量
-const ISP_ENGINE_SETTLE_MS = 4500;
+// rkaiq 引擎拆管静默期(已归零, 2026-11-18 翻案): 4.5s 等待建立在"停流后改 sensor 档=紫噪"的
+//   旧归因上, 后续实验矩阵翻案——紫噪唯一根因是运行期写 compact_test(ensureUnpacked 已退役),
+//   sensor 换档单独/与流切换组合均健康。常量留 0 而非删逻辑: 若再现紫噪可一键恢复验证。
+const ISP_ENGINE_SETTLE_MS = 0;
 
 // 运行模式(启动定死, /api/status 下发前端): native = 设备上原生运行, conn 装 NativeConn(spawn/fs/net)
 const detectOnDevice = () => {                    // device-tree compatible 含 rockchip = 板上(host 无此文件)
