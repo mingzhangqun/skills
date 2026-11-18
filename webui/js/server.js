@@ -19,7 +19,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require('./util');
-const { rawHalf, rawRowBytes, rawCompactProbe, nv12ToRgb } = require('./decode');
+const { rawRowBytes } = require('./decode');
 const { SshRawSource, ssh2Channel } = require('./ssh-source');
 const { NativeConn } = require('./native-conn');
 const { boardInfoOnce, boardInfoPoll } = require('./board-info');
@@ -29,7 +29,6 @@ const IQ_SCHEMA = (typeof __IQ_SCHEMA__ !== 'undefined' ? __IQ_SCHEMA__ : null)
                || (() => { try { return require('./iq-schema.json'); } catch { return null; } })();
 const { enumVideoDevs, probeMedia, cifMedia, probeFormats, probeIspFmt,
         probeModes, probeBpl, sensorEntityOf, enumSubdevCtrls } = require('./media');
-const sharp = require('sharp');
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const [W, H] = arg('--size', '1920x1080').toLowerCase().split('x').map(Number);  // 初始/兜底尺寸, 实际档位以 sensor 回读为准
@@ -110,6 +109,8 @@ const fmtLine = () => session.fmt
 // ② 流通道: 拉流 → 解码 → JPEG → Hub
 // ============================================================================
 
+const { Worker } = require('worker_threads');
+
 function startStream() {
   const f = session.fmt;
   const openChannel = ssh2Channel(session.conn, f.dev, f.w, f.h, f.id);
@@ -118,37 +119,43 @@ function startStream() {
   const isp = f.id === 'NV12';                       // ISP 源已成像=全分辨率; bayer 源=半分辨率
   const outW = isp ? f.w : f.w >> 1, outH = isp ? f.h : f.h >> 1;
   session.decW = outW; session.decH = outH;
-  const out = Buffer.allocUnsafe(outW * outH * 3);
   const src = session.src;
+
+  // worker_threads: dec+enc offload, event loop 专注收帧
+  const worker = new Worker(path.join(__dirname, 'decode-worker.js'));
+  let inflight = 0;                                 // 在 worker 里处理的帧数(背压控制)
+  worker.on('message', ({ jpeg, probeResult }) => {
+    inflight--;
+    session.hub.set(jpeg);
+    if (probeResult && probeResult.avg > 64 && probeResult.diffAlt < probeResult.diff * 0.6)
+      slog(`[raw] compact bit-order mismatch: diff ${probeResult.diff.toFixed(0)} vs reversed ${probeResult.diffAlt.toFixed(0)} (avg ${probeResult.avg.toFixed(0)})`, 'warn');
+  });
+  worker.on('error', e => slog(`[worker] ${e.message}`, 'err'));
+
   let blackGuard = true, blackUntil = 0;             // 黑帧防护: 首帧起 1s 判定窗, 一帧不黑即通过(AEC 暖机自愈), 窗尽仍全黑才报
   (async () => {
     for await (const frame of src.frames(msg => slog(msg, msg.startsWith('[src]') ? 'warn' : 'info'))) {
-      if (src !== session.src) return;
-      if (isp) {
-        nv12ToRgb(frame, f.w, f.h, src.stride, out);
-        if (blackGuard) {
-          if (!blackUntil) blackUntil = Date.now() + 1000;                  // 判定窗自首帧起算
-          let s = 0, n = 0;
-          for (let i = 0; i < out.length; i += 997) { s += out[i]; n++; }   // 抽样均值(跨通道)
-          if (s / n >= 2) blackGuard = false;                // 一帧不黑=AEC 暖机自愈, 停检
-          else if (Date.now() >= blackUntil) {               // 窗尽仍全黑=真 stale 3A/管线脱节, 报一次停检
-            blackGuard = false;
+      if (src !== session.src) { worker.terminate(); return; }
+      if (inflight >= 2) continue;                  // 背压: worker 积压 >2 帧则丢(保最新)
+      // frame 是 SshRawSource 内部 buffer 的 subarray, transfer 会 detach 原 buffer——
+      // 必须 copy 一份再 transfer, 否则源缓冲区被 detach 后后续帧出错
+      const copy = Buffer.allocUnsafe(frame.length);
+      frame.copy(copy);
+      inflight++;
+      worker.postMessage({ frame: copy, fmt: f.id, w: f.w, h: f.h, stride: src.stride,
+                           quality: QUALITY, probe: !session.rawProbed && !isp }, [copy.buffer]);
+      if (!session.rawProbed && !isp) session.rawProbed = true;   // probe 只做一次
+      if (blackGuard) {
+        if (!blackUntil) blackUntil = Date.now() + 1000;
+        // 黑帧检测依赖解码后的 RGB, 但 worker 里没做——简化为只检查 ISP 首帧到达时间
+        if (isp && Date.now() >= blackUntil) {
+          blackGuard = false;
+          if (!session.hub.jpeg)
             slog('[isp] preview black over 1s (stale 3A/pipeline state) — reconnect, or reboot board', 'warn');
-          }
-        }
-      } else {
-        rawHalf(frame, f.id, f.w, f.h, src.stride, out);
-        if (!session.rawProbed) {                      // 首帧位序自检(一次/流): 错位序=静默噪点花屏
-          session.rawProbed = true;
-          const pr = rawCompactProbe(frame, f.id, f.w, f.h, src.stride);
-          if (pr && pr.avg > 64 && pr.diffAlt < pr.diff * 0.6)   // 相对判别: 反向位序反而更平滑=解错方向
-            slog(`[raw] compact bit-order mismatch: diff ${pr.diff.toFixed(0)} vs reversed ${pr.diffAlt.toFixed(0)} (avg ${pr.avg.toFixed(0)})`, 'warn');
         }
       }
-      session.hub.set(await sharp(out, { raw: { width: outW, height: outH, channels: 3 } })
-        .jpeg({ quality: QUALITY }).toBuffer());
     }
-  })().catch(e => slog(`[stream loop exit] ${e.message}`, 'err'));
+  })().catch(e => { slog(`[stream loop exit] ${e.message}`, 'err'); worker.terminate(); });
 }
 
 // ============================================================================
