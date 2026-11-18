@@ -27,9 +27,9 @@ var init_define_IQ_SCHEMA = __esm({
   }
 });
 
-// webui/js/util.js
+// util.js
 var require_util = __commonJS({
-  "webui/js/util.js"(exports2, module2) {
+  "util.js"(exports2, module2) {
     "use strict";
     init_define_IQ_SCHEMA();
     var fs2 = require("fs");
@@ -121,74 +121,36 @@ var require_util = __commonJS({
   }
 });
 
-// webui/js/decode.js
+// decode.js
 var require_decode = __commonJS({
-  "webui/js/decode.js"(exports2, module2) {
+  "decode.js"(exports2, module2) {
     "use strict";
     init_define_IQ_SCHEMA();
     var RAW_HALF = {
-      RG10: [2, 2, 0],
-      BG10: [2, 2, 1],
-      GB10: [2, 2, 2],
-      BA10: [2, 2, 3],
-      RG12: [2, 4, 0],
-      BG12: [2, 4, 1],
-      GB12: [2, 4, 2],
-      BA12: [2, 4, 3],
-      RGGB: [1, 0, 0],
-      BA81: [1, 0, 1],
-      GBRG: [1, 0, 2],
-      GRBG: [1, 0, 3]
+      RG10: [10, 2, 0],
+      BG10: [10, 2, 1],
+      GB10: [10, 2, 2],
+      BA10: [10, 2, 3],
+      RG12: [12, 4, 0],
+      BG12: [12, 4, 1],
+      GB12: [12, 4, 2],
+      BA12: [12, 4, 3],
+      RGGB: [8, 0, 0],
+      BA81: [8, 0, 1],
+      GBRG: [8, 0, 2],
+      GRBG: [8, 0, 3]
     };
-    function rawBytesPerSample2(id) {
-      const f = RAW_HALF[String(id).replace(/U$/, "")];
-      return f ? f[0] : 0;
+    function rawRowBytes2(id, w) {
+      const f = RAW_HALF[id];
+      return f ? Math.ceil(Math.floor(w * f[0] / 8) / 256) * 256 : 0;
     }
     function rawHalf2(srcBuf, id, w, h, stride, out) {
-      const F = RAW_HALF[String(id).replace(/U$/, "")];
+      const F = RAW_HALF[id];
       if (!F) throw Error(`unsupported raw format ${id}`);
-      const [B, sh, ord] = F;
+      const [bpp, sh, ord] = F;
       const qw = w >> 1, qh = h >> 1;
       let p = 0;
-      if (B === 2) {
-        const u16 = new Uint16Array(srcBuf.buffer, srcBuf.byteOffset, srcBuf.byteLength >> 1);
-        const spw = stride >> 1;
-        for (let y = 0; y < qh; y++) {
-          const r0 = y * 2 * spw, r1 = r0 + spw;
-          for (let x = 0; x < qw; x++, p += 3) {
-            const c = x * 2;
-            const c00 = u16[r0 + c], c01 = u16[r0 + c + 1], c10 = u16[r1 + c], c11 = u16[r1 + c + 1];
-            let R, G, Bl;
-            switch (ord) {
-              case 0:
-                R = c00 >> sh;
-                G = c01 + c10 >> sh + 1;
-                Bl = c11 >> sh;
-                break;
-              // RGGB
-              case 1:
-                R = c11 >> sh;
-                G = c01 + c10 >> sh + 1;
-                Bl = c00 >> sh;
-                break;
-              // BGGR
-              case 2:
-                R = c10 >> sh;
-                G = c00 + c11 >> sh + 1;
-                Bl = c01 >> sh;
-                break;
-              // GBRG
-              default:
-                R = c01 >> sh;
-                G = c00 + c11 >> sh + 1;
-                Bl = c10 >> sh;
-            }
-            out[p] = R;
-            out[p + 1] = G;
-            out[p + 2] = Bl;
-          }
-        }
-      } else {
+      if (bpp === 8) {
         for (let y = 0; y < qh; y++) {
           const r0 = y * 2 * stride, r1 = r0 + stride;
           for (let x = 0; x < qw; x++, p += 3) {
@@ -221,8 +183,70 @@ var require_decode = __commonJS({
             out[p + 2] = Bl;
           }
         }
+        return out;
+      }
+      const mask = (1 << bpp) - 1;
+      for (let y = 0; y < qh; y++) {
+        const r0 = y * 2 * stride, r1 = r0 + stride;
+        for (let x = 0; x < qw; x++, p += 3) {
+          const b0 = x * 2 * bpp, b1 = b0 + bpp;
+          const j0 = b0 >> 3, j1 = b1 >> 3, s0 = b0 & 7, s1 = b1 & 7;
+          const c00 = (srcBuf[r0 + j0] | srcBuf[r0 + j0 + 1] << 8 | srcBuf[r0 + j0 + 2] << 16) >> s0 & mask;
+          const c01 = (srcBuf[r0 + j1] | srcBuf[r0 + j1 + 1] << 8 | srcBuf[r0 + j1 + 2] << 16) >> s1 & mask;
+          const c10 = (srcBuf[r1 + j0] | srcBuf[r1 + j0 + 1] << 8 | srcBuf[r1 + j0 + 2] << 16) >> s0 & mask;
+          const c11 = (srcBuf[r1 + j1] | srcBuf[r1 + j1 + 1] << 8 | srcBuf[r1 + j1 + 2] << 16) >> s1 & mask;
+          let R, G, Bl;
+          switch (ord) {
+            case 0:
+              R = c00 >> sh;
+              G = c01 + c10 >> sh + 1;
+              Bl = c11 >> sh;
+              break;
+            // RGGB
+            case 1:
+              R = c11 >> sh;
+              G = c01 + c10 >> sh + 1;
+              Bl = c00 >> sh;
+              break;
+            // BGGR
+            case 2:
+              R = c10 >> sh;
+              G = c00 + c11 >> sh + 1;
+              Bl = c01 >> sh;
+              break;
+            // GBRG
+            default:
+              R = c01 >> sh;
+              G = c00 + c11 >> sh + 1;
+              Bl = c10 >> sh;
+          }
+          out[p] = R;
+          out[p + 1] = G;
+          out[p + 2] = Bl;
+        }
       }
       return out;
+    }
+    function rawCompactProbe2(srcBuf, id, w, h, stride) {
+      const F = RAW_HALF[id];
+      if (!F || F[0] === 8) return null;
+      const bpp = F[0], mask = (1 << bpp) - 1, drop = 24 - bpp;
+      const row = (h >> 1) * stride;
+      const step = Math.max(2, (w >> 1) / 256 | 0) * 2;
+      let s = 0, d = 0, dAlt = 0, c = 0;
+      for (let k = 0; k + 2 < w; k += step) {
+        const i0 = row + (k * bpp >> 3), i1 = row + ((k + 2) * bpp >> 3);
+        const s0 = k * bpp & 7, s1 = (k + 2) * bpp & 7;
+        const v0 = srcBuf[i0] | srcBuf[i0 + 1] << 8 | srcBuf[i0 + 2] << 16;
+        const v1 = srcBuf[i1] | srcBuf[i1 + 1] << 8 | srcBuf[i1 + 2] << 16;
+        const l0 = v0 >> s0 & mask, l1 = v1 >> s1 & mask;
+        const m0 = v0 >> drop - s0 & mask, m1 = v1 >> drop - s1 & mask;
+        s += l0;
+        d += Math.abs(l1 - l0);
+        dAlt += Math.abs(m1 - m0);
+        c++;
+      }
+      return c ? { avg: s / c, diff: d / c, diffAlt: dAlt / c } : null;
     }
     function nv12ToRgb2(srcBuf, w, h, stride, out) {
       const uvOff = stride * h;
@@ -242,21 +266,21 @@ var require_decode = __commonJS({
       }
       return out;
     }
-    module2.exports = { rawHalf: rawHalf2, rawBytesPerSample: rawBytesPerSample2, nv12ToRgb: nv12ToRgb2 };
+    module2.exports = { rawHalf: rawHalf2, rawRowBytes: rawRowBytes2, rawCompactProbe: rawCompactProbe2, nv12ToRgb: nv12ToRgb2 };
   }
 });
 
-// webui/js/ssh-source.js
+// ssh-source.js
 var require_ssh_source = __commonJS({
-  "webui/js/ssh-source.js"(exports2, module2) {
+  "ssh-source.js"(exports2, module2) {
     "use strict";
     init_define_IQ_SCHEMA();
     var { sleep: sleep2 } = require_util();
     var SshRawSource2 = class {
       // openChannel: async () => Readable(板端裸字节流); h/fmt 仅构造期消费(帧长推算), 不留存
-      constructor({ h, fmt = "RG10U", stride, frameBytes, openChannel }) {
+      constructor({ h, fmt = "RG10", stride, frameBytes, openChannel }) {
         this.openChannel = openChannel;
-        if (!/^(?:(?:RG|BA|GB|BG)(?:10|12)U|RGGB|GRBG|GBRG|BA81|NV12)$/.test(fmt)) throw new Error(`unsupported format ${fmt}`);
+        if (!/^(?:(?:RG|BA|GB|BG)(?:10|12)|RGGB|GRBG|GBRG|BA81|NV12)$/.test(fmt)) throw new Error(`unsupported format ${fmt}`);
         if (!stride) throw new Error("stride required (probeBpl measured BpL)");
         this.stride = stride;
         this.frameBytes = frameBytes || (fmt === "NV12" ? stride * h * 3 >> 1 : stride * h);
@@ -341,8 +365,7 @@ var require_ssh_source = __commonJS({
     };
     function ssh2Channel2(conn, dev, w, h, fmt) {
       const isp = fmt === "NV12";
-      const fourcc = fmt.replace(/U$/, "");
-      const cmd = `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} >/dev/null 2>&1` + (isp ? "" : `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1`) + `; exec v4l2-ctl -d ${dev} --stream-mmap=4 --stream-count=10000000 --stream-poll --stream-to=-`;
+      const cmd = `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fmt} >/dev/null 2>&1` + (isp ? "" : `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1`) + `; exec v4l2-ctl -d ${dev} --stream-mmap=4 --stream-count=10000000 --stream-poll --stream-to=-`;
       return () => new Promise((resolve, reject) => {
         conn.exec(cmd, (err, chan) => err ? reject(err) : resolve(chan));
       });
@@ -351,9 +374,9 @@ var require_ssh_source = __commonJS({
   }
 });
 
-// webui/js/native-conn.js
+// native-conn.js
 var require_native_conn = __commonJS({
-  "webui/js/native-conn.js"(exports2, module2) {
+  "native-conn.js"(exports2, module2) {
     "use strict";
     init_define_IQ_SCHEMA();
     var { spawn } = require("child_process");
@@ -418,9 +441,9 @@ var require_native_conn = __commonJS({
   }
 });
 
-// webui/js/board-info.js
+// board-info.js
 var require_board_info = __commonJS({
-  "webui/js/board-info.js"(exports2, module2) {
+  "board-info.js"(exports2, module2) {
     "use strict";
     init_define_IQ_SCHEMA();
     var { execOnce: execOnce2, sleep: sleep2 } = require_util();
@@ -488,9 +511,9 @@ var require_board_info = __commonJS({
   }
 });
 
-// webui/js/iq.js
+// iq.js
 var require_iq = __commonJS({
-  "webui/js/iq.js"(exports2, module2) {
+  "iq.js"(exports2, module2) {
     "use strict";
     init_define_IQ_SCHEMA();
     var { execOnce: execOnce2 } = require_util();
@@ -501,13 +524,15 @@ var require_iq = __commonJS({
       }
       err ? rej(err) : res();
     })));
-    var IQ_LOG_CMD = "{ journalctl -b 0 --no-pager 2>/dev/null; dmesg 2>/dev/null; logread 2>/dev/null;  tail -n 500 /var/log/messages 2>/dev/null; } | grep rk_aiq_uapi_sysctl_init | tail -1";
-    async function probeIq2(conn) {
+    var IQ_LOG_CMD = "{ journalctl -b 0 --no-pager 2>/dev/null; dmesg 2>/dev/null; logread 2>/dev/null;  tail -n 500 /var/log/messages 2>/dev/null; } | grep 'rk_aiq_uapi2\\?_sysctl_init' | tail -8";
+    async function probeIq2(conn, cid = 0) {
       const out = { files: [], loaded: null, note: null };
-      const [ls, line] = await Promise.all([
+      const [ls, log] = await Promise.all([
         execOnce2(conn, "ls -1 /etc/iqfiles/ 2>/dev/null", 1e4),
         execOnce2(conn, IQ_LOG_CMD, 2e4)
       ]);
+      const lines = log.split("\n").map((s) => s.trim()).filter(Boolean);
+      const line = lines.filter((l) => l.includes(`cid[${cid}]`)).pop() || lines[lines.length - 1] || "";
       out.files = ls.split("\n").map((x) => x.trim()).filter((x) => x && !/\.bak/.test(x));
       const m = line.match(/iq:\s*(\S+)/);
       if (!m) {
@@ -573,37 +598,31 @@ var require_iq = __commonJS({
   }
 });
 
-// webui/js/iq-schema.json
+// iq-schema.json
 var require_iq_schema = __commonJS({
-  "webui/js/iq-schema.json"(exports2, module2) {
+  "iq-schema.json"(exports2, module2) {
     module2.exports = { _meta: { generated: "2026-10-19", source: "rkaiq include/iq_parser_v2 headers", hot_prefixes: ["ae_", "wb_", "ablc", "lut3d", "adegamma", "agic_", "debayer", "demosaic", "amerge", "merge", "adrc", "drc", "agamma", "gamma", "adehaze", "dehaze", "adpcc", "dpc", "aldch", "ldch", "cproc", "cp", "ie", "lsc", "bayernr", "bayer2dnr", "bayertnr", "ynr", "cnr", "sharp", "cac", "af_", "gain_", "csm", "cgc", "ccm_", "yuvme_", "argbir", "rgbir", "ldc"], enums: 77, structs: 858, fixed: { "sensor_calib/resolution": "mode resolution, must match sensor mode (datasheet)", "sensor_calib/Gain2Reg": "vendor gain\u2192register formula (datasheet; Sony = NONLINEAR_DB)", "sensor_calib/Time2Reg": "time\u2194line-count conversion (generic default, vendor: rarely changed)", "sensor_calib/CISGainSet": "again/dgain range (datasheet; wrong \u2192 wrong gain ceiling)", "sensor_calib/CISTimeSet": "exposure line timing (datasheet; wrong \u2192 underflow at low exposure)", "sensor_calib/CISHdrSet": "HDR frame mode = hardware capability (datasheet)", "sensor_calib/CISDcgSet": "DCG support = hardware capability (datasheet)", "sensor_calib/CISExpUpdate": "exposure update latency in frames (datasheet; wrong \u2192 exposure flicker)", "sensor_calib/CISHdrMultSet": "HDR multi-frame gain register layer (datasheet)", "sensor_calib/iso_list": "ISO step table (calibration companion)", "ae_calib/CommCtrl/HistStatsMode": "histogram stats channel (pipeline companion)", "ae_calib/CommCtrl/RawStatsMode": "RAW stats channel (pipeline companion)", "ae_calib/CommCtrl/YRangeMode": "Y range full/limited (matches sensor bit depth)", "ae_calib/CommCtrl/AecWinScale": "AE stats window (default full)", "ae_calib/CommCtrl/AecEnvLvCalib": "EnvLv calibration coefficient (calibration product)", "ae_calib/SyncTest": "sync test path (not a product feature)", "ae_calib/IrisCtrl": "iris control (module has no iris hardware)", "wb_v21/autoPara/rgb2TcsPara": "RGB\u2192TCS colorspace matrix (fixed math)", "wb_v21/autoPara/rgb2RotationYuvMat": "RGB\u2192YUV rotation matrix (fixed math)", "wb_v21/autoPara/mainWindow": "AWB stats window (default full)", "wb_v21/autoPara/downScaleMode": "stats downscale mode (pipeline companion)", "wb_v21/autoPara/blkMeasureMode": "block stats mode (pipeline companion)", "ccm_calib/TuningPara/matrixAll": "3x3 color matrix = calibration product (vendor: don't hand-edit; for color cast check AWB/BLC first)", "agamma_calib_v11/GammaTuningPara/Gamma_out_segnum": "curve interpolation type (structural choice)" } }, sensor_calib: { "resolution/width": { r: [0, 65535], s: 1 }, "resolution/height": { r: [0, 65535], s: 1 }, "Gain2Reg/GainMode": { e: ["EXPGAIN_MODE_LINEAR", "EXPGAIN_MODE_NONLINEAR_DB"] }, "Gain2Reg/GainRange_len": { r: [7, 70], s: 1 }, "Gain2Reg/GainRange": { r: [-65535, 65535], s: 9999999999999999e-20, a: true }, "Gain2Reg/GainRegDBUnit": { r: [0, 1], s: 9999999999999999e-20 }, "Time2Reg/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, "CISGainSet/CISAgainRange/Min": { r: [0, 65535], s: 1e-3 }, "CISGainSet/CISAgainRange/Max": { r: [0, 65535], s: 1e-3 }, "CISGainSet/CISExtraAgainRange/Min": { r: [0, 65535], s: 1e-3 }, "CISGainSet/CISExtraAgainRange/Max": { r: [0, 65535], s: 1e-3 }, "CISGainSet/CISDgainRange/Min": { r: [0, 65535], s: 1e-3 }, "CISGainSet/CISDgainRange/Max": { r: [0, 65535], s: 1e-3 }, "CISGainSet/CISIspDgainRange/Min": { r: [0, 65535], s: 1e-3 }, "CISGainSet/CISIspDgainRange/Max": { r: [0, 65535], s: 1e-3 }, "CISGainSet/CISHdrGainIndSetEn": { b: 1 }, "CISTimeSet/Linear/CISLinTimeRegMaxFac/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, "CISTimeSet/Linear/CISTimeRegOdevity/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, "CISTimeSet/Linear/CISTimeLinePerReg": { r: [0, 100], s: 1e-3 }, "CISTimeSet/Linear/CISTimeOffsetUs": { r: [-65535, 65535], s: 1e-3 }, "CISTimeSet/Hdr/#/name": { e: ["HDR_TWO_FRAME", "HDR_THREE_FRAME"] }, "CISTimeSet/Hdr/#/CISTimeRegUnEqualEn": { b: 1 }, "CISTimeSet/Hdr/#/CISHdrTimeRegSumFac/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, "CISTimeSet/Hdr/#/CISTimeRegOdevity/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, "CISTimeSet/Hdr/#/CISTimeLinePerReg": { r: [0, 100], s: 1e-3 }, "CISTimeSet/Hdr/#/CISTimeOffsetUs/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, "CISHdrSet/hdr_en": { b: 1 }, "CISHdrSet/hdr_mode": { e: ["RK_AIQ_ISP_HDR_MODE_2_FRAME_HDR", "RK_AIQ_ISP_HDR_MODE_2_LINE_HDR", "RK_AIQ_ISP_HDR_MODE_2_BUILTIN", "RK_AIQ_ISP_HDR_MODE_3_FRAME_HDR", "RK_AIQ_ISP_HDR_MODE_3_LINE_HDR", "RK_AIQ_ISP_HDR_MODE_3_BUILTIN"] }, "CISHdrSet/line_mode": { e: ["RKAIQ_SENSOR_HDR_MODE_STAGGER", "RKAIQ_SENSOR_HDR_MODE_DCG", "RKAIQ_SENSOR_HDR3_DCG_VS", "RKAIQ_SENSOR_HDR3_DCG_SPD", "RKAIQ_SENSOR_HDR3_STA", "RKAIQ_SENSOR_HDR3_DCG_LOFIC", "RKAIQ_SENSOR_HDR3_LCG_LOFIC_VS"] }, "CISDcgSet/Linear/support_en": { b: 1 }, "CISDcgSet/Linear/dcg_optype": { e: ["RK_AIQ_OP_MODE_AUTO", "RK_AIQ_OP_MODE_MANUAL"] }, "CISDcgSet/Linear/dcg_mode/Coeff": { r: [-65535, 65535], s: 1, a: true }, "CISDcgSet/Linear/dcg_ratio": { r: [1, 100], s: 0.01 }, "CISDcgSet/Linear/sync_switch": { b: 1 }, "CISDcgSet/Linear/lcg2hcg_gain_th": { r: [1, 4096], s: 0.01 }, "CISDcgSet/Linear/hcg2lcg_gain_th": { r: [1, 4096], s: 0.01 }, "CISDcgSet/Hdr/support_en": { b: 1 }, "CISDcgSet/Hdr/dcg_optype": { e: ["RK_AIQ_OP_MODE_AUTO", "RK_AIQ_OP_MODE_MANUAL"] }, "CISDcgSet/Hdr/dcg_mode/Coeff": { r: [-65535, 65535], s: 1, a: true }, "CISDcgSet/Hdr/dcg_ratio": { r: [1, 100], s: 0.01 }, "CISDcgSet/Hdr/sync_switch": { b: 1 }, "CISDcgSet/Hdr/lcg2hcg_gain_th": { r: [1, 4096], s: 0.01 }, "CISDcgSet/Hdr/hcg2lcg_gain_th": { r: [1, 4096], s: 0.01 }, "CISExpUpdate/Linear/time_update": { r: [0, 10], s: 1 }, "CISExpUpdate/Linear/gain_update": { r: [0, 10], s: 1 }, "CISExpUpdate/Linear/dcg_update": { r: [0, 10], s: 1 }, "CISExpUpdate/Hdr/time_update": { r: [0, 10], s: 1 }, "CISExpUpdate/Hdr/gain_update": { r: [0, 10], s: 1 }, "CISExpUpdate/Hdr/dcg_update": { r: [0, 10], s: 1 }, CISMinFps: { r: [1, 100], s: 0.01 }, CISFlip: { r: [0, 3], s: 1 }, iso_list: { r: [0, 2048e3], s: 0.1, a: true }, "CISHdrMultSet/#/ExpMode": { e: ["RKAIQ_SENSOR_HDR_MODE_STAGGER", "RKAIQ_SENSOR_HDR_MODE_DCG", "RKAIQ_SENSOR_HDR3_DCG_VS", "RKAIQ_SENSOR_HDR3_DCG_SPD", "RKAIQ_SENSOR_HDR3_STA", "RKAIQ_SENSOR_HDR3_DCG_LOFIC", "RKAIQ_SENSOR_HDR3_LCG_LOFIC_VS"] }, "CISHdrMultSet/#/CISFrmBit": { e: ["LFRM_USE_10BIT", "LFRM_USE_12BIT"] }, "CISHdrMultSet/#/CISGainSet/CISAgainRange/Min": { r: [0, 65535], s: 1e-3, a: true }, "CISHdrMultSet/#/CISGainSet/CISAgainRange/Max": { r: [0, 65535], s: 1e-3, a: true }, "CISHdrMultSet/#/CISGainSet/CISDgainRange/Min": { r: [0, 65535], s: 1e-3, a: true }, "CISHdrMultSet/#/CISGainSet/CISDgainRange/Max": { r: [0, 65535], s: 1e-3, a: true }, "CISHdrMultSet/#/CISGainSet/CISDcgMode/Coeff": { r: [-65535, 65535], s: 1, a: true }, "CISHdrMultSet/#/CISGainSet/CISDgainRegIndSetEn/Coeff": { r: [-65535, 65535], s: 1, a: true }, "CISHdrMultSet/#/CISGainSet/CISDGain2Reg/GainMode": { e: ["EXPGAIN_MODE_LINEAR", "EXPGAIN_MODE_NONLINEAR_DB"] }, "CISHdrMultSet/#/CISGainSet/CISDGain2Reg/GainRange_len": { r: [7, 70], s: 1 }, "CISHdrMultSet/#/CISGainSet/CISDGain2Reg/GainRange": { r: [-65535, 65535], s: 9999999999999999e-20, a: true }, "CISHdrMultSet/#/CISGainSet/CISDGain2Reg/GainRegDBUnit": { r: [0, 1], s: 9999999999999999e-20 }, "CISHdrMultSet/#/CISGainSet/CISHdrGainIndSetEn": { b: 1 }, "CISHdrMultSet/#/CISTimeSet/CISTimeRegUnEqualEn": { b: 1 }, "CISHdrMultSet/#/CISTimeSet/CISHdrTimeRegSumFac/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, "CISHdrMultSet/#/CISTimeSet/CISTimeRegOdevity/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, "CISHdrMultSet/#/CISTimeSet/CISTimeLinePerReg": { r: [0, 100], s: 1e-3 }, "CISHdrMultSet/#/CISTimeSet/CISTimeOffsetUs/fCoeff": { r: [-65535, 65535], s: 1e-6, a: true }, CISHdrMultSet_len: { r: [0, 10], s: 1 } }, ae_calib: { "CommCtrl/Enable": { b: 1 }, "CommCtrl/AecRunInterval": { r: [0, 255], s: 1 }, "CommCtrl/AecOpType": { e: ["RK_AIQ_OP_MODE_AUTO", "RK_AIQ_OP_MODE_MANUAL"] }, "CommCtrl/HistStatsMode": { e: ["CAM_HISTV2_MODE_RGB_COMBINED", "CAM_HISTV2_MODE_R", "CAM_HISTV2_MODE_G", "CAM_HISTV2_MODE_B", "CAM_HISTV2_MODE_Y"] }, "CommCtrl/RawStatsMode": { e: ["CAM_RAWSTATSV2_MODE_R", "CAM_RAWSTATSV2_MODE_G", "CAM_RAWSTATSV2_MODE_B", "CAM_RAWSTATSV2_MODE_Y"] }, "CommCtrl/YRangeMode": { e: ["CAM_YRANGEV2_MODE_FULL", "CAM_YRANGEV2_MODE_LIMITED"] }, "CommCtrl/AecGridWeight": { r: [0, 32], s: 1, a: true }, "CommCtrl/AecManualCtrl/LinearAE/ManualTimeEn": { b: 1 }, "CommCtrl/AecManualCtrl/LinearAE/ManualGainEn": { b: 1 }, "CommCtrl/AecManualCtrl/LinearAE/ManualIspDgainEn": { b: 1 }, "CommCtrl/AecManualCtrl/LinearAE/TimeValue": { r: [0, 1], s: 1e-6 }, "CommCtrl/AecManualCtrl/LinearAE/GainValue": { r: [1, 4096], s: 1e-3 }, "CommCtrl/AecManualCtrl/LinearAE/IspDGainValue": { r: [1, 4096], s: 1e-3 }, "CommCtrl/AecManualCtrl/HdrAE/ManualTimeEn": { b: 1 }, "CommCtrl/AecManualCtrl/HdrAE/ManualGainEn": { b: 1 }, "CommCtrl/AecManualCtrl/HdrAE/ManualIspDgainEn": { b: 1 }, "CommCtrl/AecManualCtrl/HdrAE/TimeValue": { r: [0, 1], s: 1e-6, a: true }, "CommCtrl/AecManualCtrl/HdrAE/GainValue": { r: [1, 4096], s: 1e-3, a: true }, "CommCtrl/AecManualCtrl/HdrAE/IspDGainValue": { r: [1, 4096], s: 1e-3, a: true }, "CommCtrl/AecSpeed/SmoothEn": { b: 1 }, "CommCtrl/AecSpeed/DampOver": { r: [0, 1], s: 0.01 }, "CommCtrl/AecSpeed/DampUnder": { r: [0, 1], s: 0.01 }, "CommCtrl/AecSpeed/DampDark2Bright": { r: [0, 1], s: 0.01 }, "CommCtrl/AecSpeed/DampBright2Dark": { r: [0, 1], s: 0.01 }, "CommCtrl/AecSpeed/DyDamp/DyDampEn": { b: 1 }, "CommCtrl/AecSpeed/DyDamp/SlowOPType": { e: ["RK_AIQ_OP_MODE_AUTO", "RK_AIQ_OP_MODE_MANUAL"] }, "CommCtrl/AecSpeed/DyDamp/SlowRange": { r: [0, 100], s: 0.01 }, "CommCtrl/AecSpeed/DyDamp/SlowDamp": { r: [0, 1], s: 0.01 }, "CommCtrl/AecDelay/DelayType": { e: ["DELAY_TYPE_FRAME", "DELAY_TYPE_TIME"] }, "CommCtrl/AecDelay/BlackDelay": { r: [0, 255], s: 1 }, "CommCtrl/AecDelay/WhiteDelay": { r: [0, 255], s: 1 }, "CommCtrl/AecFrameRateMode/isFpsFix": { b: 1 }, "CommCtrl/AecFrameRateMode/FpsValue": { r: [0, 1024], s: 0.1 }, "CommCtrl/AecAntiFlicker/enable": { b: 1 }, "CommCtrl/AecAntiFlicker/Frequency": { e: ["AECV2_FLICKER_FREQUENCY_OFF", "AECV2_FLICKER_FREQUENCY_50HZ", "AECV2_FLICKER_FREQUENCY_60HZ", "AECV2_FLICKER_FREQUENCY_AUTO"] }, "CommCtrl/AecAntiFlicker/Mode": { e: ["AECV2_ANTIFLICKER_AUTO_MODE", "AECV2_ANTIFLICKER_NORMAL_MODE"] }, "CommCtrl/AecEnvLvCalib/Enable": { b: 1 }, "CommCtrl/AecEnvLvCalib/CalibFNumber": { r: [0, 256], s: 0.01 }, "CommCtrl/AecEnvLvCalib/CurveCoeff": { r: [-1024, 1024], s: 9999999999999999e-21, a: true }, "CommCtrl/AecWinScale/InRawWinScale/h_offs": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/InRawWinScale/v_offs": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/InRawWinScale/h_size": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/InRawWinScale/v_size": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/TmoRawWinScale/h_offs": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/TmoRawWinScale/v_offs": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/TmoRawWinScale/h_size": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/TmoRawWinScale/v_size": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/YuvWinScale/h_offs": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/YuvWinScale/v_offs": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/YuvWinScale/h_size": { r: [0, 1], s: 0.01 }, "CommCtrl/AecWinScale/YuvWinScale/v_size": { r: [0, 1], s: 0.01 }, "LinearAeCtrl/RawStatsEn": { b: 1 }, "LinearAeCtrl/ToleranceIn": { r: [0, 100], s: 0.01 }, "LinearAeCtrl/ToleranceOut": { r: [0, 100], s: 0.01 }, "LinearAeCtrl/Evbias": { r: [-500, 500], s: 0.01 }, "LinearAeCtrl/StrategyMode": { e: ["AECV2_STRATEGY_MODE_LOWLIGHT", "AECV2_STRATEGY_MODE_HIGHLIGHT"] }, "LinearAeCtrl/InitExp/InitTimeValue": { r: [0, 1], s: 1e-6 }, "LinearAeCtrl/InitExp/InitGainValue": { r: [1, 4096], s: 1e-3 }, "LinearAeCtrl/InitExp/InitIspDGainValue": { r: [1, 4096], s: 1e-3 }, "LinearAeCtrl/InitExp/InitPIrisGainValue": { r: [1, 4096], s: 1 }, "LinearAeCtrl/InitExp/InitDCIrisDutyValue": { r: [0, 100], s: 1 }, "LinearAeCtrl/InitExp/InitHDCIrisTargetValue": { r: [0, 1023], s: 1 }, "LinearAeCtrl/Route/TimeDot": { r: [0, 1], s: 1e-6, a: true }, "LinearAeCtrl/Route/GainDot": { r: [1, 4096], s: 1e-3, a: true }, "LinearAeCtrl/Route/IspDGainDot": { r: [1, 4096], s: 1e-3, a: true }, "LinearAeCtrl/Route/PIrisDot": { r: [1, 4096], s: 1, a: true }, "LinearAeCtrl/DySetpoint/ExpLevel": { r: [0, 4096], s: 9999999999999999e-21, a: true }, "LinearAeCtrl/DySetpoint/DySetpoint": { r: [0, 255], s: 0.01, a: true }, "LinearAeCtrl/BackLightCtrl/Enable": { b: 1 }, "LinearAeCtrl/BackLightCtrl/StrBias": { r: [-500, 500], s: 0.01 }, "LinearAeCtrl/BackLightCtrl/MeasArea": { e: ["AECV2_MEASURE_AREA_AUTO", "AECV2_MEASURE_AREA_UP", "AECV2_MEASURE_AREA_BOTTOM", "AECV2_MEASURE_AREA_LEFT", "AECV2_MEASURE_AREA_RIGHT", "AECV2_MEASURE_AREA_CENTER"] }, "LinearAeCtrl/BackLightCtrl/OEROILowTh": { r: [0, 255], s: 0.01 }, "LinearAeCtrl/BackLightCtrl/LumaDistTh": { r: [0, 100], s: 0.01 }, "LinearAeCtrl/BackLightCtrl/LvLowTh": { r: [0, 100], s: 9999999999999999e-20 }, "LinearAeCtrl/BackLightCtrl/LvHighTh": { r: [0, 100], s: 9999999999999999e-20 }, "LinearAeCtrl/BackLightCtrl/BacklitSetPoint/ExpLevel": { r: [0, 4096], s: 9999999999999999e-21, a: true }, "LinearAeCtrl/BackLightCtrl/BacklitSetPoint/NonOEPdfTh": { r: [0, 1], s: 0.01, a: true }, "LinearAeCtrl/BackLightCtrl/BacklitSetPoint/LowLightPdfTh": { r: [0, 1], s: 0.01, a: true }, "LinearAeCtrl/BackLightCtrl/BacklitSetPoint/TargetLLLuma": { r: [0, 255], s: 0.01, a: true }, "LinearAeCtrl/OverExpCtrl/Enable": { b: 1 }, "LinearAeCtrl/OverExpCtrl/StrBias": { r: [-500, 500], s: 0.01 }, "LinearAeCtrl/OverExpCtrl/MaxWeight": { r: [0, 20], s: 0.01 }, "LinearAeCtrl/OverExpCtrl/HighLightTh": { r: [0, 255], s: 0.01 }, "LinearAeCtrl/OverExpCtrl/LowLightTh": { r: [0, 255], s: 0.01 }, "LinearAeCtrl/OverExpCtrl/OverExpSetPoint/OEpdf": { r: [0, 1], s: 0.01, a: true }, "LinearAeCtrl/OverExpCtrl/OverExpSetPoint/LowLightWeight": { r: [0, 20], s: 0.01, a: true }, "LinearAeCtrl/OverExpCtrl/OverExpSetPoint/HighLightWeight": { r: [0, 20], s: 0.01, a: true }, "HdrAeCtrl/ToleranceIn": { r: [0, 100], s: 0.01 }, "HdrAeCtrl/ToleranceOut": { r: [0, 100], s: 0.01 }, "HdrAeCtrl/Evbias": { r: [-500, 500], s: 1 }, "HdrAeCtrl/StrategyMode": { e: ["AECV2_STRATEGY_MODE_LOWLIGHT", "AECV2_STRATEGY_MODE_HIGHLIGHT"] }, "HdrAeCtrl/LumaDistTh": { r: [0, 100], s: 0.01 }, "HdrAeCtrl/InitExp/InitTimeValue": { r: [0, 1], s: 1e-6, a: true }, "HdrAeCtrl/InitExp/InitGainValue": { r: [1, 4096], s: 1e-3, a: true }, "HdrAeCtrl/InitExp/InitIspDGainValue": { r: [1, 4096], s: 1e-3, a: true }, "HdrAeCtrl/InitExp/InitPIrisGainValue": { r: [1, 4096], s: 1 }, "HdrAeCtrl/InitExp/InitDCIrisDutyValue": { r: [0, 100], s: 1 }, "HdrAeCtrl/InitExp/InitHDCIrisTargetValue": { r: [0, 1023], s: 1 }, "HdrAeCtrl/Route/Frm0TimeDot": { r: [0, 1], s: 1e-6, a: true }, "HdrAeCtrl/Route/Frm0GainDot": { r: [1, 4096], s: 1e-3, a: true }, "HdrAeCtrl/Route/Frm0IspDGainDot": { r: [1, 4096], s: 1e-3, a: true }, "HdrAeCtrl/Route/Frm1TimeDot": { r: [0, 1], s: 1e-6, a: true }, "HdrAeCtrl/Route/Frm1GainDot": { r: [1, 4096], s: 1e-3, a: true }, "HdrAeCtrl/Route/Frm1IspDGainDot": { r: [1, 4096], s: 1e-3, a: true }, "HdrAeCtrl/Route/Frm2TimeDot": { r: [0, 1], s: 1e-6, a: true }, "HdrAeCtrl/Route/Frm2GainDot": { r: [1, 4096], s: 1e-3, a: true }, "HdrAeCtrl/Route/Frm2IspDGainDot": { r: [1, 4096], s: 1e-3, a: true }, "HdrAeCtrl/Route/PIrisDot": { r: [1, 4096], s: 1, a: true }, "HdrAeCtrl/ExpRatioCtrl/ExpRatioType": { e: ["AECV2_HDR_RATIOTYPE_MODE_AUTO", "AECV2_HDR_RATIOTYPE_MODE_FIX"] }, "HdrAeCtrl/ExpRatioCtrl/ExpRatio/RatioExpDot": { r: [0, 1], s: 9999999999999999e-20, a: true }, "HdrAeCtrl/ExpRatioCtrl/ExpRatio/M2SRatioFix": { r: [1, 256], s: 0.01, a: true }, "HdrAeCtrl/ExpRatioCtrl/ExpRatio/L2MRatioFix": { r: [1, 256], s: 0.01, a: true }, "HdrAeCtrl/ExpRatioCtrl/ExpRatio/M2SRatioMax": { r: [1, 256], s: 0.01, a: true }, "HdrAeCtrl/ExpRatioCtrl/ExpRatio/L2MRatioMax": { r: [1, 256], s: 0.01, a: true }, "HdrAeCtrl/LongFrmMode/mode": { e: ["AECV2_HDR_LONGFRMMODE_DISABLE", "AECV2_HDR_LONGFRMMODE_AUTO", "AECV2_HDR_LONGFRMMODE_ENABLE"] }, "HdrAeCtrl/LongFrmMode/SfrmMinLine": { r: [0, 1024], s: 1 }, "HdrAeCtrl/LongFrmMode/LfrmModeExpTh": { r: [0, 100], s: 9999999999999999e-20 }, "HdrAeCtrl/LframeCtrl/OEROILowTh": { r: [0, 255], s: 0.01 }, "HdrAeCtrl/LframeCtrl/LvLowTh": { r: [0, 100], s: 9999999999999999e-20 }, "HdrAeCtrl/LframeCtrl/LvHighTh": { r: [0, 100], s: 9999999999999999e-20 }, "HdrAeCtrl/LframeCtrl/LfrmSetPoint/LExpLevel": { r: [0, 4096], s: 9999999999999999e-21, a: true }, "HdrAeCtrl/LframeCtrl/LfrmSetPoint/NonOEPdfTh": { r: [0, 1], s: 0.01, a: true }, "HdrAeCtrl/LframeCtrl/LfrmSetPoint/LowLightPdfTh": { r: [0, 1], s: 0.01, a: true }, "HdrAeCtrl/LframeCtrl/LfrmSetPoint/LSetPoint": { r: [0, 255], s: 0.01, a: true }, "HdrAeCtrl/LframeCtrl/LfrmSetPoint/TargetLLLuma": { r: [0, 255], s: 0.01, a: true }, "HdrAeCtrl/MframeCtrl/MExpLevel": { r: [0, 4096], s: 9999999999999999e-21, a: true }, "HdrAeCtrl/MframeCtrl/MSetPoint": { r: [0, 255], s: 0.01, a: true }, "HdrAeCtrl/SframeCtrl/HLROIExpandEn": { b: 1 }, "HdrAeCtrl/SframeCtrl/HLLumaTolerance": { r: [0, 100], s: 0.01 }, "HdrAeCtrl/SframeCtrl/SfrmSetPoint/SExpLevel": { r: [0, 4096], s: 1e-6, a: true }, "HdrAeCtrl/SframeCtrl/SfrmSetPoint/SSetPoint": { r: [0, 255], s: 0.01, a: true }, "HdrAeCtrl/SframeCtrl/SfrmSetPoint/TargetHLLuma": { r: [0, 255], s: 0.01, a: true }, "IrisCtrl/Enable": { b: 1 }, "IrisCtrl/IrisType": { e: ["IRISV2_DC_TYPE", "IRISV2_P_TYPE", "IRISV2_HDC_TYPE"] }, "IrisCtrl/ManualEn": { b: 1 }, "IrisCtrl/ManualAttr/PIrisGainValue": { r: [1, 4096], s: 1 }, "IrisCtrl/ManualAttr/DCIrisHoldValue": { r: [0, 100], s: 1 }, "IrisCtrl/ManualAttr/HDCIrisTargetValue": { r: [0, 1023], s: 1 }, "IrisCtrl/InitAttr/PIrisGainValue": { r: [1, 4096], s: 1 }, "IrisCtrl/InitAttr/DCIrisHoldValue": { r: [0, 100], s: 1 }, "IrisCtrl/InitAttr/HDCIrisTargetValue": { r: [0, 1023], s: 1 }, "IrisCtrl/PIrisAttr/TotalStep": { r: [0, 1024], s: 1 }, "IrisCtrl/PIrisAttr/EffcStep": { r: [0, 1024], s: 1 }, "IrisCtrl/PIrisAttr/ZeroIsMax": { b: 1 }, "IrisCtrl/PIrisAttr/StepTable": { r: [1, 4096], s: 1, a: true }, "IrisCtrl/DCIrisAttr/Kp": { r: [0, 10], s: 0.01 }, "IrisCtrl/DCIrisAttr/Ki": { r: [0, 10], s: 0.01 }, "IrisCtrl/DCIrisAttr/Kd": { r: [0, 10], s: 0.01 }, "IrisCtrl/DCIrisAttr/MinPwmDuty": { r: [0, 100], s: 1 }, "IrisCtrl/DCIrisAttr/MaxPwmDuty": { r: [0, 100], s: 1 }, "IrisCtrl/DCIrisAttr/OpenPwmDuty": { r: [0, 100], s: 1 }, "IrisCtrl/DCIrisAttr/ClosePwmDuty": { r: [0, 100], s: 1 }, "IrisCtrl/HDCIrisAttr/DampOver": { r: [0, 1], s: 0.01 }, "IrisCtrl/HDCIrisAttr/DampUnder": { r: [0, 1], s: 0.01 }, "IrisCtrl/HDCIrisAttr/ZeroIsMax": { b: 1 }, "IrisCtrl/HDCIrisAttr/MinTarget": { r: [0, 1023], s: 1 }, "IrisCtrl/HDCIrisAttr/MaxTarget": { r: [0, 1023], s: 1 }, "IrisCtrl/HDCIrisAttr/ZoomTargetDot": { r: [0, 1023], s: 1, a: true }, "IrisCtrl/HDCIrisAttr/ZoomDot": { r: [-32768, 32767], s: 1, a: true }, "IrisCtrl/HDCIrisAttr/GainDot": { r: [1, 512], s: 1, a: true }, "IrisCtrl/HDCIrisAttr/ZoomTargetDot_len": { r: [1, 256], s: 1 }, "IrisCtrl/HDCIrisAttr/IrisTargetDot_len": { r: [1, 256], s: 1 }, "SyncTest/Enable": { b: 1 }, "SyncTest/IntervalFrm": { r: [0, 1024], s: 1 }, "SyncTest/AlterExp/LinearAE/#/TimeValue": { r: [0, 1], s: 1e-6 }, "SyncTest/AlterExp/LinearAE/#/GainValue": { r: [1, 4096], s: 1e-3 }, "SyncTest/AlterExp/LinearAE/#/IspDGainValue": { r: [1, 4096], s: 1e-3 }, "SyncTest/AlterExp/LinearAE/#/PIrisGainValue": { r: [1, 4096], s: 1 }, "SyncTest/AlterExp/LinearAE/#/DcgMode": { r: [-1, 1], s: 1 }, "SyncTest/AlterExp/HdrAE/#/TimeValue": { r: [0, 1], s: 1e-6, a: true }, "SyncTest/AlterExp/HdrAE/#/GainValue": { r: [1, 4096], s: 1e-3, a: true }, "SyncTest/AlterExp/HdrAE/#/IspDGainValue": { r: [1, 4096], s: 1e-3, a: true }, "SyncTest/AlterExp/HdrAE/#/DcgMode": { r: [-1, 1], s: 1, a: true } }, ablc_calib: { "BlcTuningPara/enable": { b: 1 }, "BlcTuningPara/BLC_Data/ISO": { r: [0, 1e7], s: 9999999999999999e-20, a: true }, "BlcTuningPara/BLC_Data/R_Channel": { r: [0, 4095], s: 9999999999999999e-20, a: true }, "BlcTuningPara/BLC_Data/Gr_Channel": { r: [0, 4095], s: 9999999999999999e-20, a: true }, "BlcTuningPara/BLC_Data/Gb_Channel": { r: [0, 4095], s: 9999999999999999e-20, a: true }, "BlcTuningPara/BLC_Data/B_Channel": { r: [0, 4095], s: 9999999999999999e-20, a: true }, "Blc1TuningPara/enable": { b: 1 }, "Blc1TuningPara/BLC_Data/ISO": { r: [0, 1e7], s: 9999999999999999e-20, a: true }, "Blc1TuningPara/BLC_Data/R_Channel": { r: [0, 4095], s: 9999999999999999e-20, a: true }, "Blc1TuningPara/BLC_Data/Gr_Channel": { r: [0, 4095], s: 9999999999999999e-20, a: true }, "Blc1TuningPara/BLC_Data/Gb_Channel": { r: [0, 4095], s: 9999999999999999e-20, a: true }, "Blc1TuningPara/BLC_Data/B_Channel": { r: [0, 4095], s: 9999999999999999e-20, a: true } }, wb_v21: { "control/byPass": { b: 1 }, "control/mode": { e: ["CALIB_WB_MODE_MANUAL", "CALIB_WB_MODE_AUTO"] }, "manualPara/mode": { e: ["CALIB_MWB_MODE_CCT", "CALIB_MWB_MODE_WBGAIN", "CALIB_MWB_MODE_SCENE"] }, "manualPara/cfg/mwbGain": { r: [0, 8], s: 9999999999999999e-20, a: true }, "manualPara/cfg/scene": { e: ["CALIB_WB_SCENE_INCANDESCENT", "CALIB_WB_SCENE_FLUORESCENT", "CALIB_WB_SCENE_WARM_FLUORESCENT", "CALIB_WB_SCENE_DAYLIGHT", "CALIB_WB_SCENE_CLOUDY_DAYLIGHT", "CALIB_WB_SCENE_TWILIGHT", "CALIB_WB_SCENE_SHADE"] }, "manualPara/cfg/cct/CCT": { r: [0, 1e4], s: 1 }, "manualPara/cfg/cct/CCRI": { r: [-2, 2], s: 1e-3 }, "autoPara/hdrPara/frameChooseMode": { e: ["CALIB_AWB_HDR_FR_CH_MANUAL", "CALIB_AWB_HDR_FR_CH_AUTO"] }, "autoPara/lscBypassEnable": { b: 1 }, "autoPara/uvDetectionEnable": { b: 1 }, "autoPara/xyDetectionEnable": { b: 1 }, "autoPara/yuvDetectionEnable": { b: 1 }, "autoPara/blkStatisticsEnable": { b: 1 }, "autoPara/downScaleMode": { e: ["CALIB_AWB_DS_4X4", "CALIB_AWB_DS_8X8"] }, "autoPara/blkMeasureMode": { e: ["CALIB_AWB_BLK_STAT_MODE_AL_V201", "CALIB_AWB_BLK_STAT_MODE_WP_V201"] }, "autoPara/mainWindow/window": { r: [0, 100], s: 0.01, a: true }, "autoPara/rgb2TcsPara/pseudoLuminanceWeight": { r: [0, 1], s: 1e-6, a: true }, "autoPara/rgb2TcsPara/rotationMat": { r: [0, 1], s: 1e-6, a: true }, "autoPara/rgb2RotationYuvMat": { r: [-255, 255], s: 1e-6, a: true }, "autoPara/extraWpRange/#/domain": { e: ["CALIB_AWB_EXTRA_RANGE_DOMAIN_UV", "CALIB_AWB_EXTRA_RANGE_DOMAIN_XY"], a: true }, "autoPara/extraWpRange/#/mode": { e: ["CALIB_AWB_EXCLUDE_WP_MODE", "CALIB_AWB_ETR_LIGHT_SOUR_MODE"] }, "autoPara/extraWpRange/#/region": { r: [-8192, 8191], s: 1, a: true }, "autoPara/wpDiffLumaWeight/enable": { b: 1 }, "autoPara/wpDiffLumaWeight/wpDiffWeiEnableTh/wpDiffWeiNoTh": { r: [0, 1], s: 9999999999999999e-20 }, "autoPara/wpDiffLumaWeight/wpDiffWeightLvSet/#/LvValue": { r: [0, 255e3], s: 1 }, "autoPara/wpDiffLumaWeight/wpDiffWeightLvSet/#/ratioSet/#/ratioValue": { r: [0, 1], s: 9999999999999999e-20 }, "autoPara/wpDiffLumaWeight/wpDiffWeightLvSet/#/ratioSet/#/weight": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoPara/wpDiffBlkWeiEnable": { b: 1 }, "autoPara/lightSources/#/name": { r: [0, 32], a: true }, "autoPara/lightSources/#/doorType": { e: ["CALIB_AWB_DOOR_TYPE_INDOOR", "CALIB_AWB_DOOR_TYPE_AMBIGUITY", "CALIB_AWB_DOOR_TYPE_OUTDOOR"] }, "autoPara/lightSources/#/standardGainValue": { r: [0, 8], s: 9999999999999999e-20, a: true }, "autoPara/lightSources/#/uvRegion/u": { r: [0, 255], s: 0.1, a: true }, "autoPara/lightSources/#/uvRegion/v": { r: [0, 255], s: 0.1, a: true }, "autoPara/lightSources/#/xyRegion/normal": { r: [-8, 8], s: 9999999999999999e-20, a: true }, "autoPara/lightSources/#/xyRegion/big": { r: [-8, 8], s: 9999999999999999e-20, a: true }, "autoPara/lightSources/#/rtYuvRegion/thcurve_u": { r: [0, 255], s: 1, a: true }, "autoPara/lightSources/#/rtYuvRegion/thcure_th": { r: [0, 8], s: 9999999999999999e-20, a: true }, "autoPara/lightSources/#/rtYuvRegion/lineVector": { r: [0, 255], s: 9999999999999999e-20, a: true }, "autoPara/lightSources/#/defaultDayGainLow": { r: [0, 8], s: 9999999999999999e-20, a: true }, "autoPara/lightSources/#/defaultDayGainHigh": { r: [0, 8], s: 9999999999999999e-20, a: true }, "autoPara/lightSources/#/weight/lumaValue": { r: [0, 255e3], s: 0.1, a: true }, "autoPara/lightSources/#/weight/weight": { r: [0, 5], s: 9999999999999999e-20, a: true }, "autoExtPara/smartRun/enable": { b: 1 }, "autoExtPara/tolerance/lumaValue": { r: [0, 255e3], s: 1, a: true }, "autoExtPara/tolerance/toleranceValue": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/dampFactor/dFStep": { r: [0, 1], s: 9999999999999999e-20 }, "autoExtPara/dampFactor/dFMin": { r: [0, 1], s: 9999999999999999e-20 }, "autoExtPara/dampFactor/dFMax": { r: [0, 1], s: 9999999999999999e-20 }, "autoExtPara/dampFactor/lvIIRsize": { r: [0, 128], s: 1 }, "autoExtPara/dampFactor/lvVarTh": { r: [0, 100], s: 9999999999999999e-20 }, "autoExtPara/wbGainAdjust/enable": { b: 1 }, "autoExtPara/wbGainDaylightClip/enable": { b: 1 }, "autoExtPara/wbGainDaylightClip/outdoor_cct_min": { r: [0, 1e4], s: 1 }, "autoExtPara/wbGainClip/enable": { b: 1 }, "autoExtPara/wbGainClip/cct": { r: [0, 1e4], s: 1, a: true }, "autoExtPara/wbGainClip/cri_bound_up": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/wbGainClip/cri_bound_low": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/defaultNightGain": { r: [0, 8], s: 9999999999999999e-20, a: true }, "autoExtPara/probCalcDis/proDis_THH": { r: [0, 8], s: 9999999999999999e-20 }, "autoExtPara/probCalcDis/proDis_THL": { r: [0, 8], s: 9999999999999999e-20 }, "autoExtPara/probCalcWp/wpNumPercTh": { r: [0, 1], s: 1e-6 }, "autoExtPara/probCalcWp/wpNumPercTh2": { r: [0, 1], s: 1e-6 }, "autoExtPara/converged/varThforUnDamp": { r: [0, 1], s: 9999999999999999e-20 }, "autoExtPara/converged/varThforDamp": { r: [0, 1], s: 9999999999999999e-20 }, "autoExtPara/xyRegionStableSelection/enable": { b: 1 }, "autoExtPara/xyRegionStableSelection/xyTypeListSize": { r: [0, 65535], s: 1 }, "autoExtPara/xyRegionStableSelection/varianceLumaTh": { r: [0, 100], s: 9999999999999999e-20 }, "autoExtPara/singleColorProces/enable": { b: 1 }, "autoExtPara/singleColorProces/mode": { e: ["AWB_SGC_CALL_INITIAL", "AWB_SGC_CALL_AUTO", "AWB_SGC_CALL_ALWAYS"] }, "autoExtPara/singleColorProces/alpha": { r: [0, 1], s: 9999999999999999e-20 }, "autoExtPara/singleColorProces/wgtClrGradX": { r: [0, 1e4], s: 1, a: true }, "autoExtPara/singleColorProces/wgtClrGradY": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/singleColorProces/wgtDisX": { r: [0, 1e4], s: 1, a: true }, "autoExtPara/singleColorProces/wgtDisCt": { r: [0, 1e4], s: 1, a: true }, "autoExtPara/singleColorProces/wgtDisHCtY": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/singleColorProces/wgtDisMCtY": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/singleColorProces/wgtDisLCtY": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/singleColorProces/wgtLvX": { r: [0, 255e3], s: 1, a: true }, "autoExtPara/singleColorProces/wgtLvY": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/singleColorProces/wgtWpNumthX": { r: [0, 1e5], s: 1, a: true }, "autoExtPara/singleColorProces/wgtWpNumthY": { r: [0, 1], s: 9999999999999999e-20, a: true }, "autoExtPara/singleColorProces/illuMchPrt": { r: [-1, 255], s: 1 }, "autoExtPara/singleColorProces/useSgcResth": { r: [0, 1], s: 9999999999999999e-20 }, "autoExtPara/singleColorProces/updateDpWbgnTh": { r: [0, 1e5], s: 1 }, "autoExtPara/singleColorProces/updateDpWbgnTh2": { r: [0, 1], s: 9999999999999999e-20 }, "autoExtPara/singleColorProces/updateEstWbgnTh": { r: [0, 1e5], s: 1 }, "autoExtPara/lineRgBg": { r: [-2147483648, 2147483647], s: 1e-6, a: true }, "autoExtPara/lineRgProjCCT": { r: [-2147483648, 2147483647], s: 1e-6, a: true }, "autoExtPara/chrAdpttAdj/enable": { b: 1 }, "autoExtPara/chrAdpttAdj/targetGain": { r: [0, 8], s: 9999999999999999e-20, a: true }, "autoExtPara/chrAdpttAdj/laCalcFactor": { r: [0, 255], s: 9999999999999999e-20 }, "autoExtPara/remosaicCfg/enable": { b: 1 }, "autoExtPara/remosaicCfg/applyInvWbGainEnable": { b: 1 }, "autoExtPara/remosaicCfg/sensorWbGain": { r: [0, 4], s: 9999999999999999e-20, a: true }, "autoExtPara/wbGainOffset/enable": { b: 1 }, "autoExtPara/wbGainOffset/offset": { r: [-8, 8], s: 9999999999999999e-20, a: true } }, ccm_calib: { "control/enable": { b: 1 }, "lumaCCM/gain_yalp_curve/#/iso": { r: [50, 204800], s: 1 }, "lumaCCM/gain_alphaScale_curve/gain": { r: [0, 4096], s: 1, a: true }, "lumaCCM/gain_alphaScale_curve/scale": { r: [0, 1], s: 0.01, a: true }, "TuningPara/illu_estim/weightRB": { r: [0, 3], s: 9999999999999999e-20, a: true }, "TuningPara/aCcmCof/#/name": { r: [0, 20], a: true }, "TuningPara/aCcmCof/#/awbGain": { r: [0, 5], s: 9999999999999999e-20, a: true }, "TuningPara/aCcmCof/#/minDist": { r: [0, 4], s: 9999999999999999e-20 }, "TuningPara/aCcmCof/#/gain_sat_curve/gains": { r: [0, 4096], s: 1, a: true }, "TuningPara/aCcmCof/#/gain_sat_curve/sat": { r: [0, 100], s: 0.1, a: true }, "TuningPara/matrixAll/#/name": { r: [0, 25], a: true }, "TuningPara/matrixAll/#/illumination": { r: [0, 20], a: true }, "TuningPara/matrixAll/#/saturation": { r: [0, 100], s: 0.1 }, "TuningPara/matrixAll/#/ccMatrix": { r: [-8, 7.992], s: 9999999999999999e-20, a: true }, "TuningPara/matrixAll/#/ccOffsets": { r: [-4095, 4095], s: 0.1, a: true } }, agamma_calib_v11: { "GammaTuningPara/Gamma_en": { b: 1 }, "GammaTuningPara/Gamma_out_segnum": { e: ["GAMMATYPE_LOG", "GAMMATYPE_EQU"] }, "GammaTuningPara/Gamma_out_offset": { r: [0, 4095], s: 1 }, "GammaTuningPara/Gamma_curve": { r: [0, 4095], s: 1, a: true } } };
   }
 });
 
-// webui/js/media.js
+// media.js
 var require_media = __commonJS({
-  "webui/js/media.js"(exports2, module2) {
+  "media.js"(exports2, module2) {
     "use strict";
     init_define_IQ_SCHEMA();
     var { execOnce: execOnce2, sleep: sleep2 } = require_util();
-    var { rawBytesPerSample: rawBytesPerSample2 } = require_decode();
+    var { rawRowBytes: rawRowBytes2 } = require_decode();
     async function enumVideoDevs2(conn) {
-      const out = await execOnce2(conn, "v4l2-ctl --list-devices");
-      const sec = [];
-      let cur = null;
-      for (const ln of out.split("\n").map((s) => s.trim())) {
-        if (!ln) continue;
-        const n = ln.match(/^(\/dev\/video\d+):?$/);
-        if (n) {
-          if (cur) cur.nodes.push(n[1]);
-          continue;
-        }
-        cur = { name: ln.replace(/:$/, ""), nodes: [] };
-        sec.push(cur);
-      }
-      return sec.filter((s) => s.nodes.length);
+      const out = await execOnce2(
+        conn,
+        'for d in /sys/class/video4linux/video*; do echo "$(basename $d)|$(cat $d/name)|$(basename $(readlink -f $d/device))"; done'
+      );
+      return out.split("\n").map((ln) => {
+        const m = ln.trim().match(/^(video\d+)\|(.+)\|(\S+)$/);
+        return m ? { node: `/dev/${m[1]}`, entity: m[2], plat: m[3] } : null;
+      }).filter(Boolean);
     }
-    async function probeMedia2(conn) {
+    async function probeMedia2(conn, cam = 0, devs = []) {
       const out = await execOnce2(
         conn,
         'for m in /dev/media*; do echo "== $m"; media-ctl -d $m -p 2>/dev/null | grep -E "^- entity|device node name"; done',
@@ -628,19 +647,45 @@ var require_media = __commonJS({
         const n = ln.match(/^device node name (\/dev\/(?:video|v4l-subdev)\d+)$/);
         if (n && cur.last) cur.nodes[cur.last] = n[1];
       }
-      const res = { cif: null, vcm: null };
-      for (const g of Object.values(graphs)) {
+      const byMedia = Object.keys(graphs).sort((a, b) => +a.match(/\d+/)[0] - +b.match(/\d+/)[0]);
+      const cifGraphs = byMedia.map((m) => {
+        const g = graphs[m];
         const sensor = g.entities.find((x) => /^m\d{2}_[fb]_/.test(x) && g.pads[x] >= 1);
-        if (sensor && g.entities.some((x) => /^rkcif/.test(x)) && !res.cif) {
-          res.cif = {
-            media: Object.keys(graphs).find((k) => graphs[k] === g),
-            sensor,
-            sensorNode: g.nodes[sensor] || null
-          };
-          const vcmEnt = g.entities.find((x) => /^m\d{2}_f_/.test(x) && x !== sensor && g.nodes[x]);
-          if (vcmEnt) res.vcm = { entity: vcmEnt, node: g.nodes[vcmEnt] };
-        }
-      }
+        if (!(sensor && g.entities.some((x) => /^rkcif/.test(x)))) return null;
+        return { media: m, sensor, sensorNode: g.nodes[sensor] || null, g };
+      }).filter(Boolean);
+      if (cam >= cifGraphs.length)
+        throw Error(`camera index ${cam} out of range (board has ${cifGraphs.length} sensor graph(s))`);
+      const sel = cifGraphs[cam];
+      const res = {
+        cif: {
+          media: sel.media,
+          sensor: sel.sensor,
+          sensorNode: sel.sensorNode,
+          videoNode: sel.g.nodes["stream_cif_mipi_id0"] || Object.values(sel.g.nodes).find((n) => /\/video\d+$/.test(n)) || null
+        },
+        vcm: null,
+        cams: cifGraphs.length,
+        isp: null
+      };
+      const vcmEnt = sel.g.entities.find((x) => /^m\d{2}_[fb]_/.test(x) && x !== sel.sensor && sel.g.nodes[x]);
+      if (vcmEnt) res.vcm = { entity: vcmEnt, node: sel.g.nodes[vcmEnt] };
+      const ispGraphs = byMedia.map((m) => [m, graphs[m]]).filter(([, g]) => g.entities.some((x) => /^rkisp/.test(x)));
+      const plat = (devs.find((d) => d.node === res.cif.videoNode) || {}).plat || "";
+      res.cif.plat = plat || null;
+      const pair = plat && ispGraphs.find(([, g]) => g.entities.includes(plat));
+      if (pair) res.isp = {
+        media: pair[0],
+        mainpath: pair[1].nodes["rkisp_mainpath"] || null,
+        cid: ispGraphs.findIndex((x) => x[0] === pair[0])
+      };
+      else if (ispGraphs.length)
+        res.isp = {
+          media: ispGraphs[0][0],
+          mainpath: ispGraphs[0][1].nodes["rkisp_mainpath"] || null,
+          cid: 0,
+          fallback: true
+        };
       return res;
     }
     var cifMedia2 = (media) => media && media.cif && media.cif.media || "/dev/media0";
@@ -651,10 +696,10 @@ var require_media = __commonJS({
       );
       return ent.trim() || null;
     }
-    async function probeFormats2(conn, devs) {
-      const s = devs.find((x) => /rkcif/.test(x.name) && x.nodes.length);
-      if (!s) return null;
-      const fmts = await execOnce2(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
+    async function probeFormats2(conn, devs, videoNode) {
+      const dev = videoNode || (devs.find((d) => /^rkcif/.test(d.plat)) || {}).node;
+      if (!dev) return null;
+      const fmts = await execOnce2(conn, `v4l2-ctl -d ${dev} --list-formats`);
       let fourcc = null;
       for (const re of [/'((?:RG|BA|GB|BG)12)'/, /'((?:RG|BA|GB|BG)10)'/, /'((?:RGGB|GRBG|GBRG|BA81))'/]) {
         const m = fmts.match(re);
@@ -664,13 +709,13 @@ var require_media = __commonJS({
         }
       }
       if (!fourcc) return null;
-      return { id: /(?:10|12)$/.test(fourcc) ? `${fourcc}U` : fourcc, dev: s.nodes[0], w: 0, h: 0 };
+      return { id: fourcc, dev, w: 0, h: 0 };
     }
-    async function probeIspFmt2(conn, devs) {
-      const s = devs.find((x) => /rkisp_mainpath/.test(x.name) && x.nodes.length);
-      if (!s) return null;
-      const fmts = await execOnce2(conn, `v4l2-ctl -d ${s.nodes[0]} --list-formats`);
-      return /'NV12'/.test(fmts) ? { id: "NV12", dev: s.nodes[0], w: 0, h: 0 } : null;
+    async function probeIspFmt2(conn, devs, isp) {
+      const dev = isp && isp.mainpath || (devs.find((d) => d.entity === "rkisp_mainpath") || {}).node;
+      if (!dev) return null;
+      const fmts = await execOnce2(conn, `v4l2-ctl -d ${dev} --list-formats`);
+      return /'NV12'/.test(fmts) ? { id: "NV12", dev, w: 0, h: 0 } : null;
     }
     async function probeModes2(conn, media) {
       const subdev = media?.cif?.sensorNode || "/dev/v4l-subdev2";
@@ -688,26 +733,22 @@ var require_media = __commonJS({
       }
       return [...seen.values()].sort((a, b) => a.w * a.h - b.w * b.h);
     }
-    async function ensureUnpacked2(conn) {
-      await execOnce2(
-        conn,
-        'P=$(ls /sys/devices/platform/*/compact_test 2>/dev/null | head -1); [ -n "$P" ] && echo 0 0 0 0 > $P || true'
-      );
-    }
     async function probeBpl2(conn, dev, w, h, fourcc, sel = true) {
       const neg = () => execOnce2(
         conn,
-        `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} >/dev/null 2>&1` + (sel ? `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1` : "") + `; v4l2-ctl -d ${dev} --get-fmt-video 2>/dev/null | grep -E "Width/Height|Bytes per Line|Size Image"`,
+        `v4l2-ctl -d ${dev} --set-fmt-video=width=${w},height=${h},pixelformat=${fourcc} 2>&1 >/dev/null` + (sel ? `; v4l2-ctl -d ${dev} --set-selection=target=crop,left=0,top=0,width=${w},height=${h} >/dev/null 2>&1` : "") + `; v4l2-ctl -d ${dev} --get-fmt-video 2>/dev/null | grep -E "Width/Height|Bytes per Line|Size Image"`,
         15e3
       );
       const parse = (s) => ({
         w: +(s.match(/Width\/Height\s*:\s*(\d+)\//) || [])[1] || 0,
         h: +(s.match(/Width\/Height\s*:\s*\d+\/(\d+)/) || [])[1] || 0,
         bpl: +(s.match(/Bytes per Line\s*:\s*(\d+)/) || [])[1] || 0,
-        sz: +(s.match(/Size Image\s*:\s*(\d+)/) || [])[1] || 0
+        sz: +(s.match(/Size Image\s*:\s*(\d+)/) || [])[1] || 0,
+        busy: /busy/i.test(s)
       });
-      const expBpl = fourcc === "NV12" ? w : w * rawBytesPerSample2(fourcc);
+      const expBpl = fourcc === "NV12" ? w : rawRowBytes2(fourcc, w);
       let r = parse(await neg());
+      if (r.busy) return r;
       if (r.w !== w || r.bpl !== expBpl) {
         await sleep2(2500);
         r = parse(await neg());
@@ -749,14 +790,13 @@ var require_media = __commonJS({
       probeFormats: probeFormats2,
       probeIspFmt: probeIspFmt2,
       probeModes: probeModes2,
-      ensureUnpacked: ensureUnpacked2,
       probeBpl: probeBpl2,
       enumSubdevCtrls: enumSubdevCtrls2
     };
   }
 });
 
-// webui/js/server.js
+// server.js
 init_define_IQ_SCHEMA();
 {
   const onDev = (() => {
@@ -781,7 +821,7 @@ var http = require("http");
 var fs = require("fs");
 var path = require("path");
 var { connectBoard, connectDirect, execOnce, sleep, sshHosts } = require_util();
-var { rawHalf, rawBytesPerSample, nv12ToRgb } = require_decode();
+var { rawHalf, rawRowBytes, rawCompactProbe, nv12ToRgb } = require_decode();
 var { SshRawSource, ssh2Channel } = require_ssh_source();
 var { NativeConn } = require_native_conn();
 var { boardInfoOnce, boardInfoPoll } = require_board_info();
@@ -799,9 +839,8 @@ var {
   cifMedia,
   probeFormats,
   probeIspFmt,
-  ensureUnpacked,
-  probeBpl,
   probeModes,
+  probeBpl,
   sensorEntityOf,
   enumSubdevCtrls
 } = require_media();
@@ -811,7 +850,9 @@ var arg = (k, d) => {
   return i > 0 ? process.argv[i + 1] : d;
 };
 var [W, H] = arg("--size", "1920x1080").toLowerCase().split("x").map(Number);
+var CAM = parseInt(arg("--cam", "0"));
 var QUALITY = parseInt(arg("--quality", "70"));
+var ISP_ENGINE_SETTLE_MS = 4500;
 var detectOnDevice = () => {
   try {
     return /rockchip/.test(fs.readFileSync("/proc/device-tree/compatible", "utf8"));
@@ -877,6 +918,11 @@ var session = {
   media: null,
   devs: null,
   vcmNode: null,
+  cid: 0,
+  ispStoppedAt: 0,
+  switching: false,
+  rawProbed: false,
+  // ISP 停流时刻(引擎静默计时锚, 跨断连保留) + 换流互斥 + raw 位序自检旗
   iqJson: null,
   iqLoaded: null,
   iqRoots: null,
@@ -937,7 +983,15 @@ function startStream() {
             slog("[isp] preview black over 1s (stale 3A/pipeline state) \u2014 reconnect, or reboot board", "warn");
           }
         }
-      } else rawHalf(frame, f.id, f.w, f.h, src.stride, out);
+      } else {
+        rawHalf(frame, f.id, f.w, f.h, src.stride, out);
+        if (!session.rawProbed) {
+          session.rawProbed = true;
+          const pr = rawCompactProbe(frame, f.id, f.w, f.h, src.stride);
+          if (pr && pr.avg > 64 && pr.diffAlt < pr.diff * 0.6)
+            slog(`[raw] compact bit-order mismatch: diff ${pr.diff.toFixed(0)} vs reversed ${pr.diffAlt.toFixed(0)} (avg ${pr.avg.toFixed(0)})`, "warn");
+        }
+      }
       session.hub.set(await sharp(out, { raw: { width: outW, height: outH, channels: 3 } }).jpeg({ quality: QUALITY }).toBuffer());
     }
   })().catch((e) => slog(`[stream loop exit] ${e.message}`, "err"));
@@ -970,6 +1024,7 @@ function vcmHold(on) {
 function sessionDisconnect() {
   vcmHold(false);
   if (session.src) {
+    if (session.fmt && session.fmt.id === "NV12") session.ispStoppedAt = Date.now();
     session.src.stop();
     session.src = null;
   }
@@ -988,6 +1043,7 @@ function sessionDisconnect() {
   session.media = null;
   session.devs = null;
   session.vcmNode = null;
+  session.cid = 0;
   session.iqJson = null;
   session.iqLoaded = null;
   session.iqRoots = null;
@@ -998,7 +1054,7 @@ function sessionDisconnect() {
 async function setupStreamFmt(conn) {
   const devs = session.devs || (session.devs = await enumVideoDevs(conn));
   const isp = session.source === "isp";
-  const f = isp ? await probeIspFmt(conn, devs) : await probeFormats(conn, devs);
+  const f = isp ? await probeIspFmt(conn, devs, session.media && session.media.isp) : await probeFormats(conn, devs, session.media && session.media.cif && session.media.cif.videoNode);
   if (!f) throw Error(isp ? "no rkisp mainpath NV12 output found on board" : "no rkcif bayer RAW format found on board");
   const msz = (session.modeSize || "").match(/(\d+)x(\d+)/);
   if (msz) {
@@ -1015,8 +1071,9 @@ async function setupStreamFmt(conn) {
       f.h = +isz[2];
     }
   }
-  if (!isp) await ensureUnpacked(conn);
-  const pr = await probeBpl(conn, f.dev, f.w, f.h, f.id.replace(/U$/, ""), !isp);
+  const pr = await probeBpl(conn, f.dev, f.w, f.h, f.id, !isp);
+  if (!isp && pr.busy)
+    throw Error(`${f.dev} busy (held by rkaiq_3A_server?) \u2014 mainpath \u6D41\u8DD1\u4E00\u6B21\u5373\u653E\u5F00: \u9762\u677F\u5148\u5207 ISP \u6E90\u51FA\u56FE, \u518D\u5207\u56DE raw`);
   if (pr.w !== f.w) {
     if (!isp)
       throw Error(`format negotiate failed: got ${pr.w} wide \u2260 ${f.w} (video node busy?)`);
@@ -1034,11 +1091,12 @@ async function setupStreamFmt(conn) {
   } else {
     if (!pr.bpl)
       throw Error('BpL unreadable: get-fmt output missing "Bytes per Line"');
-    const expBpl = f.w * rawBytesPerSample(f.id);
+    const expBpl = rawRowBytes(f.id, f.w);
     if (pr.bpl !== expBpl)
-      throw Error(`layout mismatch: BpL ${pr.bpl} \u2260 expected ${expBpl} (compact/unpacked \u5E03\u5C40\u4E0D\u7B26 \u2014 stream would be garbled)`);
+      throw Error(`layout mismatch: BpL ${pr.bpl} \u2260 expected ${expBpl} (\u975E\u7D27\u51D1\u5E03\u5C40? is_compact \u88AB\u6539\u8FC7 \u2014 stream would be garbled)`);
   }
   session.fmt = f;
+  session.rawProbed = false;
 }
 var ispSizeOptions = () => {
   const b = (session.modes.length ? session.modes[session.modes.length - 1].size : session.modeSize || "").match(/(\d+)x(\d+)/);
@@ -1055,6 +1113,11 @@ var ispSizeOptions = () => {
   return out;
 };
 async function sensorSetMode(conn, size) {
+  const settle = ISP_ENGINE_SETTLE_MS - (Date.now() - session.ispStoppedAt);
+  if (settle > 0) {
+    slog(`[sensor] engine quiesce ${Math.ceil(settle / 1e3)}s (rkaiq teardown in flight)`, "warn");
+    await sleep(settle);
+  }
   const cifDev = cifMedia(session.media);
   const entity = session.sensorEntity;
   const code = await execOnce(
@@ -1102,9 +1165,11 @@ async function sessionConnect(opts) {
     const conn = opts.native ? new NativeConn() : opts.alias ? await connectBoard(opts.alias) : await connectDirect(opts);
     session.conn = conn;
     session.host = opts.native ? "native" : opts.alias || opts.host;
-    session.media = await probeMedia(conn);
+    session.devs = await enumVideoDevs(conn);
+    session.media = await probeMedia(conn, CAM, session.devs);
     session.subdev = session.media.cif && session.media.cif.sensorNode || "/dev/v4l-subdev2";
     session.vcmNode = session.media.vcm && session.media.vcm.node || null;
+    session.cid = session.media.isp && session.media.isp.cid || 0;
     vcmHold(true);
     session.sensorEntity = session.media.cif && session.media.cif.sensor || await sensorEntityOf(conn, session.media);
     if (session.sensorEntity) {
@@ -1204,6 +1269,8 @@ async function route(req, res) {
       // ISP 输出分辨率梯子(1/8..1)
       source: session.source,
       // 预览源(前端 radio 回显/对齐)
+      cam: CAM,
+      // 本实例锁定的 sensor 图序号(多 cam 双实例区分)
       fmtline: fmtLine()
     });
   }
@@ -1245,7 +1312,7 @@ async function route(req, res) {
   if (u.pathname === "/api/iq-schema") return json(res, IQ_SCHEMA || {});
   if (u.pathname === "/api/iq") {
     if (!session.conn) return json(res, { error: "not connected" }, 503);
-    const r = await probeIq(session.conn);
+    const r = await probeIq(session.conn, session.cid);
     session.iqJson = r.full || null;
     session.iqLoaded = session.iqJson ? r.loaded : null;
     session.iqRoots = session.iqJson ? r.roots : null;
@@ -1282,7 +1349,7 @@ async function route(req, res) {
       if (ts) throw Error("tool_server is running and holds the single-client unix socket \u2014 stop it first");
       const sock = (await execOnce(
         session.conn,
-        "ls -1 /tmp/UNIX.domain* 2>/dev/null | head -1",
+        `ls /tmp/UNIX.domain${session.cid} 2>/dev/null || ls -1 /tmp/UNIX.domain* 2>/dev/null | head -1`,
         8e3
       )).trim();
       if (!sock) throw Error("no /tmp/UNIX.domain* (3A server not running?)");
@@ -1389,7 +1456,7 @@ async function route(req, res) {
           await sleep(500);
         }
         restarted = true;
-        verify = await verify3ARestart(session.conn, session.iqLoaded);
+        verify = await verify3ARestart(session.conn, session.iqLoaded, session.cid);
         slog(
           verify.ok ? `[iq] 3A restart verified \u2014 pid started ${verify.after}s after write` + (verify.journalHit === null ? "" : verify.journalHit ? `, journal confirms ${session.iqLoaded.split("/").pop()}` : ", journal shows DIFFERENT iq file!") : `[iq] 3A restart verify FAILED: ${verify.error} \u2014 manual: systemctl restart rkaiq_3A`,
           verify.ok ? "ok" : "err"
@@ -1444,7 +1511,7 @@ async function route(req, res) {
       slog("[snapshot] no frame yet", "warn");
       return json(res, { error: "no frame yet" }, 503);
     }
-    const name = `/tmp/rkcam_${(/* @__PURE__ */ new Date()).toTimeString().slice(0, 8).replace(/:/g, "")}.jpg`;
+    const name = `/tmp/rkcam_c${CAM}_${(/* @__PURE__ */ new Date()).toTimeString().slice(0, 8).replace(/:/g, "")}.jpg`;
     fs.writeFileSync(name, j);
     slog(`[snapshot] saved ${name} (${session.decW}x${session.decH})`, "ok");
     return json(res, { saved: name });
@@ -1478,6 +1545,7 @@ Content-Length: ${j.length}\r
 }
 async function rekeyStream(waitMs, mid) {
   if (session.src) {
+    if (session.fmt && session.fmt.id === "NV12") session.ispStoppedAt = Date.now();
     session.src.stop();
     session.src = null;
   }
@@ -1495,14 +1563,14 @@ async function recoverStream(tag) {
     slog(`${tag} stream restore failed: ${e.message}`, "err");
   }
 }
-async function verify3ARestart(conn, iqFile) {
+async function verify3ARestart(conn, iqFile, cid = 0) {
   let last = "no response";
   for (let i = 0; i < 2; i++) {
     let out = "";
     try {
       out = await execOnce(
         conn,
-        `F=$(stat -c %Y ${iqFile} 2>/dev/null); P=$(pgrep -n rkaiq_3A_server) && echo $F $(date +%s) $(awk '{print int($1)}' /proc/uptime) $(awk '{print $22}' /proc/$P/stat) $(getconf CLK_TCK 2>/dev/null || echo 100); journalctl -u rkaiq_3A --no-pager --since '-60 sec' 2>/dev/null | grep -o 'iq:[^ ]*'`,
+        `F=$(stat -c %Y ${iqFile} 2>/dev/null); P=$(pgrep -n rkaiq_3A_server) && echo $F $(date +%s) $(awk '{print int($1)}' /proc/uptime) $(awk '{print $22}' /proc/$P/stat) $(getconf CLK_TCK 2>/dev/null || echo 100); journalctl -u rkaiq_3A --no-pager --since '-60 sec' 2>/dev/null | grep -F 'cid[${cid}]' | grep -o 'iq:[^ ]*'`,
         1e4
       );
     } catch (e) {
@@ -1524,8 +1592,8 @@ async function verify3ARestart(conn, iqFile) {
   return { ok: false, error: `rkaiq_3A_server not running after restart (${last})` };
 }
 async function apiMode(req, res) {
-  if (!session.conn || !session.sensorEntity || session.busy)
-    return json(res, { error: session.busy ? "connecting" : "not connected" }, 503);
+  if (!session.conn || !session.sensorEntity || session.busy || session.switching)
+    return json(res, { error: session.busy ? "connecting" : session.switching ? "switch in progress" : "not connected" }, 503);
   const req2 = await readJson(req);
   await ensureModes();
   const m = session.modes.find((x) => x.size === req2.size);
@@ -1535,6 +1603,7 @@ async function apiMode(req, res) {
     return json(res, { error: "mode switch requires Sensor source (ISP preview locks to boot-mode resolution; switch Sensor to change mode, ISP recovers when switched back to boot mode)" }, 409);
   const prev = session.modeSize;
   let applied = false;
+  session.switching = true;
   try {
     await rekeyStream(1200, async () => {
       await sensorSetMode(session.conn, m.size);
@@ -1551,17 +1620,20 @@ async function apiMode(req, res) {
       await sensorSetMode(session.conn, prev).then(() => vblankDefault(session.conn)).catch((e2) => slog(`[mode] rollback to ${prev}: ${e2.message}`, "err"));
     await recoverStream("[mode]");
     return json(res, { ok: false, error: e.message }, 502);
+  } finally {
+    session.switching = false;
   }
 }
 async function apiSource(req, res) {
-  if (!session.conn || session.busy)
-    return json(res, { error: session.busy ? "connecting" : "not connected" }, 503);
+  if (!session.conn || session.busy || session.switching)
+    return json(res, { error: session.busy ? "connecting" : session.switching ? "switch in progress" : "not connected" }, 503);
   const req2 = await readJson(req);
   const s = req2.source;
   if (s !== "raw" && s !== "isp") return json(res, { error: `unknown source ${s}` }, 400);
   if (s === session.source) return json(res, { ok: true, note: `already ${s}` });
   const prev = session.source;
   session.source = s;
+  session.switching = true;
   try {
     await rekeyStream(600, s === "isp" ? async () => {
       await ensureIspBase(session.conn);
@@ -1588,11 +1660,13 @@ async function apiSource(req, res) {
     session.source = prev;
     await recoverStream("[source]");
     return json(res, { ok: false, error: e.message }, 502);
+  } finally {
+    session.switching = false;
   }
 }
 async function apiIspSize(req, res) {
-  if (!session.conn || session.busy)
-    return json(res, { error: session.busy ? "connecting" : "not connected" }, 503);
+  if (!session.conn || session.busy || session.switching)
+    return json(res, { error: session.busy ? "connecting" : session.switching ? "switch in progress" : "not connected" }, 503);
   if (session.source !== "isp")
     return json(res, { error: "isp size applies to ISP source (radio) only" }, 409);
   const req2 = await readJson(req);
@@ -1603,6 +1677,7 @@ async function apiIspSize(req, res) {
     return json(res, { ok: true, note: "already current size" });
   const prev = session.ispSize;
   session.ispSize = req2.size;
+  session.switching = true;
   try {
     await rekeyStream(600);
     saveSource();
@@ -1613,6 +1688,8 @@ async function apiIspSize(req, res) {
     session.ispSize = prev;
     await recoverStream("[ispsize]");
     return json(res, { ok: false, error: e.message }, 502);
+  } finally {
+    session.switching = false;
   }
 }
 async function apiSubdevSet(req, res) {
@@ -1672,7 +1749,7 @@ var srv = http.createServer((req, res) => {
 var port = parseInt(arg("--port", "8092"));
 srv.listen(port, "0.0.0.0", async () => {
   const how = process.argv.includes("--native") ? "--native forced" : process.argv.includes("--ssh") ? "--ssh forced (on-device but ssh panel)" : NATIVE ? "on-device detected (rockchip device-tree)" : "ssh (host)";
-  slog(`[boot] mode: ${NATIVE ? "native (running on device)" : "ssh"} \u2014 ${how}`);
+  slog(`[boot] mode: ${NATIVE ? "native (running on device)" : "ssh"} \u2014 ${how}${CAM ? `, camera index ${CAM}` : ""}`);
   console.log(`
   ==> JS console (raw/ISP preview + sensor direct control): http://localhost:${port}${NATIVE ? " \u2014 native mode (on device), auto-connecting" : " \u2014 pick a board in the left panel"}
 `);
