@@ -852,7 +852,7 @@ var arg = (k, d) => {
 var [W, H] = arg("--size", "1920x1080").toLowerCase().split("x").map(Number);
 var CAM = parseInt(arg("--cam", "0"));
 var QUALITY = parseInt(arg("--quality", "70"));
-var ISP_ENGINE_SETTLE_MS = 4500;
+var ISP_ENGINE_SETTLE_MS = 0;
 var detectOnDevice = () => {
   try {
     return /rockchip/.test(fs.readFileSync("/proc/device-tree/compatible", "utf8"));
